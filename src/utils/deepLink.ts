@@ -31,9 +31,43 @@ function resolveView(rawValue: string | null): ViewId {
   return 'home';
 }
 
+/**
+ * Short links printed as QR codes on the physical ANDREA DSP™ cards and box.
+ * Form: `<base>/?<alias>` (a bare query key, no value), e.g. `/bdsanta2026/?cool`.
+ *
+ * FROZEN: these keys are printed on paper. Never rename or remove one.
+ * The destination may change (for example if a module is redesigned),
+ * but every alias must keep resolving to a valid route.
+ * `?view=...` always takes precedence over an alias.
+ */
+export const SHORT_LINK_ALIASES: Readonly<Record<string, AppRoute>> = Object.freeze({
+  vu: { view: 'vu' }, // Carta 01 — Gain Reduction
+  cool: { view: 'zen', session: 'emergency-cooling' }, // Carta 14 — Thermal Protection (90 s)
+  reset: { view: 'reset' }, // Carta 15 — Brain Reboot (game list)
+  smorza: { view: 'smorza' }, // Carta 19 — Smorza Usei Bypass
+  time: { view: 'estimator' }, // Carta 20 — Time Estimator
+});
+
+function resolveShortLink(params: URLSearchParams): AppRoute | null {
+  for (const key of params.keys()) {
+    const name = key.trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(SHORT_LINK_ALIASES, name)) {
+      return { ...SHORT_LINK_ALIASES[name] };
+    }
+  }
+  return null;
+}
+
 export function parseRoute(search: string): AppRoute {
   const normalizedSearch = search.startsWith('?') ? search.slice(1) : search;
   const params = new URLSearchParams(normalizedSearch);
+
+  if (!params.has('view')) {
+    const shortRoute = resolveShortLink(params);
+    if (shortRoute) {
+      return shortRoute;
+    }
+  }
 
   const view = resolveView(params.get('view'));
   const route: AppRoute = { view };
