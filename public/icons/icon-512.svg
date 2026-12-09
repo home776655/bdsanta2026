@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ANDREA DSP Icon">
+  <defs>
+    <radialGradient id="bg512" cx="50%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#1E2E42" />
+      <stop offset="55%" stop-color="#172434" />
+      <stop offset="100%" stop-color="#0B1220" />
+    </radialGradient>
+    <linearGradient id="frame512" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00E6FF" />
+      <stop offset="48%" stop-color="#80F3FF" />
+      <stop offset="100%" stop-color="#D4AF37" />
+    </linearGradient>
+    <linearGradient id="arc512" x1="12%" y1="22%" x2="90%" y2="62%">
+      <stop offset="0%" stop-color="#00E6FF" />
+      <stop offset="46%" stop-color="#80F3FF" />
+      <stop offset="70%" stop-color="#F6E29C" />
+      <stop offset="100%" stop-color="#D4AF37" />
+    </linearGradient>
+    <linearGradient id="goldL512" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FFF2B8" />
+      <stop offset="38%" stop-color="#F6E29C" />
+      <stop offset="74%" stop-color="#D4AF37" />
+      <stop offset="100%" stop-color="#8F6F1A" />
+    </linearGradient>
+    <linearGradient id="goldD512" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D4AF37" />
+      <stop offset="55%" stop-color="#A68221" />
+      <stop offset="100%" stop-color="#6D5210" />
+    </linearGradient>
+    <linearGradient id="wingL512" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#00E6FF" stop-opacity="0.1" />
+      <stop offset="38%" stop-color="#E2E8F0" />
+      <stop offset="74%" stop-color="#F6E29C" />
+      <stop offset="100%" stop-color="#D4AF37" />
+    </linearGradient>
+    <linearGradient id="wingR512" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#D4AF37" />
+      <stop offset="26%" stop-color="#F6E29C" />
+      <stop offset="62%" stop-color="#E2E8F0" />
+      <stop offset="100%" stop-color="#00E6FF" stop-opacity="0.1" />
+    </linearGradient>
+    <linearGradient id="wave512" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#00E6FF" />
+      <stop offset="50%" stop-color="#D8FCFF" />
+      <stop offset="100%" stop-color="#00E6FF" />
+    </linearGradient>
+    <radialGradient id="halo512" cx="50%" cy="54%" r="44%">
+      <stop offset="0%" stop-color="#00E6FF" stop-opacity="0.3" />
+      <stop offset="60%" stop-color="#D4AF37" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#0B1220" stop-opacity="0" />
+    </radialGradient>
+    <filter id="glow512" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6.5" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed dark obsidian backdrop for maskable PWA icons -->
+  <rect width="512" height="512" fill="#0B1220" />
+
+  <!-- Rounded square app icon frame inside maskable safe zone -->
+  <rect x="52" y="52" width="408" height="408" rx="88" fill="url(#bg512)" />
+  <rect x="52" y="52" width="408" height="408" rx="88" fill="none" stroke="url(#frame512)" stroke-width="6" opacity="0.38" filter="url(#glow512)" />
+  <rect x="52" y="52" width="408" height="408" rx="88" fill="none" stroke="url(#frame512)" stroke-width="4.2" />
+  <rect x="65" y="65" width="382" height="382" rx="76" fill="none" stroke="#2C3E50" stroke-width="2" opacity="0.72" />
+
+  <!-- Subtle ambient cyan/gold halo -->
+  <circle cx="256" cy="272" r="150" fill="url(#halo512)" />
+
+  <!-- Centered ANDREA DSP monogram (scaled 3.3x around 256,256) -->
+  <g transform="translate(58 58) scale(3.3)">
+    <!-- Upper cyan-to-gold circular arc -->
+    <path
+      d="M 15.5 72 A 46 46 0 1 1 104.5 72"
+      fill="none"
+      stroke="url(#arc512)"
+      stroke-width="2.6"
+      stroke-linecap="round"
+      opacity="0.28"
+      filter="url(#glow512)"
+    />
+    <path
+      d="M 15.5 72 A 46 46 0 1 1 104.5 72"
+      fill="none"
+      stroke="url(#arc512)"
+      stroke-width="1.5"
+      stroke-linecap="round"
+    />
+    <circle cx="38" cy="22" r="2" fill="#00E6FF" opacity="0.88" filter="url(#glow512)" />
+
+    <!-- Metallic 3D champagne gold A -->
+    <polygon points="60,16 21,98 29.5,95 60,26.5" fill="url(#goldL512)" />
+    <polygon points="60,26.5 29.5,95 37,98 60,36" fill="url(#goldD512)" />
+    <polygon points="60,26.5 60,36 83,98 90.5,95" fill="url(#goldD512)" />
+    <polygon points="60,16 60,26.5 90.5,95 99,98" fill="url(#goldL512)" />
+    <polyline points="21,98 60,16 99,98" fill="none" stroke="#FFF5C8" stroke-width="0.6" stroke-linejoin="round" opacity="0.75" />
+
+    <!-- Horizontal metallic wings -->
+    <path d="M 9 70 C 22 63.5 34 63.2 46.5 65.8 L 46.5 68.4 C 34 67.2 22 67.8 9 70 Z" fill="url(#wingL512)" />
+    <path d="M 111 70 C 98 63.5 86 63.2 73.5 65.8 L 73.5 68.4 C 86 67.2 98 67.8 111 70 Z" fill="url(#wingR512)" />
+
+    <!-- Luminous cyan audio waveform -->
+    <g filter="url(#glow512)">
+      <rect x="47.2" y="63" width="2.4" height="8" rx="1.2" fill="url(#wave512)" />
+      <rect x="51.2" y="59.5" width="2.4" height="15" rx="1.2" fill="url(#wave512)" />
+      <rect x="55.1" y="55" width="2.4" height="24" rx="1.2" fill="url(#wave512)" />
+      <rect x="58.7" y="48.5" width="2.6" height="37" rx="1.3" fill="url(#wave512)" />
+      <rect x="62.5" y="55" width="2.4" height="24" rx="1.2" fill="url(#wave512)" />
+      <rect x="66.4" y="59.5" width="2.4" height="15" rx="1.2" fill="url(#wave512)" />
+      <rect x="70.4" y="63" width="2.4" height="8" rx="1.2" fill="url(#wave512)" />
+    </g>
+  </g>
+</svg>

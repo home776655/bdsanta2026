@@ -1,0 +1,462 @@
+{
+  "vu-warn-01": {
+    "ttsText": "Attenzione: il VU Meter segnala entusiasmo in rapida salita. Consigliato meno tre decibel.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione brillante e complice da fonico di studio che avvisa con leggerezza. Attacca in modo vivace e nitido su \"Attenzione\", poi mantieni un ritmo scorrevole e fluido senza pause artificiali a metà frase, concedendo solo una micro-pausa naturale sul punto fermo. Accentua \"rapida salita\" e \"meno tre dècibel\". Chiudi in maniera sorridente e amichevole."
+  },
+  "vu-warn-02": {
+    "ttsText": "Headroom al venti percento. Un passo alla volta, Andrea, un decibel alla volta.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione calda, incoraggiante e personale verso l'ascoltatore. Attacca con precisione tecnica ma tono aperto su \"Margine vocale\", mantenendo un ritmo scorrevole e fluido senza spezzare le frasi e rispettando solo una micro-pausa naturale sul punto fermo. Accentua \"un passo alla volta\" e \"un dècibel alla volta\". Chiudi in modo rassicurante e complice."
+  },
+  "vu-warn-03": {
+    "ttsText": "Rilevata leggera saturazione armonica. Prova a passare in modalità ascolto incrementale.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione curiosa e arguta con un pizzico di ironia tecnica. Attacca pulito e agile su \"Rilevata leggera\", poi prosegui con ritmo scorrevole e fluido evitando interruzioni forzate e lasciando una micro-pausa naturale sul punto fermo. Accentua \"saturazione armonica\" e \"ascolto incrementale\". Chiudi con tono sorridente e invitante."
+  },
+  "vu-warn-04": {
+    "ttsText": "Livello vocale da sala conferenze. Ma siamo in un piccolo ufficio.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione scherzosa e teatrale nel contrasto tra grande e piccolo. Attacca ampio e luminoso su \"Livello vocale\", mantenendo un ritmo scorrevole e fluido senza spezzature interne e con una sola micro-pausa naturale sul punto fermo. Accentua \"sala conferenze\" e \"piccolo ufficio\". Chiudi in modo asciutto, sorridente e divertito."
+  },
+  "vu-warn-05": {
+    "ttsText": "L'AI stima all'ottanta percento che tu abbia ragione, ma al cento percento che puoi dirlo più piano.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione sagace e ironica da amico brillante. Attacca con passo svelto e disinvolto su \"L'intelligenza artificiale\", tenendo un ritmo scorrevole e fluido senza pause artificiali a metà frase e con respiro naturale sul punto fermo finale. Accentua \"ottanta percento\" e \"dirlo più piano\". Chiudi in modo sornione e sorridente."
+  },
+  "vu-warn-06": {
+    "ttsText": "Gain in ingresso leggermente alto. Consigliato un orsetto gommoso da meno sei decibel.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione giocosa che mescola lessico da fonico e leggerezza quotidiana. Attacca preciso e disinvolto su \"Guadagno in ingresso\", scorrendo con ritmo fluido senza esitazioni a metà frase e solo una micro-pausa naturale sul punto fermo. Accentua \"orsetto gommoso\" e \"meno sei dècibel\". Chiudi con tono sorridente e scanzonato."
+  },
+  "vu-warn-07": {
+    "ttsText": "Promemoria incrementale: prima si ascolta tutto il pacchetto, poi si invia l'ACK.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione spigliata e didattica con brio leggero. Attacca chiaro e scandito su \"Promemoria incrementale\", procedendo con ritmo scorrevole e fluido senza pause spezzate e appoggiando una micro-pausa naturale sul punto fermo. Accentua \"tutto il pacchetto\" e \"la conferma\". Chiudi in maniera decisa ma sorridente."
+  },
+  "vu-warn-08": {
+    "ttsText": "Microfono in allerta gialla. Ottimo momento per fare un respiro di due secondi.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione sveglia in avvio e subito distesa nella seconda parte. Attacca rapido e presente su \"Microfono in allerta gialla\", tenendo un ritmo scorrevole e fluido senza interruzioni interne e con micro-pausa naturale sul punto fermo. Accentua \"allerta gialla\" e \"respiro di due secondi\". Chiudi in modo morbido e rassicurante."
+  },
+  "vu-warn-09": {
+    "ttsText": "Livello in salita costante. Se fosse un filtro IIR staresti avvicinandoti al cerchio unitario.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione brillante da ingegnere del suono che strizza l'occhio. Attacca lineare e sicuro su \"Livello in salita costante\", mantenendo un ritmo scorrevole e fluido senza inceppi sui termini tecnici e con micro-pausa naturale sul punto fermo. Accentua \"filtro i i erre\" e \"cerchio unitario\". Chiudi con sorriso complice."
+  },
+  "vu-warn-10": {
+    "ttsText": "Piccola deriva del guadagno vocale. Correggi adesso prima che serva un refactor della discussione.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione pratica e svelta con umorismo garbato. Attacca agile su \"Piccola deriva\", mantenendo un ritmo scorrevole e fluido senza tagli artificiali a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"Correggi adesso\" e \"riscrittura della discussione\". Chiudi con energia decisa e sorridente."
+  },
+  "vu-warn-11": {
+    "ttsText": "Nota di sistema: anche un'ottima idea rende meglio con sei decibel di margine.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione persuasiva e calorosa da collega fidato. Attacca nitido e ordinato su \"Nota di sistema\", proseguendo con ritmo scorrevole e fluido senza pause spezzate e con micro-pausa naturale sul punto fermo. Accentua \"un'ottima idea\" e \"sei dècibel di margine\". Chiudi in modo convincente e rassicurante."
+  },
+  "vu-warn-12": {
+    "ttsText": "Stato giallo. L'approccio incrementale vale anche per il volume della voce.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione lucida e intelligente con tono leggero. Attacca come un lampo pulito su \"Stato giallo\", mantenendo un ritmo scorrevole e fluido senza interruzioni superflue e rispettando una micro-pausa naturale sul punto fermo. Accentua \"approccio incrementale\" e \"volume della voce\". Chiudi con un sorriso discreto e sicuro."
+  },
+  "vu-warn-13": {
+    "ttsText": "Segnale brillante, forse un filo troppo. Prova una risposta corta e a bassa latenza emotiva.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione complice che lusinga prima di calibrare. Attacca luminoso su \"Segnale brillante\", scorrendo con ritmo fluido senza spezzare le parole a metà frase e concedendo solo una micro-pausa naturale sul punto fermo. Accentua \"un filo troppo\" e \"bassa latenza emotiva\". Chiudi in modo netto, agile e simpatico."
+  },
+  "vu-warn-14": {
+    "ttsText": "Il VU Meter suggerisce: fai una domanda invece di alzare il guadagno.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione amichevole e costruttiva da consigliere sveglio. Attacca morbido e sicuro su \"Il vu mìter suggerisce\", procedendo con ritmo scorrevole e fluido in un unico arco continuo fino al punto fermo finale. Accentua \"fai una domanda\" e \"alzare il guadagno\". Chiudi in modo aperto, persuasivo e disteso."
+  },
+  "vu-warn-15": {
+    "ttsText": "Attenzione alla dinamica: hai ancora margine, ma la lancetta sta già scaldando i motori.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione attenta ma divertita dall'immagine della lancetta. Attacca fermo e chiaro su \"Attenzione alla dinamica\", tenendo un ritmo scorrevole e fluido senza pause artificiali e con sola micro-pausa naturale sul punto fermo. Accentua \"ancora margine\" e \"scaldando i motori\". Chiudi con energia vivace e sorridente."
+  },
+  "vu-clip-01": {
+    "ttsText": "Soft clipping rilevato. Abbassa il fader vocale e recupera margine dinamico.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione pronta da cabina di regia che guida con calma. Attacca deciso su \"Clìpping morbido\", mantenendo un ritmo scorrevole e fluido senza spezzature e lasciando una micro-pausa naturale sul punto fermo. Accentua \"cursore vocale\" e \"margine dinamico\". Chiudi con gesto vocale disteso e rassicurante."
+  },
+  "vu-clip-02": {
+    "ttsText": "Attenzione: la forma d'onda sta squadrando. Tempo di un bel respiro lungo.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione visiva e presente, che avvisa poi subito distende. Attacca vivace su \"Attenzione\", scorrendo con ritmo fluido senza esitazioni a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"sta squadrando\" e \"bel respiro lungo\". Chiudi in modo calmo e ampio."
+  },
+  "vu-clip-03": {
+    "ttsText": "Hai superato la soglia. Lancia la moneta: potresti avere ragione, o potresti risparmiare voce.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione scanzonata e saggia davanti a un bivio ironico. Attacca netto su \"Hai superato la soglia\", mantenendo un ritmo scorrevole e fluido senza pause forzate e rispettando solo una micro-pausa naturale sul punto fermo. Accentua \"avere ragione\" e \"risparmiare voce\". Chiudi in maniera sorniona e sorridente."
+  },
+  "vu-clip-04": {
+    "ttsText": "Compressore ingaggiato. Se rallenti il ritmo del venti percento, il messaggio arriva il doppio più chiaro.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione lucida e convincente da regista vocale. Attacca autorevole e veloce su \"Compressore ingaggiato\", poi mantieni un ritmo scorrevole e fluido senza pause spezzate a metà frase, con micro-pausa naturale sul punto fermo. Accentua \"venti percento\" e \"il doppio più chiaro\". Chiudi in modo fermo e persuasivo."
+  },
+  "vu-clip-05": {
+    "ttsText": "Rilevato potenziale loop di feedback nella stanza. Taglia il guadagno prima che inizi a fischiare.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione reattiva e simpatica da tecnico dal vivo. Attacca svelto e preciso su \"Rilevato potenziale\", procedendo con ritmo scorrevole e fluido senza pause artificiali a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"fischio di rientro\" e \"Taglia il guadagno\". Chiudi in maniera netta e decisa."
+  },
+  "vu-clip-06": {
+    "ttsText": "Modalità incremento attivo: un punto solo alla volta, a volume da studio di registrazione.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione elegante, controllata e radiofonica. Attacca impostato e nitido su \"Modalità incremento attivo\", mantenendo un ritmo scorrevole e fluido senza stacchi interni e con sola micro-pausa naturale sul punto fermo. Accentua \"Un punto solo alla volta\" e \"studio di registrazione\". Chiudi con timbro caldo e disteso."
+  },
+  "vu-clip-07": {
+    "ttsText": "Le paperelle sulla scrivania stanno vibrando per risonanza. Scendi di sei decibel.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione divertita e immaginifica che racconta una scena buffa. Attacca espressivo su \"Le paperelle sulla scrivania\", scorrendo con ritmo fluido senza interruzioni a metà frase e concedendo una micro-pausa naturale sul punto fermo. Accentua \"vibrando per risonanza\" e \"sei dècibel\". Chiudi in modo asciutto e sorridente."
+  },
+  "vu-clip-08": {
+    "ttsText": "Segnale molto caldo. Un sorso d'acqua adesso vale più di dieci slide.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione vivace e sagace da conduttore brillante. Attacca caldo ed energico su \"Segnale molto caldo\", tenendo un ritmo scorrevole e fluido senza pause spezzate e con micro-pausa naturale sul punto fermo. Accentua \"sorso d'acqua\" e \"dieci diapositive\". Chiudi con complicità sorridente."
+  },
+  "vu-clip-09": {
+    "ttsText": "Distorsione armonica in aumento. Riduci la pendenza della risposta e torna lineare.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione ordinata e cristallina da analista sicuro. Attacca chiaro su \"Distorsione armonica\", proseguendo con ritmo scorrevole e fluido senza pause superflue e rispettando una micro-pausa naturale sul punto fermo. Accentua \"pendenza della risposta\" e \"torna lineare\". Chiudi in modo pulito, calmo e deciso."
+  },
+  "vu-clip-10": {
+    "ttsText": "Soglia superata. Ricorda: due segnali in controfase che urlano non convergono mai.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione autorevole e arguta che enuncia una legge d'oro. Attacca fermo su \"Soglia superata\", poi mantieni un ritmo scorrevole e fluido senza spezzature interne e con sola micro-pausa naturale sul punto fermo. Accentua \"in controfase\" e \"non convergono mai\". Chiudi in maniera decisa e incisiva."
+  },
+  "vu-clip-11": {
+    "ttsText": "Il buffer emotivo è quasi pieno. Svuotalo con un'espirazione lunga sei secondi.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione premurosa e pratica, attenta al respiro. Attacca presente su \"La riserva emotiva\", mantenendo un ritmo scorrevole e fluido senza pause artificiali a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"quasi piena\" e \"lunga sei secondi\". Chiudi in modo disteso e rassicurante."
+  },
+  "vu-clip-12": {
+    "ttsText": "Arancione acceso. Parla come se stessi registrando un podcast tecnico: calmo e definito.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione esemplare da speaker impeccabile al microfono. Attacca brillante su \"Arancione acceso\", scorrendo con ritmo fluido e continuo senza pause spezzate e con micro-pausa naturale sul punto fermo. Accentua \"pòdcast tecnico\" e \"calmo e definito\". Chiudi con morbidezza professionale e sicura."
+  },
+  "vu-clip-13": {
+    "ttsText": "Stai andando in overdrive. Metti in pausa per tre secondi: spesso l'altro si ferma da solo.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione strategica e complice, prima energica poi sorniona. Attacca deciso su \"Stai andando in sovraccarico\", poi tieni un ritmo scorrevole e fluido senza pause spezzate dentro le frasi, lasciando micro-pause naturali sui punti fermi. Accentua \"tre secondi\" e \"si ferma da solo\". Chiudi in modo sorridente e furbo."
+  },
+  "vu-clip-14": {
+    "ttsText": "Attenzione: il rapporto segnale pazienza sta scendendo. Ricàlibra il tono prima del prossimo periodo.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione ironica ma costruttiva da compagno di banco lucido. Attacca sveglio su \"Attenzione\", mantenendo un ritmo scorrevole e fluido senza interruzioni artificiali e con sola micro-pausa naturale sul punto fermo. Accentua \"segnale pazienza\" e \"Ricalibra il tono\". Chiudi in maniera ferma e amichevole."
+  },
+  "vu-clip-15": {
+    "ttsText": "Gain troppo spinto. Un orsetto gommoso ora vale un filtro passa-basso di quarto ordine.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione giocosa e nerd che accosta caramelle e filtri. Attacca netto su \"Guadagno troppo spinto\", scorrendo con ritmo fluido e continuo senza stacchi a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"orsetto gommoso\" e \"quarto ordine\". Chiudi in modo brillante e sorridente."
+  },
+  "vu-red-01": {
+    "ttsText": "Hard Limiter attivo. Pausa di cinque secondi: inspira piano, espira lungo.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione autorevole ma gentile che invita a fermarsi subito. Attacca fermo su \"Lìmiter massimo attivo\", tenendo un ritmo scorrevole e fluido dentro ogni frase e usando solo micro-pause naturali sui punti fermi. Accentua \"cinque secondi\" e \"espira lungo\". Chiudi in modo calmo, basso e rassicurante."
+  },
+  "vu-red-02": {
+    "ttsText": "Picco massimo raggiunto. Protezione termica in corso: rallenta e lascia scendere il rumore.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione lucida da sala controllo che abbassa la tensione. Attacca pronto su \"Picco massimo raggiunto\", poi mantieni un ritmo scorrevole e fluido senza spezzature interne e con sola micro-pausa naturale sul punto fermo. Accentua \"Protezione termica\" e \"scendere il rumore\". Chiudi con calma distesa."
+  },
+  "vu-red-03": {
+    "ttsText": "Rosso pieno sul VU Meter. Rimanda la risposta di trenta secondi, ne guadagna tutta la release.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione decisa ma alleata, che protegge il risultato finale. Attacca brillante su \"Rosso pieno\", proseguendo con ritmo scorrevole e fluido senza pause artificiali a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"trenta secondi\" e \"tutto il rilascio\". Chiudi con sorriso complice e convinto."
+  },
+  "vu-red-04": {
+    "ttsText": "Overdrive vocale rilevato. Stop di un minuto, un orsetto gommoso e si riparte con calma.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione bonaria e pragmatica che sdrammatizza il picco rosso. Attacca chiaro su \"Sovraccarico vocale rilevato\", mantenendo un ritmo scorrevole e fluido senza spezzature e con micro-pausa naturale sul punto fermo. Accentua \"Pausa di un minuto\" e \"orsetto gommoso\". Chiudi in modo sorridente e disteso."
+  },
+  "vu-red-05": {
+    "ttsText": "Il sistema consiglia un rollback immediato del volume. Un respiro profondo adesso.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione ferma e protettiva con un tocco di spirito. Attacca netto e agile su \"Il sistema consiglia\", scorrendo con ritmo fluido senza esitazioni interne e lasciando una micro-pausa naturale sul punto fermo. Accentua \"passo indietro immediato\" e \"respiro profondo adesso\". Chiudi in modo caldo e rassicurante."
+  },
+  "vu-red-06": {
+    "ttsText": "Zero headroom disponibile. Fai una pausa breve: il problema resta lì, la voce no.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione saggia e diretta che mette tutto in prospettiva. Attacca chiaro su \"Zero margine vocale\", mantenendo un ritmo scorrevole e fluido dentro ciascuna frase e appoggiando micro-pause naturali sui punti fermi. Accentua \"pausa breve\" e \"la voce no\". Chiudi con tono pacato, arguto e deciso."
+  },
+  "vu-red-07": {
+    "ttsText": "Limiter attivo. Un passo indietro, un respiro lungo: la soluzione migliore arriva sempre a freddo.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione equilibrata e lucida che guida alla calma. Attacca fermo ma mai brusco su \"Lìmiter attivo\", mantenendo un ritmo scorrevole e fluido senza pause spezzate e rispettando micro-pause naturali sui punti fermi. Accentua \"respiro lungo\" e \"sempre a freddo\". Chiudi in maniera distesa e autorevole."
+  },
+  "vu-red-08": {
+    "ttsText": "Segnale oltre lo zero digitale. Passa al tab Zen per novanta secondi di raffreddamento.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione brillante in avvio e invitante nell'azione. Attacca deciso su \"Segnale oltre lo zero digitale\", tenendo un ritmo scorrevole e fluido senza interruzioni artificiali e con sola micro-pausa naturale sul punto fermo. Accentua \"scheda zèn\" e \"novanta secondi\". Chiudi in modo sereno e accogliente."
+  },
+  "vu-red-09": {
+    "ttsText": "Clipping pieno. Chiudi il microfono mentale per dieci secondi e lascia raffreddare lo stadio finale.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione tecnicamente vivace e amichevole. Attacca netto su \"Clìpping pieno\", proseguendo con ritmo scorrevole e fluido senza pause spezzate a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"microfono mentale\" e \"stadio finale\". Chiudi con tono leggero e rassicurante."
+  },
+  "vu-red-10": {
+    "ttsText": "Emergenza headroom. Abbassa fisicamente le spalle, guarda lontano e dimezza il volume.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione pratica e immediata da allenatore presente. Attacca sveglio su \"Emergenza margine vocale\", mantenendo un ritmo scorrevole e fluido lungo i tre gesti senza pause artificiali e con micro-pausa naturale sul punto fermo. Accentua \"fisicamente le spalle\" e \"dimezza il volume\". Chiudi in modo calmo e fermo."
+  },
+  "vu-red-11": {
+    "ttsText": "Allarme rosso: stai entrando in saturazione dura. Rimanda il dettaglio a un secondo passaggio incrementale.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione razionale e positiva che trasforma l'allarme in metodo. Attacca nitido su \"Allarme rosso\", tenendo un ritmo scorrevole e fluido senza esitazioni interne e lasciando solo una micro-pausa naturale sul punto fermo. Accentua \"saturazione dura\" e \"passaggio incrementale\". Chiudi in modo lucido e fiducioso."
+  },
+  "vu-red-12": {
+    "ttsText": "Protezione automatica: nessuna decisione critica andrebbe presa a zero decibel full scale.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione autorevole e brillante da consigliere di fiducia. Attacca saldo su \"Protezione automatica\", poi mantieni un ritmo scorrevole e fluido senza spezzature a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"decisione critica\" e \"zero dècibel fondo scala\". Chiudi in maniera decisa."
+  },
+  "vu-red-13": {
+    "ttsText": "Picco critico. Fai una pausa di due minuti: torni più lucido e con il doppio dell'autorevolezza.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione motivante e carismatica che premia la pausa. Attacca fermo su \"Picco critico\", mantenendo un ritmo scorrevole e fluido in ogni periodo e usando solo micro-pause naturali sui punti fermi. Accentua \"due minuti\" e \"doppio dell'autorevolezza\". Chiudi con energia sicura e convincente."
+  },
+  "vu-red-14": {
+    "ttsText": "Troppa energia nel segnale. Scaricala con tre respiri lenti prima di dire la prossima frase.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione empatica che accompagna fuori dalla pressione. Attacca espressivo su \"Troppa energia\", tenendo un ritmo scorrevole e fluido senza tagli artificiali a metà frase e con micro-pausa naturale sul punto fermo. Accentua \"tre respiri lenti\" e \"prossima frase\". Chiudi in modo calmo e rassicurante."
+  },
+  "vu-red-15": {
+    "ttsText": "Hard Limiter in azione. Spegni l'escalation per primo: è la mossa più intelligente della stanza.",
+    "ttsInstruct": "VOICE IDENTITY: Giovane voce maschile italiana brillante, espressiva e carismatica, registro medio, timbro pieno e caldo con risonanza naturale di petto, articolazione da studio nitida e pulita, pronuncia italiana madrelingua naturale senza cadenze dialettali né inflessioni straniere, energia moderna e sicura, mai nasale, metallica o esagerata. | ACTING DIRECTION: Intenzione ammirata e decisa che valorizza la leadership calma. Attacca energico su \"Lìmiter massimo in azione\", scorrendo con ritmo fluido senza pause spezzate e con micro-pause naturali sui punti fermi. Accentua \"Spegni la tensione\" e \"più intelligente della stanza\". Chiudi con sorriso sicuro."
+  },
+  "zen-boot-open-1": {
+    "ttsText": "Buongiorno, Andrea. Non è ancora successo niente. Non serve innervosirsi in anticipo.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-open-2": {
+    "ttsText": "Iniziamo la giornata con due minuti di tranquillità. Almeno questi non richiedono due settimane.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-open-3": {
+    "ttsText": "Inizializzazione del sistema nervoso. Cerca di non andare in saturazione prima del caffè.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-mid-1": {
+    "ttsText": "Un respiro alla volta. Lo so, finalmente qualcosa di incrementale.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-mid-2": {
+    "ttsText": "Rilassa le spalle. Non devi sostenere fisicamente l'intera architettura software aziendale.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-mid-3": {
+    "ttsText": "Inspira tranquillità. Espira tutte le scadenze della giornata.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-end-1": {
+    "ttsText": "Sistema inizializzato. Vediamo quanto dura.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-end-2": {
+    "ttsText": "Buon lavoro, Andrea. La pazienza è carica, ma non è illimitata.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-boot-end-3": {
+    "ttsText": "Avvio completato senza incidenti. Non roviniamo subito le statistiche.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-open-1": {
+    "ttsText": "Andrea, tra poco hai una riunione. Prepariamo una riserva di pazienza adeguata.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-open-2": {
+    "ttsText": "Inspira profondamente. Qualcuno potrebbe dire che ci vogliono cinque minuti.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-open-3": {
+    "ttsText": "Preparazione alla riunione. Oggi proviamo a tenere lo Smorza Usei in modalità risparmio energetico.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-mid-1": {
+    "ttsText": "Lascia finire la frase al tuo interlocutore. Sì, anche se hai già capito dove vuole arrivare.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-mid-2": {
+    "ttsText": "Inspira lentamente. Per qualche secondo puoi anche smettere di calcolare tutte le dipendenze del progetto.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-mid-3": {
+    "ttsText": "Immagina qualcuno che stima due settimane per riscrivere l'architettura. Adesso continua a respirare.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-end-1": {
+    "ttsText": "Sei pronto. Ricorda che il volume della voce non è un parametro di validazione tecnica.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-end-2": {
+    "ttsText": "Puoi entrare in riunione. Antonio confida nella tua riserva di entusiasmo.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-meet-end-3": {
+    "ttsText": "Riserva di pazienza caricata. Cerca di non esaurirla durante la prima slide.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-open-1": {
+    "ttsText": "Ah, eccoci di nuovo. Avvio del raffreddamento di emergenza.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-open-2": {
+    "ttsText": "Fammi indovinare. Qualcuno ha detto due settimane.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-open-3": {
+    "ttsText": "Andrea, rilassa la mandibola. Non devi mica risolvere i problemi del software con i denti.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-mid-1": {
+    "ttsText": "Respira. Anche quando hai ragione, puoi concederti qualche secondo di silenzio.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-mid-2": {
+    "ttsText": "Espira lentamente. Non serve espellere tutta l'aria in modalità compressore industriale.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-mid-3": {
+    "ttsText": "Lo so, è più complicato di quello che pensano. Adesso però respira.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-end-1": {
+    "ttsText": "Raffreddamento completato. Il reparto ingegneria è salvo.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-end-2": {
+    "ttsText": "Novanta secondi senza discutere. Un risultato degno di essere documentato.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-cool-end-3": {
+    "ttsText": "Puoi tornare a spiegare la complessità del progetto. Possibilmente senza effetti sonori.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-open-1": {
+    "ttsText": "Tranquillo, Andrea. Non rivoluzioneremo nulla. Faremo soltanto un respiro.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-open-2": {
+    "ttsText": "Tre minuti di calma incrementale. La rivoluzione interiore è stata rimandata.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-open-3": {
+    "ttsText": "Iniziamo con un piccolo prototipo di tranquillità. Poi valutiamo se estenderlo.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-mid-1": {
+    "ttsText": "Inspira. Espira. Non serve aprire un progetto pilota per ogni respiro.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-mid-2": {
+    "ttsText": "Un piccolo passo alla volta. Anche per rilassarsi abbiamo finalmente una strategia condivisa.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-mid-3": {
+    "ttsText": "Rilassati. La fattibilità tecnica del prossimo respiro è già stata verificata.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-end-1": {
+    "ttsText": "Miglioramento incrementale completato. Nessuna rivoluzione. Puoi stare tranquillo.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-end-2": {
+    "ttsText": "Prima versione stabile della tua serenità. Speriamo non ci siano regressioni.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-inc-end-3": {
+    "ttsText": "Tre minuti di meditazione. Finalmente un progetto consegnato nei tempi previsti.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-open-1": {
+    "ttsText": "Allontanati dallo schermo, Andrea. Fissare intensamente il codice non ne accelera la compilazione.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-open-2": {
+    "ttsText": "Pausa tecnica. E no, non puoi approfittarne per rispondere a una mail.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-open-3": {
+    "ttsText": "Chiudi gli occhi. L'intelligenza artificiale può sopravvivere qualche minuto senza di te.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-mid-1": {
+    "ttsText": "Svuota la memoria mentale. Non quella del computer, per carità.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-mid-2": {
+    "ttsText": "Inspira serenità. Espira le notifiche, le scadenze e le stime del management.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-mid-3": {
+    "ttsText": "Rilassa le mani. La tastiera non ha colpe.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-end-1": {
+    "ttsText": "Pausa terminata. Puoi tornare a salvare il mondo dell'ingegneria.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-end-2": {
+    "ttsText": "Sistema rigenerato. La prossima riunione proverà a invertire il processo.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "zen-sw-end-3": {
+    "ttsText": "Pausa completata. Nessuna integrazione, nessun problema di compatibilità. Incredibile.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice"
+  },
+  "vu-warn-16": {
+    "ttsText": "Attenzione: gain in aumento. Qualcuno ha detto che ci vogliono cinque minuti? Prima un bel respiro, poi la stima.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-warn-17": {
+    "ttsText": "Livello vocale in aumento. Sospetta stima di due settimane. Mantieni la calma, Andrea.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-warn-18": {
+    "ttsText": "Segnale in crescita. Ricorda che anche la pazienza si può sviluppare un passo alla volta.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-warn-19": {
+    "ttsText": "Dinamica vocale in aumento. Non vorrai mica consumare tutta la pazienza nei primi cinque minuti del meeting.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-clip-16": {
+    "ttsText": "Segnale molto caldo. Anche se hanno stimato due settimane, non serve spiegare tutta la complessità in un solo respiro.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-clip-17": {
+    "ttsText": "Clipping in avvicinamento. Cinque minuti o due settimane, la stima non migliora aumentando il volume.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-clip-18": {
+    "ttsText": "Forma d'onda in saturazione. La complessità del progetto è indipendente dalla pressione sonora.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-clip-19": {
+    "ttsText": "Headroom quasi esaurito. Non devi risolvere contemporaneamente il progetto, la stima e il collega.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-clip-20": {
+    "ttsText": "Segnale troppo caldo. Metti in pausa la discussione, non necessariamente l'innovazione.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-red-16": {
+    "ttsText": "Hard Limiter in azione. Anche quando hai ragione, mantenere la calma è la strategia più efficace.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-red-17": {
+    "ttsText": "Livello critico. La complessità del progetto non cambia se ti concedi un minuto di pausa.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-red-18": {
+    "ttsText": "Limiter attivo. Le due settimane possono aspettare altri novanta secondi. Attiva il protocollo di raffreddamento.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-red-19": {
+    "ttsText": "Saturazione rilevata. Non devi convincere tutti in questo preciso istante. Respira e riparti un passo alla volta.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-red-20": {
+    "ttsText": "Protezione termica attivata. Il sistema raccomanda una pausa prima di proseguire con la validazione della stima.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "vu-red-21": {
+    "ttsText": "Limite dinamico raggiunto. Prima recuperiamo la calma, poi affrontiamo la complessità.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned VU voice"
+  },
+  "zen-abort-01": {
+    "ttsText": "Troppo complicato anche respirare?",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-02": {
+    "ttsText": "Va bene. Procederemo in modo ancora più incrementale.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-03": {
+    "ttsText": "Meditazione interrotta. Stima per il completamento: due settimane.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-04": {
+    "ttsText": "Pazienza esaurita durante l'esercizio di pazienza. Interessante.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-05": {
+    "ttsText": "Certamente, Andrea. Annulliamo tutto. Era un'idea troppo rivoluzionaria.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-06": {
+    "ttsText": "Ti lascio riflettere sulla fattibilità tecnica della meditazione.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-07": {
+    "ttsText": "Perfetto. Chiudiamo il ticket della serenità come non prioritario.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-08": {
+    "ttsText": "Interruzione confermata. Immagino ci sia una call urgentissima che non può attendere trenta secondi.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-09": {
+    "ttsText": "Capisco. Novanta secondi di calma erano effettivamente fuori budget.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  },
+  "zen-abort-10": {
+    "ttsText": "Va benissimo, Andrea. Segno un rollback immediato della tranquillità.",
+    "ttsInstruct": "VoxCPM2 zero-shot cloned Professoressa Zen voice (abort easter egg)"
+  }
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "morning-boot",
+    "title": "Morning Boot · Ambient",
+    "file": "music/morning-boot.mp3"
+  },
+  {
+    "id": "pre-meeting-buffer",
+    "title": "Pre-Meeting Buffer · Ambient",
+    "file": "music/pre-meeting-buffer.mp3"
+  },
+  {
+    "id": "emergency-cooling",
+    "title": "Emergency Cooling · Ambient",
+    "file": "music/emergency-cooling.mp3"
+  },
+  {
+    "id": "incremental-peace",
+    "title": "Incremental Peace · Ambient",
+    "file": "music/incremental-peace.mp3"
+  },
+  {
+    "id": "smart-working-reset",
+    "title": "Smart Working Reset · Ambient",
+    "file": "music/smart-working-reset.mp3"
+  }
+]

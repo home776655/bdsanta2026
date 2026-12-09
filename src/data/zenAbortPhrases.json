@@ -1,0 +1,52 @@
+[
+  {
+    "id": "zen-abort-01",
+    "text": "Troppo complicato anche respirare?",
+    "audioFile": "zen/zen-abort-01.m4a"
+  },
+  {
+    "id": "zen-abort-02",
+    "text": "Va bene. Procederemo in modo ancora più incrementale.",
+    "audioFile": "zen/zen-abort-02.m4a"
+  },
+  {
+    "id": "zen-abort-03",
+    "text": "Meditazione interrotta. Stima per il completamento: due settimane.",
+    "audioFile": "zen/zen-abort-03.m4a"
+  },
+  {
+    "id": "zen-abort-04",
+    "text": "Pazienza esaurita durante l'esercizio di pazienza. Interessante.",
+    "audioFile": "zen/zen-abort-04.m4a"
+  },
+  {
+    "id": "zen-abort-05",
+    "text": "Certamente, Andrea. Annulliamo tutto. Era un'idea troppo rivoluzionaria.",
+    "audioFile": "zen/zen-abort-05.m4a"
+  },
+  {
+    "id": "zen-abort-06",
+    "text": "Ti lascio riflettere sulla fattibilità tecnica della meditazione.",
+    "audioFile": "zen/zen-abort-06.m4a"
+  },
+  {
+    "id": "zen-abort-07",
+    "text": "Perfetto. Chiudiamo il ticket della serenità come non prioritario.",
+    "audioFile": "zen/zen-abort-07.m4a"
+  },
+  {
+    "id": "zen-abort-08",
+    "text": "Interruzione confermata. Immagino ci sia una call urgentissima che non può attendere trenta secondi.",
+    "audioFile": "zen/zen-abort-08.m4a"
+  },
+  {
+    "id": "zen-abort-09",
+    "text": "Capisco. Novanta secondi di calma erano effettivamente fuori budget.",
+    "audioFile": "zen/zen-abort-09.m4a"
+  },
+  {
+    "id": "zen-abort-10",
+    "text": "Va benissimo, Andrea. Segno un rollback immediato della tranquillità.",
+    "audioFile": "zen/zen-abort-10.m4a"
+  }
+]

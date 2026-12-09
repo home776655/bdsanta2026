@@ -1,0 +1,372 @@
+[
+  {
+    "id": "morning-boot",
+    "title": "Morning Boot",
+    "subtitle": "Inizializzazione pulita di due minuti prima della prima call.",
+    "durationSec": 120,
+    "breath": {
+      "inhaleSec": 4,
+      "holdSec": 2,
+      "exhaleSec": 6,
+      "restSec": 0
+    },
+    "slots": {
+      "open": {
+        "atSec": 0,
+        "variants": [
+          {
+            "id": "zen-boot-open-1",
+            "text": "Buongiorno, Andrea. Non è ancora successo niente. Non serve innervosirsi in anticipo.",
+            "audioFile": "zen/zen-boot-open-1.m4a"
+          },
+          {
+            "id": "zen-boot-open-2",
+            "text": "Iniziamo la giornata con due minuti di tranquillità. Almeno questi non richiedono due settimane.",
+            "audioFile": "zen/zen-boot-open-2.m4a"
+          },
+          {
+            "id": "zen-boot-open-3",
+            "text": "Inizializzazione del sistema nervoso. Cerca di non andare in saturazione prima del caffè.",
+            "audioFile": "zen/zen-boot-open-3.m4a"
+          }
+        ]
+      },
+      "mid": {
+        "atSec": 55,
+        "variants": [
+          {
+            "id": "zen-boot-mid-1",
+            "text": "Un respiro alla volta. Lo so, finalmente qualcosa di incrementale.",
+            "audioFile": "zen/zen-boot-mid-1.m4a"
+          },
+          {
+            "id": "zen-boot-mid-2",
+            "text": "Rilassa le spalle. Non devi sostenere fisicamente l'intera architettura software aziendale.",
+            "audioFile": "zen/zen-boot-mid-2.m4a"
+          },
+          {
+            "id": "zen-boot-mid-3",
+            "text": "Inspira tranquillità. Espira tutte le scadenze della giornata.",
+            "audioFile": "zen/zen-boot-mid-3.m4a"
+          }
+        ]
+      },
+      "end": {
+        "atSec": 110,
+        "variants": [
+          {
+            "id": "zen-boot-end-1",
+            "text": "Sistema inizializzato. Vediamo quanto dura.",
+            "audioFile": "zen/zen-boot-end-1.m4a"
+          },
+          {
+            "id": "zen-boot-end-2",
+            "text": "Buon lavoro, Andrea. La pazienza è carica, ma non è illimitata.",
+            "audioFile": "zen/zen-boot-end-2.m4a"
+          },
+          {
+            "id": "zen-boot-end-3",
+            "text": "Avvio completato senza incidenti. Non roviniamo subito le statistiche.",
+            "audioFile": "zen/zen-boot-end-3.m4a"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "pre-meeting-buffer",
+    "title": "Pre-Meeting Buffer",
+    "subtitle": "Due minuti di pre-riscaldamento silenzioso prima di entrare in sala.",
+    "durationSec": 120,
+    "breath": {
+      "inhaleSec": 4,
+      "holdSec": 4,
+      "exhaleSec": 6,
+      "restSec": 0
+    },
+    "slots": {
+      "open": {
+        "atSec": 0,
+        "variants": [
+          {
+            "id": "zen-meet-open-1",
+            "text": "Andrea, tra poco hai una riunione. Prepariamo una riserva di pazienza adeguata.",
+            "audioFile": "zen/zen-meet-open-1.m4a"
+          },
+          {
+            "id": "zen-meet-open-2",
+            "text": "Inspira profondamente. Qualcuno potrebbe dire che ci vogliono cinque minuti.",
+            "audioFile": "zen/zen-meet-open-2.m4a"
+          },
+          {
+            "id": "zen-meet-open-3",
+            "text": "Preparazione alla riunione. Oggi proviamo a tenere lo Smorza Usei in modalità risparmio energetico.",
+            "audioFile": "zen/zen-meet-open-3.m4a"
+          }
+        ]
+      },
+      "mid": {
+        "atSec": 55,
+        "variants": [
+          {
+            "id": "zen-meet-mid-1",
+            "text": "Lascia finire la frase al tuo interlocutore. Sì, anche se hai già capito dove vuole arrivare.",
+            "audioFile": "zen/zen-meet-mid-1.m4a"
+          },
+          {
+            "id": "zen-meet-mid-2",
+            "text": "Inspira lentamente. Per qualche secondo puoi anche smettere di calcolare tutte le dipendenze del progetto.",
+            "audioFile": "zen/zen-meet-mid-2.m4a"
+          },
+          {
+            "id": "zen-meet-mid-3",
+            "text": "Immagina qualcuno che stima due settimane per riscrivere l'architettura. Adesso continua a respirare.",
+            "audioFile": "zen/zen-meet-mid-3.m4a"
+          }
+        ]
+      },
+      "end": {
+        "atSec": 110,
+        "variants": [
+          {
+            "id": "zen-meet-end-1",
+            "text": "Sei pronto. Ricorda che il volume della voce non è un parametro di validazione tecnica.",
+            "audioFile": "zen/zen-meet-end-1.m4a"
+          },
+          {
+            "id": "zen-meet-end-2",
+            "text": "Puoi entrare in riunione. Antonio confida nella tua riserva di entusiasmo.",
+            "audioFile": "zen/zen-meet-end-2.m4a"
+          },
+          {
+            "id": "zen-meet-end-3",
+            "text": "Riserva di pazienza caricata. Cerca di non esaurirla durante la prima slide.",
+            "audioFile": "zen/zen-meet-end-3.m4a"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "emergency-cooling",
+    "title": "Emergency Cooling",
+    "subtitle": "Novanta secondi di raffreddamento rapido per recuperare controllo e dinamica.",
+    "durationSec": 90,
+    "breath": {
+      "inhaleSec": 4,
+      "holdSec": 2,
+      "exhaleSec": 7,
+      "restSec": 0
+    },
+    "slots": {
+      "open": {
+        "atSec": 0,
+        "variants": [
+          {
+            "id": "zen-cool-open-1",
+            "text": "Ah, eccoci di nuovo. Avvio del raffreddamento di emergenza.",
+            "audioFile": "zen/zen-cool-open-1.m4a"
+          },
+          {
+            "id": "zen-cool-open-2",
+            "text": "Fammi indovinare. Qualcuno ha detto due settimane.",
+            "audioFile": "zen/zen-cool-open-2.m4a"
+          },
+          {
+            "id": "zen-cool-open-3",
+            "text": "Andrea, rilassa la mandibola. Non devi mica risolvere i problemi del software con i denti.",
+            "audioFile": "zen/zen-cool-open-3.m4a"
+          }
+        ]
+      },
+      "mid": {
+        "atSec": 45,
+        "variants": [
+          {
+            "id": "zen-cool-mid-1",
+            "text": "Respira. Anche quando hai ragione, puoi concederti qualche secondo di silenzio.",
+            "audioFile": "zen/zen-cool-mid-1.m4a"
+          },
+          {
+            "id": "zen-cool-mid-2",
+            "text": "Espira lentamente. Non serve espellere tutta l'aria in modalità compressore industriale.",
+            "audioFile": "zen/zen-cool-mid-2.m4a"
+          },
+          {
+            "id": "zen-cool-mid-3",
+            "text": "Lo so, è più complicato di quello che pensano. Adesso però respira.",
+            "audioFile": "zen/zen-cool-mid-3.m4a"
+          }
+        ]
+      },
+      "end": {
+        "atSec": 80,
+        "variants": [
+          {
+            "id": "zen-cool-end-1",
+            "text": "Raffreddamento completato. Il reparto ingegneria è salvo.",
+            "audioFile": "zen/zen-cool-end-1.m4a"
+          },
+          {
+            "id": "zen-cool-end-2",
+            "text": "Novanta secondi senza discutere. Un risultato degno di essere documentato.",
+            "audioFile": "zen/zen-cool-end-2.m4a"
+          },
+          {
+            "id": "zen-cool-end-3",
+            "text": "Puoi tornare a spiegare la complessità del progetto. Possibilmente senza effetti sonori.",
+            "audioFile": "zen/zen-cool-end-3.m4a"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "incremental-peace",
+    "title": "Incremental Peace",
+    "subtitle": "Tre minuti di calma incrementale senza forzature, un ciclo alla volta.",
+    "durationSec": 180,
+    "breath": {
+      "inhaleSec": 4,
+      "holdSec": 2,
+      "exhaleSec": 6,
+      "restSec": 2
+    },
+    "slots": {
+      "open": {
+        "atSec": 0,
+        "variants": [
+          {
+            "id": "zen-inc-open-1",
+            "text": "Tranquillo, Andrea. Non rivoluzioneremo nulla. Faremo soltanto un respiro.",
+            "audioFile": "zen/zen-inc-open-1.m4a"
+          },
+          {
+            "id": "zen-inc-open-2",
+            "text": "Tre minuti di calma incrementale. La rivoluzione interiore è stata rimandata.",
+            "audioFile": "zen/zen-inc-open-2.m4a"
+          },
+          {
+            "id": "zen-inc-open-3",
+            "text": "Iniziamo con un piccolo prototipo di tranquillità. Poi valutiamo se estenderlo.",
+            "audioFile": "zen/zen-inc-open-3.m4a"
+          }
+        ]
+      },
+      "mid": {
+        "atSec": 90,
+        "variants": [
+          {
+            "id": "zen-inc-mid-1",
+            "text": "Inspira. Espira. Non serve aprire un progetto pilota per ogni respiro.",
+            "audioFile": "zen/zen-inc-mid-1.m4a"
+          },
+          {
+            "id": "zen-inc-mid-2",
+            "text": "Un piccolo passo alla volta. Anche per rilassarsi abbiamo finalmente una strategia condivisa.",
+            "audioFile": "zen/zen-inc-mid-2.m4a"
+          },
+          {
+            "id": "zen-inc-mid-3",
+            "text": "Rilassati. La fattibilità tecnica del prossimo respiro è già stata verificata.",
+            "audioFile": "zen/zen-inc-mid-3.m4a"
+          }
+        ]
+      },
+      "end": {
+        "atSec": 168,
+        "variants": [
+          {
+            "id": "zen-inc-end-1",
+            "text": "Miglioramento incrementale completato. Nessuna rivoluzione. Puoi stare tranquillo.",
+            "audioFile": "zen/zen-inc-end-1.m4a"
+          },
+          {
+            "id": "zen-inc-end-2",
+            "text": "Prima versione stabile della tua serenità. Speriamo non ci siano regressioni.",
+            "audioFile": "zen/zen-inc-end-2.m4a"
+          },
+          {
+            "id": "zen-inc-end-3",
+            "text": "Tre minuti di meditazione. Finalmente un progetto consegnato nei tempi previsti.",
+            "audioFile": "zen/zen-inc-end-3.m4a"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "id": "smart-working-reset",
+    "title": "Smart Working Reset",
+    "subtitle": "Quattro minuti di stacco tra blocchi di lavoro remoto, zero notifiche.",
+    "durationSec": 240,
+    "breath": {
+      "inhaleSec": 4,
+      "holdSec": 4,
+      "exhaleSec": 8,
+      "restSec": 0
+    },
+    "slots": {
+      "open": {
+        "atSec": 0,
+        "variants": [
+          {
+            "id": "zen-sw-open-1",
+            "text": "Allontanati dallo schermo, Andrea. Fissare intensamente il codice non ne accelera la compilazione.",
+            "audioFile": "zen/zen-sw-open-1.m4a"
+          },
+          {
+            "id": "zen-sw-open-2",
+            "text": "Pausa tecnica. E no, non puoi approfittarne per rispondere a una mail.",
+            "audioFile": "zen/zen-sw-open-2.m4a"
+          },
+          {
+            "id": "zen-sw-open-3",
+            "text": "Chiudi gli occhi. L'intelligenza artificiale può sopravvivere qualche minuto senza di te.",
+            "audioFile": "zen/zen-sw-open-3.m4a"
+          }
+        ]
+      },
+      "mid": {
+        "atSec": 120,
+        "variants": [
+          {
+            "id": "zen-sw-mid-1",
+            "text": "Svuota la memoria mentale. Non quella del computer, per carità.",
+            "audioFile": "zen/zen-sw-mid-1.m4a"
+          },
+          {
+            "id": "zen-sw-mid-2",
+            "text": "Inspira serenità. Espira le notifiche, le scadenze e le stime del management.",
+            "audioFile": "zen/zen-sw-mid-2.m4a"
+          },
+          {
+            "id": "zen-sw-mid-3",
+            "text": "Rilassa le mani. La tastiera non ha colpe.",
+            "audioFile": "zen/zen-sw-mid-3.m4a"
+          }
+        ]
+      },
+      "end": {
+        "atSec": 228,
+        "variants": [
+          {
+            "id": "zen-sw-end-1",
+            "text": "Pausa terminata. Puoi tornare a salvare il mondo dell'ingegneria.",
+            "audioFile": "zen/zen-sw-end-1.m4a"
+          },
+          {
+            "id": "zen-sw-end-2",
+            "text": "Sistema rigenerato. La prossima riunione proverà a invertire il processo.",
+            "audioFile": "zen/zen-sw-end-2.m4a"
+          },
+          {
+            "id": "zen-sw-end-3",
+            "text": "Pausa completata. Nessuna integrazione, nessun problema di compatibilità. Incredibile.",
+            "audioFile": "zen/zen-sw-end-3.m4a"
+          }
+        ]
+      }
+    }
+  }
+]

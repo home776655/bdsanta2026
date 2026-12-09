@@ -1,0 +1,362 @@
+[
+  {
+    "id": "vu-warn-01",
+    "band": "warn",
+    "text": "Attenzione: il VU Meter segnala entusiasmo in rapida salita. Consigliato meno tre dB.",
+    "audioFile": "vu/vu-warn-01.m4a"
+  },
+  {
+    "id": "vu-warn-02",
+    "band": "warn",
+    "text": "Headroom al venti percento. Un passo alla volta, Andrea, un decibel alla volta.",
+    "audioFile": "vu/vu-warn-02.m4a"
+  },
+  {
+    "id": "vu-warn-03",
+    "band": "warn",
+    "text": "Rilevata leggera saturazione armonica. Prova a passare in modalità ascolto incrementale.",
+    "audioFile": "vu/vu-warn-03.m4a"
+  },
+  {
+    "id": "vu-warn-04",
+    "band": "warn",
+    "text": "Livello vocale da sala conferenze. Ma siamo in un piccolo ufficio.",
+    "audioFile": "vu/vu-warn-04.m4a"
+  },
+  {
+    "id": "vu-warn-05",
+    "band": "warn",
+    "text": "L'AI stima all'ottanta percento che tu abbia ragione, ma al cento percento che puoi dirlo più piano.",
+    "audioFile": "vu/vu-warn-05.m4a"
+  },
+  {
+    "id": "vu-warn-06",
+    "band": "warn",
+    "text": "Gain in ingresso leggermente alto. Consigliato un orsetto gommoso da meno sei dB.",
+    "audioFile": "vu/vu-warn-06.m4a"
+  },
+  {
+    "id": "vu-warn-07",
+    "band": "warn",
+    "text": "Promemoria incrementale: prima si ascolta tutto il pacchetto, poi si invia l'ACK.",
+    "audioFile": "vu/vu-warn-07.m4a"
+  },
+  {
+    "id": "vu-warn-08",
+    "band": "warn",
+    "text": "Microfono in allerta gialla. Ottimo momento per fare un respiro di due secondi.",
+    "audioFile": "vu/vu-warn-08.m4a"
+  },
+  {
+    "id": "vu-warn-09",
+    "band": "warn",
+    "text": "Livello in salita costante. Se fosse un filtro IIR staresti avvicinandoti al cerchio unitario.",
+    "audioFile": "vu/vu-warn-09.m4a"
+  },
+  {
+    "id": "vu-warn-10",
+    "band": "warn",
+    "text": "Piccola deriva del guadagno vocale. Correggi adesso prima che serva un refactor della discussione.",
+    "audioFile": "vu/vu-warn-10.m4a"
+  },
+  {
+    "id": "vu-warn-11",
+    "band": "warn",
+    "text": "Nota di sistema: anche un'ottima idea rende meglio con sei decibel di margine.",
+    "audioFile": "vu/vu-warn-11.m4a"
+  },
+  {
+    "id": "vu-warn-12",
+    "band": "warn",
+    "text": "Stato giallo. L'approccio incrementale vale anche per il volume della voce.",
+    "audioFile": "vu/vu-warn-12.m4a"
+  },
+  {
+    "id": "vu-warn-13",
+    "band": "warn",
+    "text": "Segnale brillante, forse un filo troppo. Prova una risposta corta e a bassa latenza emotiva.",
+    "audioFile": "vu/vu-warn-13.m4a"
+  },
+  {
+    "id": "vu-warn-14",
+    "band": "warn",
+    "text": "Il VU Meter suggerisce: fai una domanda invece di alzare il guadagno.",
+    "audioFile": "vu/vu-warn-14.m4a"
+  },
+  {
+    "id": "vu-warn-15",
+    "band": "warn",
+    "text": "Attenzione alla dinamica: hai ancora margine, ma la lancetta sta già scaldando i motori.",
+    "audioFile": "vu/vu-warn-15.m4a"
+  },
+  {
+    "id": "vu-warn-16",
+    "band": "warn",
+    "text": "Attenzione: gain in aumento. Qualcuno ha detto che ci vogliono cinque minuti? Prima un bel respiro, poi la stima.",
+    "audioFile": "vu/vu-warn-16.m4a"
+  },
+  {
+    "id": "vu-warn-17",
+    "band": "warn",
+    "text": "Livello vocale in aumento. Sospetta stima di due settimane. Mantieni la calma, Andrea.",
+    "audioFile": "vu/vu-warn-17.m4a"
+  },
+  {
+    "id": "vu-warn-18",
+    "band": "warn",
+    "text": "Segnale in crescita. Ricorda che anche la pazienza si può sviluppare un passo alla volta.",
+    "audioFile": "vu/vu-warn-18.m4a"
+  },
+  {
+    "id": "vu-warn-19",
+    "band": "warn",
+    "text": "Dinamica vocale in aumento. Non vorrai mica consumare tutta la pazienza nei primi cinque minuti del meeting.",
+    "audioFile": "vu/vu-warn-19.m4a"
+  },
+  {
+    "id": "vu-clip-01",
+    "band": "clip",
+    "text": "Soft clipping rilevato. Abbassa il fader vocale e recupera margine dinamico.",
+    "audioFile": "vu/vu-clip-01.m4a"
+  },
+  {
+    "id": "vu-clip-02",
+    "band": "clip",
+    "text": "Attenzione: la forma d'onda sta squadrando. Tempo di un bel respiro lungo.",
+    "audioFile": "vu/vu-clip-02.m4a"
+  },
+  {
+    "id": "vu-clip-03",
+    "band": "clip",
+    "text": "Hai superato la soglia. Lancia la moneta: potresti avere ragione, o potresti risparmiare voce.",
+    "audioFile": "vu/vu-clip-03.m4a"
+  },
+  {
+    "id": "vu-clip-04",
+    "band": "clip",
+    "text": "Compressore ingaggiato. Se rallenti il ritmo del venti percento, il messaggio arriva il doppio più chiaro.",
+    "audioFile": "vu/vu-clip-04.m4a"
+  },
+  {
+    "id": "vu-clip-05",
+    "band": "clip",
+    "text": "Rilevato potenziale loop di feedback nella stanza. Taglia il guadagno prima che inizi a fischiare.",
+    "audioFile": "vu/vu-clip-05.m4a"
+  },
+  {
+    "id": "vu-clip-06",
+    "band": "clip",
+    "text": "Modalità incremento attivo: un punto solo alla volta, a volume da studio di registrazione.",
+    "audioFile": "vu/vu-clip-06.m4a"
+  },
+  {
+    "id": "vu-clip-07",
+    "band": "clip",
+    "text": "Le paperelle sulla scrivania stanno vibrando per risonanza. Scendi di sei decibel.",
+    "audioFile": "vu/vu-clip-07.m4a"
+  },
+  {
+    "id": "vu-clip-08",
+    "band": "clip",
+    "text": "Segnale molto caldo. Un sorso d'acqua adesso vale più di dieci slide.",
+    "audioFile": "vu/vu-clip-08.m4a"
+  },
+  {
+    "id": "vu-clip-09",
+    "band": "clip",
+    "text": "Distorsione armonica in aumento. Riduci la pendenza della risposta e torna lineare.",
+    "audioFile": "vu/vu-clip-09.m4a"
+  },
+  {
+    "id": "vu-clip-10",
+    "band": "clip",
+    "text": "Soglia superata. Ricorda: due segnali in controfase che urlano non convergono mai.",
+    "audioFile": "vu/vu-clip-10.m4a"
+  },
+  {
+    "id": "vu-clip-11",
+    "band": "clip",
+    "text": "Il buffer emotivo è quasi pieno. Svuotalo con un'espirazione lunga sei secondi.",
+    "audioFile": "vu/vu-clip-11.m4a"
+  },
+  {
+    "id": "vu-clip-12",
+    "band": "clip",
+    "text": "Arancione acceso. Parla come se stessi registrando un podcast tecnico: calmo e definito.",
+    "audioFile": "vu/vu-clip-12.m4a"
+  },
+  {
+    "id": "vu-clip-13",
+    "band": "clip",
+    "text": "Stai andando in overdrive. Metti in pausa per tre secondi: spesso l'altro si ferma da solo.",
+    "audioFile": "vu/vu-clip-13.m4a"
+  },
+  {
+    "id": "vu-clip-14",
+    "band": "clip",
+    "text": "Attenzione: il rapporto segnale-pazienza sta scendendo. Ricalibra il tono prima del prossimo periodo.",
+    "audioFile": "vu/vu-clip-14.m4a"
+  },
+  {
+    "id": "vu-clip-15",
+    "band": "clip",
+    "text": "Gain troppo spinto. Un orsetto gommoso ora vale un filtro passa-basso di quarto ordine.",
+    "audioFile": "vu/vu-clip-15.m4a"
+  },
+  {
+    "id": "vu-clip-16",
+    "band": "clip",
+    "text": "Segnale molto caldo. Anche se hanno stimato due settimane, non serve spiegare tutta la complessità in un solo respiro.",
+    "audioFile": "vu/vu-clip-16.m4a"
+  },
+  {
+    "id": "vu-clip-17",
+    "band": "clip",
+    "text": "Clipping in avvicinamento. Cinque minuti o due settimane, la stima non migliora aumentando il volume.",
+    "audioFile": "vu/vu-clip-17.m4a"
+  },
+  {
+    "id": "vu-clip-18",
+    "band": "clip",
+    "text": "Forma d'onda in saturazione. La complessità del progetto è indipendente dalla pressione sonora.",
+    "audioFile": "vu/vu-clip-18.m4a"
+  },
+  {
+    "id": "vu-clip-19",
+    "band": "clip",
+    "text": "Headroom quasi esaurito. Non devi risolvere contemporaneamente il progetto, la stima e il collega.",
+    "audioFile": "vu/vu-clip-19.m4a"
+  },
+  {
+    "id": "vu-clip-20",
+    "band": "clip",
+    "text": "Segnale troppo caldo. Metti in pausa la discussione, non necessariamente l'innovazione.",
+    "audioFile": "vu/vu-clip-20.m4a"
+  },
+  {
+    "id": "vu-red-01",
+    "band": "red",
+    "text": "Hard Limiter attivo. Pausa di cinque secondi: inspira piano, espira lungo.",
+    "audioFile": "vu/vu-red-01.m4a"
+  },
+  {
+    "id": "vu-red-02",
+    "band": "red",
+    "text": "Picco massimo raggiunto. Protezione termica in corso: rallenta e lascia scendere il rumore.",
+    "audioFile": "vu/vu-red-02.m4a"
+  },
+  {
+    "id": "vu-red-03",
+    "band": "red",
+    "text": "Rosso pieno sul VU Meter. Rimanda la risposta di trenta secondi, ne guadagna tutta la release.",
+    "audioFile": "vu/vu-red-03.m4a"
+  },
+  {
+    "id": "vu-red-04",
+    "band": "red",
+    "text": "Overdrive vocale rilevato. Stop di un minuto, un orsetto gommoso e si riparte con calma.",
+    "audioFile": "vu/vu-red-04.m4a"
+  },
+  {
+    "id": "vu-red-05",
+    "band": "red",
+    "text": "Il sistema consiglia un rollback immediato del volume. Un respiro profondo adesso.",
+    "audioFile": "vu/vu-red-05.m4a"
+  },
+  {
+    "id": "vu-red-06",
+    "band": "red",
+    "text": "Zero headroom disponibile. Fai una pausa breve: il problema resta lì, la voce no.",
+    "audioFile": "vu/vu-red-06.m4a"
+  },
+  {
+    "id": "vu-red-07",
+    "band": "red",
+    "text": "Limiter attivo. Un passo indietro, un respiro lungo: la soluzione migliore arriva sempre a freddo.",
+    "audioFile": "vu/vu-red-07.m4a"
+  },
+  {
+    "id": "vu-red-08",
+    "band": "red",
+    "text": "Segnale oltre lo zero digitale. Passa al tab Zen per novanta secondi di raffreddamento.",
+    "audioFile": "vu/vu-red-08.m4a"
+  },
+  {
+    "id": "vu-red-09",
+    "band": "red",
+    "text": "Clipping pieno. Chiudi il microfono mentale per dieci secondi e lascia raffreddare lo stadio finale.",
+    "audioFile": "vu/vu-red-09.m4a"
+  },
+  {
+    "id": "vu-red-10",
+    "band": "red",
+    "text": "Emergenza headroom. Abbassa fisicamente le spalle, guarda lontano e dimezza il volume.",
+    "audioFile": "vu/vu-red-10.m4a"
+  },
+  {
+    "id": "vu-red-11",
+    "band": "red",
+    "text": "Allarme rosso: stai entrando in saturazione dura. Rimanda il dettaglio a un secondo passaggio incrementale.",
+    "audioFile": "vu/vu-red-11.m4a"
+  },
+  {
+    "id": "vu-red-12",
+    "band": "red",
+    "text": "Protezione automatica: nessuna decisione critica andrebbe presa a zero decibel full scale.",
+    "audioFile": "vu/vu-red-12.m4a"
+  },
+  {
+    "id": "vu-red-13",
+    "band": "red",
+    "text": "Picco critico. Fai una pausa di due minuti: torni più lucido e con il doppio dell'autorevolezza.",
+    "audioFile": "vu/vu-red-13.m4a"
+  },
+  {
+    "id": "vu-red-14",
+    "band": "red",
+    "text": "Troppa energia nel segnale. Scaricala con tre respiri lenti prima di dire la prossima frase.",
+    "audioFile": "vu/vu-red-14.m4a"
+  },
+  {
+    "id": "vu-red-15",
+    "band": "red",
+    "text": "Hard Limiter in azione. Spegni l'escalation per primo: è la mossa più intelligente della stanza.",
+    "audioFile": "vu/vu-red-15.m4a"
+  },
+  {
+    "id": "vu-red-16",
+    "band": "red",
+    "text": "Hard Limiter in azione. Anche quando hai ragione, mantenere la calma è la strategia più efficace.",
+    "audioFile": "vu/vu-red-16.m4a"
+  },
+  {
+    "id": "vu-red-17",
+    "band": "red",
+    "text": "Livello critico. La complessità del progetto non cambia se ti concedi un minuto di pausa.",
+    "audioFile": "vu/vu-red-17.m4a"
+  },
+  {
+    "id": "vu-red-18",
+    "band": "red",
+    "text": "Limiter attivo. Le due settimane possono aspettare altri novanta secondi. Attiva il protocollo di raffreddamento.",
+    "audioFile": "vu/vu-red-18.m4a"
+  },
+  {
+    "id": "vu-red-19",
+    "band": "red",
+    "text": "Saturazione rilevata. Non devi convincere tutti in questo preciso istante. Respira e riparti un passo alla volta.",
+    "audioFile": "vu/vu-red-19.m4a"
+  },
+  {
+    "id": "vu-red-20",
+    "band": "red",
+    "text": "Protezione termica attivata. Il sistema raccomanda una pausa prima di proseguire con la validazione della stima.",
+    "audioFile": "vu/vu-red-20.m4a"
+  },
+  {
+    "id": "vu-red-21",
+    "band": "red",
+    "text": "Limite dinamico raggiunto. Prima recuperiamo la calma, poi affrontiamo la complessità.",
+    "audioFile": "vu/vu-red-21.m4a"
+  }
+]
