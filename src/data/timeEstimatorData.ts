@@ -1,24 +1,11 @@
-import type { ComplexityLevel, EstimatorFlags } from '../dsp/timeEstimatorEngine';
-
-export interface ComplexityOption {
-  id: ComplexityLevel;
-  code: string;
-  label: string;
-  subtitle: string;
-  accentColor: string;
-}
-
-export interface FlagOption {
-  key: keyof EstimatorFlags;
-  label: string;
-  shortTag: string;
-  highlight?: boolean;
-}
+import type { CommentCategory } from '../dsp/timeEstimatorEngine';
 
 export interface PredefinedTask {
   id: string;
   title: string;
-  defaultComplexity: ComplexityLevel;
+  category: 'ICC' | 'DSP' | 'AI' | 'Automotive' | 'Embedded' | 'Legacy' | 'Sci-Fi';
+  chipLabel?: string;
+  featured?: boolean;
 }
 
 export interface SatiricalComment {
@@ -33,390 +20,290 @@ export interface RealityCheckPhase {
   note: string;
 }
 
-export const COMPLEXITY_OPTIONS: ComplexityOption[] = [
-  {
-    id: 'trivial',
-    code: 'L1',
-    label: 'Trivial',
-    subtitle: 'Una riga, una costante, un ritocco innocuo',
-    accentColor: '#10B981',
-  },
-  {
-    id: 'standard',
-    code: 'L2',
-    label: 'Standard',
-    subtitle: 'Feature ordinaria con incognite ordinarie',
-    accentColor: '#00E6FF',
-  },
-  {
-    id: 'complex',
-    code: 'L3',
-    label: 'Complex',
-    subtitle: 'Integrazione multi-modulo, DSP o vincoli stretti',
-    accentColor: '#D4AF37',
-  },
-  {
-    id: 'architectural-revolution',
-    code: 'L4',
-    label: 'Architectural Revolution',
-    subtitle: 'Riscrittura core, migrazione o cambio paradigma',
-    accentColor: '#F97316',
-  },
-  {
-    id: 'tech-not-invented',
-    code: 'L5',
-    label: 'Technology Not Yet Invented',
-    subtitle: 'Richiede nuova fisica o miracolo certificato',
-    accentColor: '#A855F7',
-  },
-];
-
-export const FLAG_OPTIONS: FlagOption[] = [
-  {
-    key: 'requirementsIncomplete',
-    label: 'Requirements incomplete',
-    shortTag: 'REQ?',
-  },
-  {
-    key: 'legacyCode',
-    label: 'Legacy code involved',
-    shortTag: 'LEGACY',
-  },
-  {
-    key: 'multiplePlatforms',
-    label: 'Multiple platforms',
-    shortTag: 'MULTI-OS',
-  },
-  {
-    key: 'externalDependencies',
-    label: 'External dependencies',
-    shortTag: '3RD-PARTY',
-  },
-  {
-    key: 'testingRequired',
-    label: 'Testing required',
-    shortTag: 'QA/TEST',
-  },
-  {
-    key: 'customerValidation',
-    label: 'Customer validation required',
-    shortTag: 'SIGN-OFF',
-  },
-  {
-    key: 'automotiveCert',
-    label: 'Automotive certification',
-    shortTag: 'ASPICE',
-  },
-  {
-    key: 'aiExcuse',
-    label: "Tanto adesso c'è l'AI",
-    shortTag: 'AI-HYPE',
-    highlight: true,
-  },
-];
-
 export const PREDEFINED_TASKS: PredefinedTask[] = [
-  // Trivial (6)
   {
     id: 'task-01',
-    title: 'Cambiare una costante di timeout da 500ms a 750ms',
-    defaultComplexity: 'trivial',
+    title: 'Creare una nuova applicazione con ICC',
+    category: 'ICC',
+    chipLabel: 'Nuova app ICC',
+    featured: true,
   },
   {
     id: 'task-02',
-    title: 'Correggere un refuso nel messaggio di log di avvio',
-    defaultComplexity: 'trivial',
+    title: 'Sviluppare un nuovo algoritmo di separazione delle sorgenti',
+    category: 'DSP',
+    chipLabel: 'Separazione sorgenti',
+    featured: true,
   },
   {
     id: 'task-03',
-    title: 'Aggiornare il colore del LED di stato nella UI diagnostica',
-    defaultComplexity: 'trivial',
+    title: 'Implementare un nuovo AEC multicanale per cabina automotive',
+    category: 'Automotive',
+    chipLabel: 'AEC automotive',
+    featured: true,
   },
   {
     id: 'task-04',
-    title: 'Aggiungere un campo opzionale al file di configurazione JSON',
-    defaultComplexity: 'trivial',
+    title: 'Nuovo beamformer adattivo anti-rumore stradale',
+    category: 'DSP',
+    chipLabel: 'Beamformer adattivo',
+    featured: true,
   },
   {
     id: 'task-05',
-    title: 'Rinominare un pulsante in "Esporta Report" su richiesta del PM',
-    defaultComplexity: 'trivial',
+    title: 'Porting della libreria DSP su un nuovo SoC embedded',
+    category: 'Embedded',
+    chipLabel: 'Porting DSP SoC',
+    featured: true,
   },
   {
     id: 'task-06',
-    title: 'Alzare il limite massimo di gain da +6 dB a +9 dB',
-    defaultComplexity: 'trivial',
+    title: 'Integrare un modello AI real-time su microcontrollore',
+    category: 'AI',
+    chipLabel: 'AI su MCU',
+    featured: true,
   },
-
-  // Standard (6)
   {
     id: 'task-07',
-    title: 'Implementare un nuovo filtro passa-alto configurabile via API',
-    defaultComplexity: 'standard',
+    title: 'Certificazione automotive e validazione cliente OEM',
+    category: 'Automotive',
+    chipLabel: 'Certificazione OEM',
+    featured: true,
   },
   {
     id: 'task-08',
-    title: 'Aggiungere esportazione CSV delle telemetrie audio in tempo reale',
-    defaultComplexity: 'standard',
+    title: 'Riscrivere da zero il framework audio legacy',
+    category: 'Legacy',
   },
   {
     id: 'task-09',
-    title: 'Integrare la modalità dark/light sincronizzata con il sistema operativo',
-    defaultComplexity: 'standard',
+    title: 'Ottimizzare la latenza audio sotto i 4 millisecondi',
+    category: 'DSP',
   },
   {
     id: 'task-10',
-    title: 'Creare uno script di benchmark automatico per la latenza end-to-end',
-    defaultComplexity: 'standard',
+    title: 'Cambiare una costante nel codice (ma sul branch legacy)',
+    category: 'Legacy',
   },
   {
     id: 'task-11',
-    title: 'Esporre diagnostica errori su endpoint REST con autenticazione token',
-    defaultComplexity: 'standard',
+    title: 'Sviluppare un sistema di propulsione interstellare compatibile con ICC',
+    category: 'Sci-Fi',
+    chipLabel: 'Propulsione ICC',
+    featured: true,
   },
   {
     id: 'task-12',
-    title: 'Aggiungere supporto multi-lingua completo ai pannelli di configurazione',
-    defaultComplexity: 'standard',
+    title: 'Sincronizzazione clock audio sub-microsecondo su rete Ethernet automotive',
+    category: 'Automotive',
   },
-
-  // Complex (6)
   {
     id: 'task-13',
-    title: 'Porting dell’intera pipeline DSP su nuovo SoC ARM senza documentazione SDK',
-    defaultComplexity: 'complex',
+    title: 'Ridurre il consumo RAM del 60% mantenendo zero-copy in pipeline DSP',
+    category: 'Embedded',
   },
   {
     id: 'task-14',
-    title: 'Cancellazione d’eco multi-zona in cabina auto con 12 microfoni asincroni',
-    defaultComplexity: 'complex',
+    title: 'Integrare un SDK proprietario di terze parti compilato per kernel 2017',
+    category: 'Legacy',
   },
   {
     id: 'task-15',
-    title: 'Ridurre il consumo RAM del 60% mantenendo zero-copy e latenza sotto i 2ms',
-    defaultComplexity: 'complex',
+    title: 'Aggiungere supporto multi-zona ICC con 8 microfoni asincroni in cabina',
+    category: 'ICC',
   },
   {
     id: 'task-16',
-    title: 'Sincronizzazione clock audio sub-microsecondo su rete Ethernet automotive',
-    defaultComplexity: 'complex',
+    title: 'Quantizzare una rete neurale di denoising in INT8 senza degrado percettivo',
+    category: 'AI',
   },
   {
     id: 'task-17',
-    title: 'Integrare SDK proprietario di terze parti compilato solo per un kernel del 2017',
-    defaultComplexity: 'complex',
+    title: 'Implementare diagnostica telemetrica real-time per array microfonici',
+    category: 'DSP',
   },
   {
     id: 'task-18',
-    title: 'Certificazione MISRA-C + ASPICE CL2 per modulo di beamforming real-time',
-    defaultComplexity: 'complex',
+    title: 'Certificazione MISRA-C e tracciabilità ASPICE CL2 per modulo voce',
+    category: 'Automotive',
   },
-
-  // Architectural Revolution (5)
   {
     id: 'task-19',
-    title: 'Riscrivere da zero il motore audio C++ in Rust mantenendo compatibilità ABI',
-    defaultComplexity: 'architectural-revolution',
+    title: 'Migrare l’intera suite di test acustici su hardware-in-the-loop automatico',
+    category: 'Embedded',
   },
   {
     id: 'task-20',
-    title: 'Migrare il monolite desktop legacy a microservizi cloud-native real-time',
-    defaultComplexity: 'architectural-revolution',
+    title: 'Unificare 4 branch storici clienti in un’unica libreria BdSound cross-platform',
+    category: 'Legacy',
   },
   {
     id: 'task-21',
-    title: 'Unificare 4 codebase storiche diverse in un unico framework cross-platform',
-    defaultComplexity: 'architectural-revolution',
+    title: 'Cancellazione del rumore predittiva che elimina i suoni prima che vengano emessi',
+    category: 'Sci-Fi',
   },
   {
     id: 'task-22',
-    title: 'Sostituire l’intero layer di trasporto audio senza interrompere i clienti in produzione',
-    defaultComplexity: 'architectural-revolution',
-  },
-  {
-    id: 'task-23',
-    title: 'Progettare un nuovo OS real-time proprietario per l’hardware della prossima generazione',
-    defaultComplexity: 'architectural-revolution',
-  },
-
-  // Technology Not Yet Invented (5)
-  {
-    id: 'task-24',
-    title: 'Sistema di propulsione interstellare con interfaccia diagnostica CAN bus',
-    defaultComplexity: 'tech-not-invented',
-  },
-  {
-    id: 'task-25',
-    title: 'Computer quantistico portatile retrocompatibile con driver Windows XP',
-    defaultComplexity: 'tech-not-invented',
-  },
-  {
-    id: 'task-26',
-    title: 'Cancellazione del rumore predittiva che elimina i suoni prima che vengano emessi',
-    defaultComplexity: 'tech-not-invented',
-  },
-  {
-    id: 'task-27',
-    title: 'Trasmissione audio lossless istantanea più veloce della luce (zero latenza cosmica)',
-    defaultComplexity: 'tech-not-invented',
-  },
-  {
-    id: 'task-28',
-    title: 'Compilatore telepatico che trasforma le slide del cliente in firmware certificato',
-    defaultComplexity: 'tech-not-invented',
+    title: 'Compilatore telepatico che trasforma le slide del cliente in firmware ICC certificato',
+    category: 'Sci-Fi',
   },
 ];
 
-export const CALCULATION_STEPS: string[] = [
-  'Analyzing task description...',
-  'Ignoring technical constraints...',
-  'Skipping requirements verification...',
-  'Discarding legacy codebase warnings...',
-  'Bypassing QA & testing overhead...',
-  'Applying optimistic corporate multiplier...',
-  'Consulting BDsound Universal Estimation Matrix...',
-  'Calibrating unjustified 100% confidence...',
-  'Finalizing immutable delivery promise...',
-];
+export const FEATURED_TASKS: PredefinedTask[] = PREDEFINED_TASKS.filter(
+  (task) => task.featured,
+);
 
-export const ANDREA_COMMENTS_TRIVIAL: SatiricalComment[] = [
-  {
-    id: 'triv-1',
-    text: '«Cinque minuti» è il tempo che serve solo per trovare il branch giusto e capire perché la build locale non parte.',
-  },
-  {
-    id: 'triv-2',
-    text: 'Ogni volta che qualcuno dice "sono 5 minuti", un senior engineer sente un brivido lungo la schiena.',
-  },
-  {
-    id: 'triv-3',
-    text: 'Se metti 5 minuti su un task con vincoli reali, stai stimando il tempo di digitazione, non il lavoro di ingegneria.',
-  },
-  {
-    id: 'triv-4',
-    text: 'Perfetto: 5 minuti per cambiare la riga, 3 ore per capire cosa si è rotto a valle e 2 giorni per la validazione.',
-  },
-  {
-    id: 'triv-5',
-    text: 'Cinque minuti è la durata esatta della call in cui qualcuno aggiungerà altri quattro requisiti "già che ci siamo".',
-  },
-];
-
-export const ANDREA_COMMENTS_STANDARD: SatiricalComment[] = [
-  {
-    id: 'std-1',
-    text: 'Due settimane è una costante universale della natura, indipendente dalla massa, dal codice legacy e dal numero di piattaforme.',
-  },
-  {
-    id: 'std-2',
-    text: 'Ho visto progetti da 6 mesi iniziare tutti con la stessa frase: "Dai, alla fine sono due settimane fatte bene".',
-  },
-  {
-    id: 'std-3',
-    text: 'Stima approvata con il 100% di confidenza e lo 0% di requisiti scritti. Cosa potrebbe mai andare storto?',
-  },
-  {
-    id: 'std-4',
-    text: 'Non abbiamo ancora deciso cosa deve fare il sistema, ma sappiamo già con certezza matematica che ci vorranno due settimane.',
-  },
-  {
-    id: 'std-5',
-    text: 'Bellissimo il flag "Tanto adesso c\'è l\'AI": genera codice in 10 secondi e crea bug sottili che richiedono 3 settimane di debug.',
-  },
-  {
-    id: 'std-6',
-    text: 'Due settimane di sviluppo, più il piccolo dettaglio trascurabile di integrazione, testing, documentazione e certificazione.',
-  },
-  {
-    id: 'std-7',
-    text: 'La matematica aziendale è meravigliosa: 1 settimana di analisi + 3 di sviluppo + 2 di test = sempre 2 settimane.',
-  },
-];
-
-export const ANDREA_COMMENTS_PLAUSIBLE: SatiricalComment[] = [
-  {
-    id: 'plaus-1',
-    text: 'Evento rarissimo: per una volta i 5 minuti hanno una vaga parentela con la realtà. Segniamolo sul calendario.',
-  },
-  {
-    id: 'plaus-2',
-    text: 'Incredibile ma vero: nessuna trappola evidente all’orizzonte. Fai comunque un test veloce prima di esultare.',
-  },
-  {
-    id: 'plaus-3',
-    text: 'Stima sorprendentemente plausibile. Andrea approva con sospetto moderato e riserva di code review.',
-  },
-];
-
-export const ANDREA_COMMENTS_PHYSICS: SatiricalComment[] = [
-  {
-    id: 'phys-1',
-    text: 'Prima dovremmo almeno verificare se le leggi della fisica lo consentono.',
-  },
-  {
-    id: 'phys-2',
-    text: 'Due settimane per violare la termodinamica e mantenere la retrocompatibilità mi sembrano leggermente ottimistiche.',
-  },
-  {
-    id: 'phys-3',
-    text: 'Ottimo: la prima settimana inventiamo la nuova fisica, la seconda facciamo il porting e scriviamo le release notes.',
-  },
-];
+export const ANDREA_COMMENTS_BY_CATEGORY: Record<CommentCategory, SatiricalComment[]> = {
+  'snake-eyes': [
+    {
+      id: 'se-1',
+      text: 'Doppio uno! Per mezzo secondo hai sperato nei 5 minuti, poi ti sei ricordato che serve almeno compilare e aprire la PR.',
+    },
+    {
+      id: 'se-2',
+      text: '1 + 1 = 2: la matematica è chiara, sono comunque 2 settimane. I 5 minuti erano solo un’allucinazione statistica.',
+    },
+    {
+      id: 'se-3',
+      text: 'Anche con il risultato più basso possibile sui dadi, la costante gravitazionale BdSound riporta tutto a 2 settimane.',
+    },
+  ],
+  'double-six': [
+    {
+      id: 'd6-1',
+      text: 'Doppio sei! Record statistico di complessità sui dadi, ma il display BdSound non batte ciglio: sempre 2 settimane.',
+    },
+    {
+      id: 'd6-2',
+      text: '6 + 6 = 12: i dadi stanno letteralmente gridando "serve un trimestre", ma la stima ufficiale resta stoicamente 2 settimane.',
+    },
+    {
+      id: 'd6-3',
+      text: 'Nemmeno un doppio sei riesce a scalfire la certezza monolitica del motore BdSound. Andrea prende appunti in silenzio.',
+    },
+  ],
+  physics: [
+    {
+      id: 'phy-1',
+      text: 'Prima di firmare per 2 settimane dovremmo almeno verificare se le leggi della fisica lo consentono.',
+    },
+    {
+      id: 'phy-2',
+      text: 'Ottimo piano: la prima settimana violiamo la termodinamica, la seconda integriamo ICC e chiudiamo i test.',
+    },
+    {
+      id: 'phy-3',
+      text: 'Due settimane per piegare lo spazio-tempo con retrocompatibilità inclusa mi sembrano leggermente ottimistiche.',
+    },
+  ],
+  icc: [
+    {
+      id: 'icc-1',
+      text: 'Appena compare "ICC" nel titolo, i dadi rispondono 2 settimane mentre l’integrazione reale prepara il caffè per i prossimi due mesi.',
+    },
+    {
+      id: 'icc-2',
+      text: 'Creare qualcosa con ICC in 2 settimane funziona benissimo — se ignoriamo requisiti, interfacce, testing e il mondo fisico.',
+    },
+    {
+      id: 'icc-3',
+      text: 'Bellissima stima su ICC: 2 giorni di codice, 2 settimane di integrazione e almeno 3 giri di validazione sul target.',
+    },
+  ],
+  dsp: [
+    {
+      id: 'dsp-1',
+      text: 'Separazione sorgenti, AEC o beamformer in 2 settimane: in simulazione MATLAB forse, su target real-time con rumore vero ne riparliamo.',
+    },
+    {
+      id: 'dsp-2',
+      text: 'I dadi non conoscono il double-talk, il riverbero in cabina né il budget CPU del SoC. Per questo sono così sereni.',
+    },
+    {
+      id: 'dsp-3',
+      text: 'La matematica aziendale del DSP: 1 settimana di R&D + 3 di tuning + 2 di porting = sempre e comunque 2 settimane.',
+    },
+  ],
+  legacy: [
+    {
+      id: 'leg-1',
+      text: 'Toccare il branch legacy in 2 settimane? Solo trovare il compilatore giusto consuma il primo sprint.',
+    },
+    {
+      id: 'leg-2',
+      text: '«È solo una costante sul branch legacy» — famose ultime parole prima di scoprire 14 dipendenze nascoste.',
+    },
+    {
+      id: 'leg-3',
+      text: 'Riscrivere codice legacy senza test di regressione con stima a dadi: il brivido preferito di ogni senior engineer.',
+    },
+  ],
+  standard: [
+    {
+      id: 'std-1',
+      text: 'Due settimane è una costante universale BdSound, indipendente da massa, codice legacy e numero di piattaforme.',
+    },
+    {
+      id: 'std-2',
+      text: 'Ho visto progetti da 6 mesi iniziare tutti con la stessa frase: "Dai, alla fine sono due settimane fatte bene".',
+    },
+    {
+      id: 'std-3',
+      text: 'Stima approvata con il 100% di confidenza e lo 0% di requisiti scritti. Cosa potrebbe mai andare storto?',
+    },
+    {
+      id: 'std-4',
+      text: 'Due settimane di sviluppo, più il piccolo dettaglio trascurabile di PoC, integrazione, testing, debugging e validazione.',
+    },
+    {
+      id: 'std-5',
+      text: 'Qualsiasi numero esca sui dadi, il risultato converge a 2 settimane: finalmente una legge fisica più stabile della gravità.',
+    },
+  ],
+};
 
 export const REALITY_CHECK_PHASES: RealityCheckPhase[] = [
   {
-    id: 'phase-1',
+    id: 'rc-1',
     stepNumber: '01',
-    title: 'Analisi requisiti',
-    note: 'Chiarire scope, casi limite, vincoli non funzionali e criteri di accettazione.',
+    title: 'Requisiti',
+    note: 'Chiarire scope, vincoli acustici/hardware, casi limite e criteri di accettazione.',
   },
   {
-    id: 'phase-2',
+    id: 'rc-2',
     stepNumber: '02',
-    title: 'Progettazione',
-    note: 'Definire architettura, interfacce, impatti su moduli esistenti e rischi tecnici.',
+    title: 'PoC',
+    note: 'Prototipo rapido per validare fattibilità tecnica, rischi e prestazioni prima di impegnarsi.',
   },
   {
-    id: 'phase-3',
+    id: 'rc-3',
     stepNumber: '03',
-    title: 'Implementazione',
-    note: 'Scrivere codice pulito, manutenibile e coerente con gli standard del progetto.',
+    title: 'Algoritmo / DSP',
+    note: 'Progettazione matematica, stabilità numerica, tuning su segnali reali e profilazione CPU/RAM.',
   },
   {
-    id: 'phase-4',
+    id: 'rc-4',
     stepNumber: '04',
-    title: 'Code review',
-    note: 'Verifica tra pari su correttezza, prestazioni, sicurezza e leggibilità.',
+    title: 'Integrazione ICC',
+    note: 'Contratti di interfaccia, sincronizzazione flussi, compatibilità librerie e build su target.',
   },
   {
-    id: 'phase-5',
+    id: 'rc-5',
     stepNumber: '05',
-    title: 'Integrazione',
-    note: 'Merge con gli altri sottosistemi, gestione conflitti e build su target reali.',
-  },
-  {
-    id: 'phase-6',
-    stepNumber: '06',
     title: 'Testing',
-    note: 'Unit test, integration test, regressione e verifica su hardware/piattaforme.',
+    note: 'Unit test, integration test, regressione automatica e misure su hardware reale.',
   },
   {
-    id: 'phase-7',
-    stepNumber: '07',
+    id: 'rc-6',
+    stepNumber: '06',
     title: 'Debugging',
-    note: 'Indagine e risoluzione di race condition, edge case e comportamenti imprevisti.',
+    note: 'Indagine su race condition, artefatti audio, edge case di cabina e bug di piattaforma.',
   },
   {
-    id: 'phase-8',
-    stepNumber: '08',
-    title: 'Documentazione',
-    note: 'Aggiornare specifiche, note di rilascio, API doc e tracciabilità.',
-  },
-  {
-    id: 'phase-9',
-    stepNumber: '09',
-    title: 'Validazione cliente',
-    note: 'Demo, raccolta feedback, eventuali ritocchi finali e sign-off formale.',
+    id: 'rc-7',
+    stepNumber: '07',
+    title: 'Validazione',
+    note: 'Demo cliente/OEM, raccolta feedback, rifinitura finale e sign-off formale.',
   },
 ];
 
@@ -424,7 +311,7 @@ export const REALITY_CHECK_CLOSERS: SatiricalComment[] = [
   { id: 'close-1', text: 'Andrea has a point.' },
   { id: 'close-2', text: 'Engineering reality restored.' },
   { id: 'close-3', text: 'Il lavoro invisibile è comunque lavoro.' },
-  { id: 'close-4', text: 'Una stima non è una promessa.' },
-  { id: 'close-5', text: 'Finalmente qualcuno ha considerato il testing.' },
+  { id: 'close-4', text: 'Una stima non è un lancio di dadi.' },
+  { id: 'close-5', text: 'Finalmente qualcuno ha considerato l’integrazione ICC.' },
   { id: 'close-6', text: 'Andrea was right. Again.' },
 ];

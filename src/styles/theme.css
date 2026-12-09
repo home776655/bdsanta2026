@@ -1620,6 +1620,170 @@ button {
   }
 }
 
+/* Compact Hero + Uniform 6-Tile Home Grid */
+.home-hero-compact {
+  border-radius: 16px;
+}
+
+.home-hero-content-compact {
+  padding: 14px 14px 12px;
+  gap: 6px;
+}
+
+@media (min-width: 768px) {
+  .home-hero-content-compact {
+    padding: 18px 22px 16px;
+    gap: 8px;
+  }
+}
+
+.home-tiles-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 768px) {
+  .home-tiles-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.home-tile-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  aspect-ratio: 4 / 3;
+  padding: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(212, 175, 55, 0.34);
+  background: #10192A;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+@media (min-width: 768px) {
+  .home-tile-card {
+    aspect-ratio: 16 / 10;
+  }
+}
+
+.home-tile-card:hover {
+  transform: translateY(-2px);
+}
+
+.home-tile-card:active {
+  transform: scale(0.985);
+}
+
+.home-tile-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 35%, rgba(0, 230, 255, 0.16), #0B1220 75%);
+}
+
+.home-tile-bg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  display: block;
+  transition: transform 0.32s ease;
+}
+
+.home-tile-card:hover .home-tile-bg img {
+  transform: scale(1.04);
+}
+
+.home-tile-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 15, 27, 0.24) 0%,
+    rgba(9, 15, 27, 0.42) 45%,
+    rgba(7, 12, 22, 0.94) 100%
+  );
+}
+
+.home-tile-content {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 10px;
+}
+
+.home-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.home-tile-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.home-tile-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.home-tile-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.home-tile-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: #F8FAFC;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 2px 8px rgba(2, 6, 14, 0.9);
+}
+
+.home-tile-sub {
+  margin: 0;
+  font-size: 0.69rem;
+  color: #CBD5E1;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 6px rgba(2, 6, 14, 0.9);
+}
+
 .home-pillar-card {
   position: relative;
   display: flex;

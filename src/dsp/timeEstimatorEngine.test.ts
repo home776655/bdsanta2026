@@ -1,187 +1,154 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_FLAGS,
-  computeOfficialEstimate,
-  evaluateAndreaValidation,
-  type ComplexityLevel,
-  type EstimatorFlags,
+  buildAndreaReaction,
+  rollBdSoundDice,
+  type DieFace,
 } from './timeEstimatorEngine';
 
-const ALL_FLAGS_TRUE: EstimatorFlags = {
-  requirementsIncomplete: true,
-  legacyCode: true,
-  multiplePlatforms: true,
-  externalDependencies: true,
-  testingRequired: true,
-  customerValidation: true,
-  automotiveCert: true,
-  aiExcuse: true,
-};
+function createSequenceRng(values: number[]): () => number {
+  let index = 0;
+  return () => {
+    const value = values[index] ?? 0;
+    index += 1;
+    return value;
+  };
+}
 
-describe('timeEstimatorEngine — Official BDsound Estimate', () => {
-  it('ALWAYS returns "5 MINUTI" with confidence 100 for trivial complexity, even when all 8 flags are true', () => {
-    const direct = computeOfficialEstimate('trivial');
-    expect(direct).toEqual({
-      officialEstimate: '5 MINUTI',
-      confidence: 100,
-    });
+describe('timeEstimatorEngine — BdSound Universal Dice Roll Law', () => {
+  it('ALWAYS returns "2 SETTIMANE" with confidence 100 across ALL 36 dice combinations (1..6 x 1..6)', () => {
+    const faces: DieFace[] = [1, 2, 3, 4, 5, 6];
+    let combinationsChecked = 0;
 
-    const evaluatedDefault = evaluateAndreaValidation(
-      'trivial',
-      DEFAULT_FLAGS,
-      'Cambiare una costante di timeout',
-      () => 0.9,
-    );
-    expect(evaluatedDefault.officialEstimate).toBe('5 MINUTI');
-    expect(evaluatedDefault.confidence).toBe(100);
+    for (const d1 of faces) {
+      for (const d2 of faces) {
+        // Midpoint of each 1/6 bucket maps cleanly to d1 and d2
+        const rng = createSequenceRng([(d1 - 0.5) / 6, (d2 - 0.5) / 6]);
+        const result = rollBdSoundDice(rng);
 
-    const evaluatedAllFlags = evaluateAndreaValidation(
-      'trivial',
-      ALL_FLAGS_TRUE,
-      'Cambiare una costante in un firmware automotive certificato',
-      () => 0.01,
-    );
-    expect(evaluatedAllFlags.officialEstimate).toBe('5 MINUTI');
-    expect(evaluatedAllFlags.confidence).toBe(100);
+        expect(result.die1).toBe(d1);
+        expect(result.die2).toBe(d2);
+        expect(result.sum).toBe(d1 + d2);
+        expect(result.officialEstimate).toBe('2 SETTIMANE');
+        expect(result.confidence).toBe(100);
+        expect(result.isSnakeEyes).toBe(d1 === 1 && d2 === 1);
+        expect(result.isDoubleSix).toBe(d1 === 6 && d2 === 6);
+        expect(result.conversionNote).toContain('2 SETTIMANE');
+
+        combinationsChecked += 1;
+      }
+    }
+
+    expect(combinationsChecked).toBe(36);
   });
 
-  it('ALWAYS returns "2 SETTIMANE" with confidence 100 for all other 4 complexity levels regardless of flags', () => {
-    const nonTrivialLevels: ComplexityLevel[] = [
-      'standard',
-      'complex',
-      'architectural-revolution',
-      'tech-not-invented',
-    ];
+  it('flags snake eyes (1 + 1) and double six (6 + 6) with dedicated easter-egg conversion notes', () => {
+    const snakeEyes = rollBdSoundDice(createSequenceRng([0.0, 0.05]));
+    expect(snakeEyes.die1).toBe(1);
+    expect(snakeEyes.die2).toBe(1);
+    expect(snakeEyes.sum).toBe(2);
+    expect(snakeEyes.isSnakeEyes).toBe(true);
+    expect(snakeEyes.isDoubleSix).toBe(false);
+    expect(snakeEyes.officialEstimate).toBe('2 SETTIMANE');
+    expect(snakeEyes.conversionNote).toMatch(/5 MINUTI\?/i);
 
-    for (const level of nonTrivialLevels) {
-      expect(computeOfficialEstimate(level)).toEqual({
-        officialEstimate: '2 SETTIMANE',
-        confidence: 100,
-      });
+    const doubleSix = rollBdSoundDice(createSequenceRng([0.95, 0.999]));
+    expect(doubleSix.die1).toBe(6);
+    expect(doubleSix.die2).toBe(6);
+    expect(doubleSix.sum).toBe(12);
+    expect(doubleSix.isSnakeEyes).toBe(false);
+    expect(doubleSix.isDoubleSix).toBe(true);
+    expect(doubleSix.officialEstimate).toBe('2 SETTIMANE');
+    expect(doubleSix.conversionNote).toMatch(/Doppio sei/i);
+  });
 
-      const withNoFlags = evaluateAndreaValidation(
-        level,
-        DEFAULT_FLAGS,
-        'Task di test',
-        () => 0.01,
-      );
-      expect(withNoFlags.officialEstimate).toBe('2 SETTIMANE');
-      expect(withNoFlags.confidence).toBe(100);
+  it('safely clamps out-of-range or non-finite RNG outputs to valid die faces 1..6', () => {
+    const low = rollBdSoundDice(createSequenceRng([-5, Number.NaN]));
+    expect(low.die1).toBe(1);
+    expect(low.die2).toBe(1);
+    expect(low.officialEstimate).toBe('2 SETTIMANE');
 
-      const withAllFlags = evaluateAndreaValidation(
-        level,
-        ALL_FLAGS_TRUE,
-        'Task di test complesso',
-        () => 0.01,
-      );
-      expect(withAllFlags.officialEstimate).toBe('2 SETTIMANE');
-      expect(withAllFlags.confidence).toBe(100);
-    }
+    const high = rollBdSoundDice(createSequenceRng([1, 42]));
+    expect(high.die1).toBe(6);
+    expect(high.die2).toBe(6);
+    expect(high.officialEstimate).toBe('2 SETTIMANE');
   });
 });
 
-describe('timeEstimatorEngine — Andrea Validation Engine', () => {
-  it('produces coherent criticalIssues and ignoredFactors for selected flags', () => {
-    const flags: EstimatorFlags = {
-      ...DEFAULT_FLAGS,
-      requirementsIncomplete: true,
-      legacyCode: true,
-      automotiveCert: true,
-      aiExcuse: true,
-    };
+describe('timeEstimatorEngine — Andrea Reality Check Reactions', () => {
+  const normalRoll = rollBdSoundDice(createSequenceRng([0.55, 0.72])); // 4 + 5 = 9
 
-    const result = evaluateAndreaValidation(
-      'complex',
-      flags,
-      'Porting DSP su nuova ECU',
-      () => 0.5,
+  it('detects ICC integration tasks and returns technical review reaction', () => {
+    const reaction = buildAndreaReaction(
+      'Creare una nuova applicazione con ICC',
+      normalRoll,
     );
-
-    expect(result.validationStatus).toBe('Missing Requirements');
-    expect(result.ignoredFactors).toContain('Requisiti incompleti');
-    expect(result.ignoredFactors).toContain('Codice legacy');
-    expect(result.ignoredFactors).toContain('Certificazione Automotive');
-    expect(result.ignoredFactors).toContain('AI ≠ Zero Effort');
-
-    expect(
-      result.criticalIssues.some((issue) => /requisiti/i.test(issue)),
-    ).toBe(true);
-    expect(
-      result.criticalIssues.some((issue) => /legacy/i.test(issue)),
-    ).toBe(true);
-    expect(
-      result.criticalIssues.some((issue) => /automotive|aspice|misra/i.test(issue)),
-    ).toBe(true);
-    expect(
-      result.criticalIssues.some((issue) => /ai/i.test(issue)),
-    ).toBe(true);
-    expect(result.constructiveSuggestion.length).toBeGreaterThan(20);
+    expect(reaction.validationStatus).toBe('Requires Technical Review');
+    expect(reaction.commentCategory).toBe('icc');
+    expect(reaction.detectedHints.some((h) => h.id === 'icc')).toBe(true);
+    expect(reaction.constructiveTip).toMatch(/ICC/i);
   });
 
-  it('only produces "Estimate Plausible — Rare Event" on trivial complexity with zero risky flags', () => {
-    // Trivial + zero flags + low rng -> Rare Event
-    const plausible = evaluateAndreaValidation(
-      'trivial',
-      DEFAULT_FLAGS,
-      'Fix typo nel README',
-      () => 0.1,
+  it('detects source separation, AEC, AI, automotive, embedded, and legacy keywords', () => {
+    const sep = buildAndreaReaction(
+      'Sviluppare un nuovo algoritmo di separazione delle sorgenti',
+      normalRoll,
     );
-    expect(plausible.validationStatus).toBe('Estimate Plausible — Rare Event');
+    expect(sep.detectedHints.some((h) => h.id === 'source-separation')).toBe(true);
+    expect(sep.validationStatus).toBe('Complexity Underestimated');
 
-    // Trivial + zero flags + high rng -> NOT Rare Event
-    const cautious = evaluateAndreaValidation(
-      'trivial',
-      DEFAULT_FLAGS,
-      'Fix typo nel README',
-      () => 0.8,
+    const aecAuto = buildAndreaReaction(
+      'Implementare un nuovo AEC multicanale per cabina automotive',
+      normalRoll,
     );
-    expect(cautious.validationStatus).not.toBe('Estimate Plausible — Rare Event');
+    expect(aecAuto.detectedHints.some((h) => h.id === 'aec')).toBe(true);
+    expect(aecAuto.detectedHints.some((h) => h.id === 'automotive')).toBe(true);
+    expect(aecAuto.validationStatus).toBe('Complexity Underestimated');
 
-    // Trivial + any single flag true -> NEVER Rare Event even with rng() = 0
-    const flagKeys = Object.keys(DEFAULT_FLAGS) as Array<keyof EstimatorFlags>;
-    for (const key of flagKeys) {
-      const result = evaluateAndreaValidation(
-        'trivial',
-        { ...DEFAULT_FLAGS, [key]: true },
-        'Modifica banale ma con vincoli',
-        () => 0.0,
-      );
-      expect(result.validationStatus).not.toBe('Estimate Plausible — Rare Event');
-    }
+    const aiMcu = buildAndreaReaction(
+      'Integrare un modello AI real-time su microcontrollore',
+      normalRoll,
+    );
+    expect(aiMcu.detectedHints.some((h) => h.id === 'ai')).toBe(true);
+    expect(aiMcu.detectedHints.some((h) => h.id === 'embedded')).toBe(true);
 
-    // Non-trivial + zero flags -> NEVER Rare Event even with rng() = 0
-    const nonTrivialLevels: ComplexityLevel[] = [
-      'standard',
-      'complex',
-      'architectural-revolution',
-      'tech-not-invented',
-    ];
-    for (const level of nonTrivialLevels) {
-      const result = evaluateAndreaValidation(
-        level,
-        DEFAULT_FLAGS,
-        'Attività non banale',
-        () => 0.0,
-      );
-      expect(result.validationStatus).not.toBe('Estimate Plausible — Rare Event');
-    }
+    const legacy = buildAndreaReaction(
+      'Cambiare una costante nel codice (ma sul branch legacy)',
+      normalRoll,
+    );
+    expect(legacy.detectedHints.some((h) => h.id === 'legacy')).toBe(true);
+    expect(legacy.commentCategory).toBe('legacy');
   });
 
-  it('sets isTechNotInvented: true and includes the physics-law check for tech-not-invented', () => {
-    const result = evaluateAndreaValidation(
-      'tech-not-invented',
-      DEFAULT_FLAGS,
-      'Propulsione interstellare compatibile con CAN bus',
-      () => 0.2,
+  it('detects interstellar/physics tasks even when combined with ICC', () => {
+    const reaction = buildAndreaReaction(
+      'Sviluppare un sistema di propulsione interstellare compatibile con ICC',
+      normalRoll,
     );
+    expect(reaction.validationStatus).toBe('Physics Violation Detected');
+    expect(reaction.commentCategory).toBe('physics');
+    expect(reaction.detectedHints.some((h) => h.id === 'physics')).toBe(true);
+    expect(reaction.detectedHints.some((h) => h.id === 'icc')).toBe(true);
+    expect(
+      reaction.criticalNotes.some((n) => /leggi della fisica/i.test(n)),
+    ).toBe(true);
+  });
 
-    expect(result.officialEstimate).toBe('2 SETTIMANE');
-    expect(result.confidence).toBe(100);
-    expect(result.isTechNotInvented).toBe(true);
-    expect(result.validationStatus).toBe('Complexity Underestimated');
-    expect(result.criticalIssues).toContain(
-      'Prima dovremmo almeno verificare se le leggi della fisica lo consentono.',
-    );
-    expect(result.ignoredFactors).toContain('Leggi della fisica');
+  it('flags missing requirements when task text is empty', () => {
+    const reaction = buildAndreaReaction('   ', normalRoll);
+    expect(reaction.validationStatus).toBe('Missing Requirements');
+    expect(reaction.detectedHints.some((h) => h.id === 'missing-task')).toBe(true);
+    expect(reaction.constructiveTip.length).toBeGreaterThan(20);
+  });
+
+  it('propagates snake-eyes and double-six roll notes into Andrea reaction', () => {
+    const snakeRoll = rollBdSoundDice(createSequenceRng([0.01, 0.02]));
+    const snakeReaction = buildAndreaReaction('Nuova feature generica', snakeRoll);
+    expect(snakeReaction.commentCategory).toBe('snake-eyes');
+    expect(snakeReaction.criticalNotes[0]).toMatch(/Doppio 1/i);
+
+    const sixRoll = rollBdSoundDice(createSequenceRng([0.99, 0.99]));
+    const sixReaction = buildAndreaReaction('Nuova feature generica', sixRoll);
+    expect(sixReaction.commentCategory).toBe('double-six');
+    expect(sixReaction.criticalNotes[0]).toMatch(/Doppio 6/i);
   });
 });

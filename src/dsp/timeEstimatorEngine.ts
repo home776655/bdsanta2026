@@ -1,286 +1,346 @@
-export type ComplexityLevel =
-  | 'trivial'
-  | 'standard'
-  | 'complex'
-  | 'architectural-revolution'
-  | 'tech-not-invented';
+export type DieFace = 1 | 2 | 3 | 4 | 5 | 6;
 
-export interface EstimatorFlags {
-  requirementsIncomplete: boolean;
-  legacyCode: boolean;
-  multiplePlatforms: boolean;
-  externalDependencies: boolean;
-  testingRequired: boolean;
-  customerValidation: boolean;
-  automotiveCert: boolean;
-  aiExcuse: boolean;
-}
-
-export type OfficialEstimate = '5 MINUTI' | '2 SETTIMANE';
+export type OfficialEstimate = '2 SETTIMANE';
 
 export type ValidationStatus =
-  | 'Further Analysis Required'
-  | 'Estimate Not Validated'
+  | 'Physics Violation Detected'
   | 'Missing Requirements'
   | 'Complexity Underestimated'
   | 'Requires Technical Review'
-  | 'Estimate Plausible — Rare Event';
+  | 'Estimate Not Validated'
+  | 'Further Analysis Required';
 
-export interface EstimationResult {
+export type CommentCategory =
+  | 'snake-eyes'
+  | 'double-six'
+  | 'physics'
+  | 'icc'
+  | 'dsp'
+  | 'legacy'
+  | 'standard';
+
+export interface DiceRollResult {
+  die1: DieFace;
+  die2: DieFace;
+  sum: number;
   officialEstimate: OfficialEstimate;
   confidence: 100;
-  isTechNotInvented: boolean;
-  validationStatus: ValidationStatus;
-  criticalIssues: string[];
-  ignoredFactors: string[];
-  constructiveSuggestion: string;
+  isSnakeEyes: boolean;
+  isDoubleSix: boolean;
+  conversionNote: string;
 }
 
-export const DEFAULT_FLAGS: EstimatorFlags = {
-  requirementsIncomplete: false,
-  legacyCode: false,
-  multiplePlatforms: false,
-  externalDependencies: false,
-  testingRequired: false,
-  customerValidation: false,
-  automotiveCert: false,
-  aiExcuse: false,
-};
+export interface ComplexityHint {
+  id: string;
+  label: string;
+  detail: string;
+}
+
+export interface AndreaReaction {
+  validationStatus: ValidationStatus;
+  detectedHints: ComplexityHint[];
+  criticalNotes: string[];
+  constructiveTip: string;
+  commentCategory: CommentCategory;
+}
+
+function toDieFace(raw: number): DieFace {
+  const safe = Number.isFinite(raw) ? raw : 0;
+  const clamped = Math.min(0.999999999, Math.max(0, safe));
+  return (Math.floor(clamped * 6) + 1) as DieFace;
+}
+
+function buildConversionNote(die1: DieFace, die2: DieFace, sum: number): string {
+  if (die1 === 1 && die2 === 1) {
+    return 'Dadi: 1 + 1 = 2 → 5 MINUTI? No, facciamo 2 SETTIMANE.';
+  }
+  if (die1 === 6 && die2 === 6) {
+    return 'Doppio sei! Record statistico (6 + 6 = 12) → comunque 2 SETTIMANE.';
+  }
+
+  switch (sum) {
+    case 3:
+      return `Dadi: ${die1} + ${die2} = 3 → Margine prudenziale BdSound: 2 SETTIMANE.`;
+    case 4:
+      return `Dadi: ${die1} + ${die2} = 4 → Normalizzato sulla costante BdSound: 2 SETTIMANE.`;
+    case 5:
+      return `Dadi: ${die1} + ${die2} = 5 → Arrotondato scientificamente a: 2 SETTIMANE.`;
+    case 6:
+      return `Dadi: ${die1} + ${die2} = 6 → Proiezione lineare su sprint BdSound: 2 SETTIMANE.`;
+    case 7:
+      return `Dadi: ${die1} + ${die2} = 7 → Media gaussiana perfetta → 2 SETTIMANE.`;
+    case 8:
+      return `Dadi: ${die1} + ${die2} = 8 → Calibrato con fattore ottimismo 100%: 2 SETTIMANE.`;
+    case 9:
+      return `Dadi: ${die1} + ${die2} = 9 → Arrotondato scientificamente a: 2 SETTIMANE.`;
+    case 10:
+      return `Dadi: ${die1} + ${die2} = 10 → Compresso senza perdita di fiducia in: 2 SETTIMANE.`;
+    case 11:
+      return `Dadi: ${die1} + ${die2} = 11 → Limite superiore del dado ignorato → 2 SETTIMANE.`;
+    default:
+      return `Dadi: ${die1} + ${die2} = ${sum} → Arrotondato scientificamente a: 2 SETTIMANE.`;
+  }
+}
 
 /**
- * Deterministic BDsound official estimation law:
- * - 'trivial' -> ALWAYS '5 MINUTI'
- * - Any other complexity level -> ALWAYS '2 SETTIMANE'
- * - Confidence is ALWAYS 100%
- * - Technical flags are proudly ignored.
+ * Universal BdSound Dice-Driven Estimation Engine:
+ * Rolls two genuinely random 6-sided dice (1..6 each), sums them (2..12),
+ * and ALWAYS concludes with '2 SETTIMANE' at 100% confidence.
  */
-export function computeOfficialEstimate(complexity: ComplexityLevel): {
-  officialEstimate: OfficialEstimate;
-  confidence: 100;
-} {
+export function rollBdSoundDice(rng: () => number = Math.random): DiceRollResult {
+  const die1 = toDieFace(rng());
+  const die2 = toDieFace(rng());
+  const sum = die1 + die2;
+  const isSnakeEyes = die1 === 1 && die2 === 1;
+  const isDoubleSix = die1 === 6 && die2 === 6;
+
   return {
-    officialEstimate: complexity === 'trivial' ? '5 MINUTI' : '2 SETTIMANE',
+    die1,
+    die2,
+    sum,
+    officialEstimate: '2 SETTIMANE',
     confidence: 100,
+    isSnakeEyes,
+    isDoubleSix,
+    conversionNote: buildConversionNote(die1, die2, sum),
   };
 }
 
-function countActiveFlags(flags: EstimatorFlags): number {
-  let count = 0;
-  if (flags.requirementsIncomplete) count += 1;
-  if (flags.legacyCode) count += 1;
-  if (flags.multiplePlatforms) count += 1;
-  if (flags.externalDependencies) count += 1;
-  if (flags.testingRequired) count += 1;
-  if (flags.customerValidation) count += 1;
-  if (flags.automotiveCert) count += 1;
-  if (flags.aiExcuse) count += 1;
-  return count;
+interface KeywordRule {
+  id: string;
+  pattern: RegExp;
+  label: string;
+  detail: string;
+  criticalNote: string;
 }
 
+const KEYWORD_RULES: KeywordRule[] = [
+  {
+    id: 'physics',
+    pattern: /interstell|quantist|telepat|più veloce della luce|antigravit|fisica|wormhole|warp|prima che vengano emessi/i,
+    label: 'Leggi della Fisica',
+    detail: 'Richiede ricerca fondamentale o violazione della causalità',
+    criticalNote:
+      'Prima di confermare 2 settimane dovremmo almeno verificare se le leggi della fisica lo consentono.',
+  },
+  {
+    id: 'icc',
+    pattern: /\bicc\b/i,
+    label: 'Integrazione ICC',
+    detail: 'Interfacce ICC, sincronizzazione stati e test di sistema',
+    criticalNote:
+      'Coinvolge ICC: contratti di interfaccia, compatibilità tra moduli e test di integrazione reali non stanno in un lancio di dadi.',
+  },
+  {
+    id: 'source-separation',
+    pattern: /separazione.*sorgent|source separation|sorgenti/i,
+    label: 'Separazione Sorgenti',
+    detail: 'R&D algoritmico, dataset acustici e tuning percettivo',
+    criticalNote:
+      'Sviluppare un algoritmo di separazione delle sorgenti implica PoC, valutazione oggettiva/percettiva e iterazioni su casi rumorosi reali.',
+  },
+  {
+    id: 'aec',
+    pattern: /\baec\b|cancellazione d['’]eco|echo/i,
+    label: 'AEC Multicanale',
+    detail: 'Convergenza double-talk, non-linearità e acustica reale',
+    criticalNote:
+      'Un AEC multicanale richiede tuning su riverbero, double-talk e percorsi acustici reali: la simulazione offline è solo l’inizio.',
+  },
+  {
+    id: 'dsp',
+    pattern: /beamform|\bdsp\b|latenza|millisecond|microsecond|filtro|audio|real-?time/i,
+    label: 'DSP & Real-Time',
+    detail: 'Vincoli stretti di latenza, CPU, memoria e stabilità numerica',
+    criticalNote:
+      'Vincoli DSP real-time rilevati: profilazione su target, gestione buffer e casi limite numerici vanno stimati esplicitamente.',
+  },
+  {
+    id: 'ai',
+    pattern: /\bai\b|modello|neural|machine learning|\bml\b|quantizz/i,
+    label: 'AI Embedded',
+    detail: 'Quantizzazione, footprint RAM/Flash e validazione edge-case',
+    criticalNote:
+      'Integrare un modello AI real-time richiede quantizzazione, benchmark di inferenza e verifica di robustezza su dati fuori distribuzione.',
+  },
+  {
+    id: 'automotive',
+    pattern: /automotive|\boem\b|certificazion|aspice|misra|cabina|\becu\b|can bus/i,
+    label: 'Automotive / OEM',
+    detail: 'Tracciabilità, ASPICE/MISRA, validazione OEM e sign-off',
+    criticalNote:
+      'Contesto automotive/OEM rilevato: documentazione formale, tracciabilità requisiti e cicli di validazione cliente raramente entrano in 2 settimane.',
+  },
+  {
+    id: 'embedded',
+    pattern: /porting|\bsoc\b|embedded|microcontrollor|firmware|\barm\b|rtos|hardware/i,
+    label: 'Target Embedded / SoC',
+    detail: 'SDK, toolchain, driver e debugging su scheda fisica',
+    criticalNote:
+      'Porting su hardware/SoC embedded: toolchain opache, limiti DMA/cache e debug su board fisica introducono incognite non banali.',
+  },
+  {
+    id: 'legacy',
+    pattern: /legacy|riscriv|da zero|monolit|branch legacy|retrocompatib/i,
+    label: 'Codice Legacy',
+    detail: 'Dipendenze implicite, test mancanti e rischio regressioni',
+    criticalNote:
+      'Codice legacy coinvolto: anche una modifica apparentemente piccola può attivare effetti collaterali nascosti e richiedere test di regressione.',
+  },
+];
+
 /**
- * Andrea Validation Engine™:
- * Critically audits the official BDsound estimate against complexity,
- * active technical risk factors, and task description.
+ * Andrea Reality Check Engine:
+ * Inspects the task description and the dice roll result to produce
+ * an engineering validation status, detected complexity hints, critical notes,
+ * and a constructive incremental tip.
  */
-export function evaluateAndreaValidation(
-  complexity: ComplexityLevel,
-  flags: EstimatorFlags,
+export function buildAndreaReaction(
   taskText: string,
-  rng: () => number = Math.random,
-): EstimationResult {
-  const { officialEstimate, confidence } = computeOfficialEstimate(complexity);
-  const isTechNotInvented = complexity === 'tech-not-invented';
-  const activeFlagCount = countActiveFlags(flags);
-  const hasAnyRiskFlag = activeFlagCount > 0;
-  const trimmedTask = taskText.trim();
+  roll: DiceRollResult,
+): AndreaReaction {
+  const trimmed = taskText.trim();
+  const detectedHints: ComplexityHint[] = [];
+  const criticalNotes: string[] = [];
 
-  const criticalIssues: string[] = [];
-  const ignoredFactors: string[] = [];
-
-  if (isTechNotInvented) {
-    criticalIssues.push(
-      'Prima dovremmo almeno verificare se le leggi della fisica lo consentono.',
+  if (trimmed.length === 0) {
+    detectedHints.push({
+      id: 'missing-task',
+      label: 'Requisiti Assenti',
+      detail: 'Nessun task descritto: stima eseguita sul vuoto pneumatico',
+    });
+    criticalNotes.push(
+      'Nessuna descrizione del task fornita: i dadi hanno comunque votato 2 settimane con il 100% di fiducia.',
     );
-    criticalIssues.push(
-      'La tecnologia richiesta non esiste ancora: stimare 2 settimane presume un premio Nobel entro venerdì.',
-    );
-    ignoredFactors.push(
-      'Leggi della fisica',
-      'Ricerca fondamentale',
-      'Fattibilità scientifica',
-    );
-  } else if (complexity === 'architectural-revolution') {
-    criticalIssues.push(
-      'Rivoluzione architetturale compressa in uno sprint standard senza piano di migrazione né analisi di regressione.',
-    );
-    ignoredFactors.push('Design architetturale', 'Piano di migrazione', 'Backward compatibility');
-  } else if (complexity === 'complex') {
-    criticalIssues.push(
-      'Complessità elevata con possibili colli di bottiglia di integrazione e casi limite non ancora mappati.',
-    );
-    ignoredFactors.push('Edge case & integrazione', 'Analisi dei rischi');
-  } else if (complexity === 'standard') {
-    ignoredFactors.push('Code review', 'Debugging & hardening');
+    return {
+      validationStatus: 'Missing Requirements',
+      detectedHints,
+      criticalNotes,
+      constructiveTip:
+        'Scrivi almeno obiettivo, vincoli di piattaforma e criteri di accettazione prima di trasformare una stima in una promessa di consegna.',
+      commentCategory: roll.isSnakeEyes
+        ? 'snake-eyes'
+        : roll.isDoubleSix
+          ? 'double-six'
+          : 'standard',
+    };
   }
 
-  if (flags.requirementsIncomplete) {
-    criticalIssues.push(
-      'Requisiti incompleti o ambigui: stimare senza criteri di accettazione porta inevitabilmente a rilavorazioni.',
-    );
-    ignoredFactors.push('Requisiti incompleti');
+  const matchedIds = new Set<string>();
+  for (const rule of KEYWORD_RULES) {
+    if (rule.pattern.test(trimmed)) {
+      matchedIds.add(rule.id);
+      detectedHints.push({
+        id: rule.id,
+        label: rule.label,
+        detail: rule.detail,
+      });
+      criticalNotes.push(rule.criticalNote);
+    }
   }
 
-  if (flags.legacyCode) {
-    criticalIssues.push(
-      'Codice legacy coinvolto: dipendenze implicite, assenza di test e side-effect nascosti moltiplicano i tempi reali.',
+  // Always add roll-specific nuance for snake eyes or double six
+  if (roll.isSnakeEyes) {
+    criticalNotes.unshift(
+      'Doppio 1 (1 + 1 = 2): per 0,6 secondi qualcuno ha sperato in "5 minuti", poi la realtà ingegneristica ha ripristinato le 2 settimane.',
     );
-    ignoredFactors.push('Codice legacy');
+  } else if (roll.isDoubleSix) {
+    criticalNotes.unshift(
+      'Doppio 6 (6 + 6 = 12): i dadi hanno segnalato massima complessità, ma il convertitore BdSound ha comunque bloccato il display su 2 settimane.',
+    );
   }
 
-  if (flags.multiplePlatforms) {
-    criticalIssues.push(
-      'Target multipiattaforma: differenze di compilatore, ABI, driver e pipeline di build non sono state conteggiate.',
+  if (detectedHints.length === 0) {
+    detectedHints.push(
+      {
+        id: 'scope-hidden',
+        label: 'Scope da Chiarire',
+        detail: 'Dipendenze, test e integrazione non ancora esplosi',
+      },
+      {
+        id: 'testing-overhead',
+        label: 'Testing & Review',
+        detail: 'Code review, regressione e validazione sul target reale',
+      },
     );
-    ignoredFactors.push('Matrice multipiattaforma');
   }
 
-  if (flags.externalDependencies) {
-    criticalIssues.push(
-      'Dipendenze esterne presenti: tempi di risposta di terze parti, SDK opachi o API instabili fuori dal controllo del team.',
+  if (criticalNotes.length === 0) {
+    criticalNotes.push(
+      'I dadi ignorano analisi dei requisiti, dipendenze esterne, testing e debugging: serve una scomposizione tecnica reale.',
     );
-    ignoredFactors.push('Dipendenze esterne');
-  }
-
-  if (flags.testingRequired) {
-    criticalIssues.push(
-      'Testing obbligatorio ignorato dalla stima: unit test, test di integrazione e verifica su target reale richiedono tempo dedicato.',
-    );
-    ignoredFactors.push('Testing & QA');
-  }
-
-  if (flags.customerValidation) {
-    criticalIssues.push(
-      'Validazione cliente richiesta: i cicli di feedback, demo e approvazione raramente avvengono in tempo zero.',
-    );
-    ignoredFactors.push('Validazione cliente');
-  }
-
-  if (flags.automotiveCert) {
-    criticalIssues.push(
-      'Certificazione Automotive attiva: tracciabilità requisiti, ASPICE, MISRA e documentazione formale non stanno in 2 settimane.',
-    );
-    ignoredFactors.push('Certificazione Automotive');
-  }
-
-  if (flags.aiExcuse) {
-    criticalIssues.push(
-      'Assunzione "Tanto adesso c\'è l\'AI": generare codice è veloce, ma verifica, integrazione, sicurezza e debugging restano a carico umano.',
-    );
-    ignoredFactors.push('AI ≠ Zero Effort');
-  }
-
-  if (trimmedTask.length === 0) {
-    criticalIssues.push(
-      'Nessuna descrizione del task fornita: stiamo letteralmente stimando il vuoto pneumatico.',
-    );
-    ignoredFactors.push('Definizione del task');
   }
 
   // Determine ValidationStatus
   let validationStatus: ValidationStatus;
-
-  if (complexity === 'trivial' && !hasAnyRiskFlag && rng() < 0.35) {
-    validationStatus = 'Estimate Plausible — Rare Event';
-    if (criticalIssues.length === 0) {
-      criticalIssues.push(
-        'Nessuna criticità bloccante rilevata: per una volta i 5 minuti potrebbero quasi avvicinarsi alla realtà (esclusa la CI).',
-      );
-    }
-    if (ignoredFactors.length === 0) {
-      ignoredFactors.push('Tempo di build/CI', 'Code review minima');
-    }
-  } else if (isTechNotInvented) {
-    validationStatus = 'Complexity Underestimated';
-  } else if (flags.requirementsIncomplete) {
-    validationStatus = 'Missing Requirements';
+  if (matchedIds.has('physics')) {
+    validationStatus = 'Physics Violation Detected';
   } else if (
-    complexity === 'architectural-revolution' ||
-    flags.automotiveCert ||
-    (complexity === 'trivial' && activeFlagCount >= 2)
+    matchedIds.has('automotive') ||
+    matchedIds.has('source-separation') ||
+    matchedIds.has('aec') ||
+    matchedIds.size >= 3
   ) {
     validationStatus = 'Complexity Underestimated';
-  } else if (
-    flags.legacyCode ||
-    flags.multiplePlatforms ||
-    flags.externalDependencies
-  ) {
+  } else if (matchedIds.has('icc') || matchedIds.has('legacy') || matchedIds.has('embedded')) {
     validationStatus = 'Requires Technical Review';
-  } else if (complexity === 'complex' || flags.aiExcuse) {
+  } else if (matchedIds.has('ai') || matchedIds.has('dsp')) {
     validationStatus = 'Estimate Not Validated';
-  } else if (
-    flags.testingRequired ||
-    flags.customerValidation ||
-    complexity === 'standard'
-  ) {
+  } else {
     validationStatus = 'Further Analysis Required';
-  } else {
-    // Trivial without risk flags when rare event didn't trigger
-    validationStatus = 'Requires Technical Review';
-    if (criticalIssues.length === 0) {
-      criticalIssues.push(
-        'Anche una modifica banale richiede checkout, verifica di regressione, review e deploy: 5 minuti coprono a malapena l\'apertura dell\'IDE.',
-      );
-    }
-    if (ignoredFactors.length === 0) {
-      ignoredFactors.push('Code review', 'Pipeline CI/CD', 'Context switching');
-    }
   }
 
-  // Ensure standard/complex with no flags still have at least one clear critique
-  if (criticalIssues.length === 0) {
-    criticalIssues.push(
-      'La stima ufficiale ignora analisi, review, integrazione e gestione degli imprevisti: serve una scomposizione reale del lavoro.',
-    );
+  // Determine constructive incremental tip
+  let constructiveTip: string;
+  if (matchedIds.has('physics')) {
+    constructiveTip =
+      'Avvia uno spike di fattibilità time-boxed di 2 giorni per verificare cosa è fisicamente realizzabile oggi prima di promettere una data.';
+  } else if (matchedIds.has('icc')) {
+    constructiveTip =
+      'Definisci subito interfacce ICC e scenari di integrazione, valida il flusso end-to-end con un piccolo PoC e stima separatamente testing e validazione.';
+  } else if (matchedIds.has('automotive')) {
+    constructiveTip =
+      'Separa la milestone del prototipo tecnico dalla fase di certificazione/validazione OEM, allocando buffer dedicati per tracciabilità e audit.';
+  } else if (matchedIds.has('source-separation') || matchedIds.has('aec') || matchedIds.has('ai')) {
+    constructiveTip =
+      'Spezza il lavoro in: (1) benchmark offline e PoC su dataset reale, (2) ottimizzazione real-time su target, (3) validazione acustica e regressione.';
+  } else if (matchedIds.has('legacy')) {
+    constructiveTip =
+      'Dedica 1-2 giorni a mappare le dipendenze del branch legacy e aggiungere test di caratterizzazione prima di fissare la consegna.';
+  } else {
+    constructiveTip =
+      'Scomponi il task in micro-fasi verificabili (requisiti, PoC, implementazione, integrazione, testing) e comunica un intervallo realistico invece di una costante fissa.';
   }
 
-  // Deduplicate ignoredFactors while preserving order
-  const uniqueIgnoredFactors = Array.from(new Set(ignoredFactors));
-
-  // Build tailored constructive engineering suggestion
-  let constructiveSuggestion: string;
-  if (isTechNotInvented) {
-    constructiveSuggestion =
-      'Prima di impegnarsi su una data, avvia uno studio di fattibilità (spike time-boxed) per verificare vincoli fisici, stato dell\'arte e alternative tecnologiche realistiche.';
-  } else if (validationStatus === 'Estimate Plausible — Rare Event') {
-    constructiveSuggestion =
-      'Stima insolitamente ragionevole: esegui comunque un rapido controllo di regressione, una review sintetica e verifica il passaggio della pipeline prima del merge.';
-  } else if (flags.requirementsIncomplete) {
-    constructiveSuggestion =
-      'Congela prima un documento minimo di requisiti e criteri di accettazione con gli stakeholder, poi scomponi il task in sotto-attività stimabili singolarmente.';
-  } else if (flags.automotiveCert) {
-    constructiveSuggestion =
-      'Separa chiaramente la milestone di prototipo tecnico dalla fase di compliance/certificazione (tracciabilità, test formali, audit), allocando buffer dedicati per la documentazione.';
-  } else if (complexity === 'architectural-revolution') {
-    constructiveSuggestion =
-      'Scrivi un breve RFC architetturale, valida i rischi principali con un piccolo PoC isolato e pianifica una migrazione incrementale a fasi invece di un big-bang in 2 settimane.';
-  } else if (flags.legacyCode || flags.externalDependencies) {
-    constructiveSuggestion =
-      'Dedica 1-2 giorni di analisi esplorativa per mappare le dipendenze reali e aggiungere test di caratterizzazione prima di fornire una data di consegna impegnativa.';
-  } else if (flags.aiExcuse) {
-    constructiveSuggestion =
-      'Usa pure l\'AI come acceleratore per boilerplate e bozze, ma pianifica esplicitamente tempo per design, review rigorosa, test automatici e debugging dei casi limite.';
+  // Determine comment category for Andrea's satirical quote pool
+  let commentCategory: CommentCategory;
+  if (matchedIds.has('physics')) {
+    commentCategory = 'physics';
+  } else if (roll.isSnakeEyes) {
+    commentCategory = 'snake-eyes';
+  } else if (roll.isDoubleSix) {
+    commentCategory = 'double-six';
+  } else if (matchedIds.has('icc')) {
+    commentCategory = 'icc';
+  } else if (matchedIds.has('legacy')) {
+    commentCategory = 'legacy';
+  } else if (
+    matchedIds.has('source-separation') ||
+    matchedIds.has('aec') ||
+    matchedIds.has('dsp') ||
+    matchedIds.has('ai') ||
+    matchedIds.has('embedded')
+  ) {
+    commentCategory = 'dsp';
   } else {
-    constructiveSuggestion =
-      'Scomponi l\'attività in fasi concrete (analisi, implementazione, review, test, integrazione), identifica le incognite principali e comunica un intervallo realistico invece di un numero simbolico.';
+    commentCategory = 'standard';
   }
 
   return {
-    officialEstimate,
-    confidence,
-    isTechNotInvented,
     validationStatus,
-    criticalIssues,
-    ignoredFactors: uniqueIgnoredFactors,
-    constructiveSuggestion,
+    detectedHints,
+    criticalNotes,
+    constructiveTip,
+    commentCategory,
   };
 }

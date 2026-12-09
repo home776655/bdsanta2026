@@ -78,7 +78,7 @@ export function App() {
         <Suspense
           fallback={
             <div className="panel mono" style={{ textAlign: 'center', padding: '28px 16px', color: '#D4AF37' }}>
-              Caricamento Smorza Usei Compressor™...
+              Caricamento Smorza Usei...
             </div>
           }
         >
@@ -91,7 +91,7 @@ export function App() {
         <Suspense
           fallback={
             <div className="panel mono" style={{ textAlign: 'center', padding: '28px 16px', color: '#00E6FF' }}>
-              Caricamento BDsound Time Estimator™...
+              Caricamento BdSound Time Estimator™...
             </div>
           }
         >
