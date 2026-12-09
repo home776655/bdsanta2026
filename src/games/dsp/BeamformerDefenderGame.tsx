@@ -1,33 +1,40 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ChevronRight,
-  RotateCcw,
-  ShieldAlert,
-  Sparkles,
-  Trophy,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { ChevronRight, RotateCcw, ShieldAlert, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { VirtualJoypad, type JoypadState } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
 import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audioSettings';
+import { AdaptiveQualityMonitor, QUALITY_PROFILES } from '../../utils/adaptiveQuality';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
+import {
+  TWO_PI,
+  captureHalfAngle,
+  dragAngleDelta,
+  isCaptured,
+  mergeBestScore,
+  normAngle,
+  nullCooldown,
+  nullHalfAngle,
+  patternGain,
+  pickNullTarget,
+  smoothAngle,
+  starsFromHits,
+  type BestScore,
+} from './beamformer/beamformerLogic';
+import {
+  ICON_LABEL,
+  ICON_RIM,
+  buildBaseLayer,
+  buildGlow,
+  buildSprite,
+  radarGeom,
+  type SourceIcon,
+} from './beamformer/beamformerRender';
 
-type WaveSourceKind = 'voice' | 'noise' | 'engine' | 'boss';
-type EverydayNoiseKind = 'traffic' | 'keyboard' | 'paper' | 'coffee' | 'siren';
-
-const NOISE_KINDS: readonly EverydayNoiseKind[] = [
-  'traffic',
-  'keyboard',
-  'paper',
-  'coffee',
-  'siren',
-];
-
-function randomNoiseKind(): EverydayNoiseKind {
-  return NOISE_KINDS[Math.floor(Math.random() * NOISE_KINDS.length)];
-}
+type WaveKind = 'voice' | 'noise' | 'engine' | 'boss';
+type NoiseIcon = 'phone' | 'siren' | 'keyboard' | 'coffee';
+const NOISE_ICONS: readonly NoiseIcon[] = ['phone', 'siren', 'keyboard', 'coffee'];
 
 interface LevelDef {
   level: number;
@@ -44,33 +51,32 @@ interface LevelDef {
 
 interface IncomingWave {
   id: number;
-  kind: WaveSourceKind;
-  noiseKind?: EverydayNoiseKind;
+  kind: WaveKind;
+  icon: SourceIcon;
+  isNoise: boolean;
   angle: number;
   angVel: number;
   dist: number;
   speed: number;
   hp: number;
-  maxHp: number;
   resolved: boolean;
+  phase: number;
 }
 
-interface NullPulse {
-  angle: number;
-  dist: number;
+interface Ripple {
+  x: number;
+  y: number;
   life: number;
   maxLife: number;
-}
-
-interface ShockRing {
-  angle: number;
-  dist: number;
-  life: number;
-  maxLife: number;
+  maxR: number;
   color: string;
 }
-
-interface CancelParticle {
+interface Zap {
+  angle: number;
+  dist: number;
+  life: number;
+}
+interface Particle {
   x: number;
   y: number;
   vx: number;
@@ -80,7 +86,6 @@ interface CancelParticle {
   color: string;
   size: number;
 }
-
 interface FloatingTag {
   x: number;
   y: number;
@@ -90,419 +95,70 @@ interface FloatingTag {
 }
 
 const LEVELS: readonly LevelDef[] = [
-  {
-    level: 1,
-    title: 'Studio',
-    subtitle: 'Cattura VOX (cyan) nel lobo e cancella EMI (rosso) con NULL.',
-    targetResolved: 6,
-    spawnIntervalSec: 1.55,
-    baseSpeed: 36,
-    oppositePairs: false,
-    orbiting: false,
-    carCabinNoise: false,
-    isBoss: false,
-  },
-  {
-    level: 2,
-    title: 'Disturbi Opposti',
-    subtitle: 'Coppie EMI contrapposte a 180°: ruota rapido e colpisci!',
-    targetResolved: 8,
-    spawnIntervalSec: 1.8,
-    baseSpeed: 38,
-    oppositePairs: true,
-    orbiting: false,
-    carCabinNoise: false,
-    isBoss: false,
-  },
-  {
-    level: 3,
-    title: 'Sorgenti Orbitanti',
-    subtitle: 'Le onde orbitano mentre avanzano: anticipa la traiettoria!',
-    targetResolved: 9,
-    spawnIntervalSec: 1.4,
-    baseSpeed: 35,
-    oppositePairs: false,
-    orbiting: true,
-    carCabinNoise: false,
-    isBoss: false,
-  },
-  {
-    level: 4,
-    title: 'Abitacolo Auto',
-    subtitle: 'Rumore motore costante (ENG) + interferenze stradali!',
-    targetResolved: 10,
-    spawnIntervalSec: 1.35,
-    baseSpeed: 42,
-    oppositePairs: false,
-    orbiting: true,
-    carCabinNoise: true,
-    isBoss: false,
-  },
-  {
-    level: 5,
-    title: 'Siren Boss',
-    subtitle: 'Onda rossa gigante multi-colpo: colpiscila ripetutamente con NULL!',
-    targetResolved: 1,
-    spawnIntervalSec: 2.1,
-    baseSpeed: 40,
-    oppositePairs: false,
-    orbiting: true,
-    carCabinNoise: false,
-    isBoss: true,
-  },
+  { level: 1, title: 'Studio', subtitle: 'VOX dentro il lobo, EMI annullate da sole.', targetResolved: 6, spawnIntervalSec: 1.6, baseSpeed: 34, oppositePairs: false, orbiting: false, carCabinNoise: false, isBoss: false },
+  { level: 2, title: 'Disturbi Opposti', subtitle: 'Coppie EMI a 180°: ruota in fretta.', targetResolved: 8, spawnIntervalSec: 1.85, baseSpeed: 36, oppositePairs: true, orbiting: false, carCabinNoise: false, isBoss: false },
+  { level: 3, title: 'Sorgenti Orbitanti', subtitle: 'Le onde orbitano: anticipa la traiettoria.', targetResolved: 9, spawnIntervalSec: 1.45, baseSpeed: 34, oppositePairs: false, orbiting: true, carCabinNoise: false, isBoss: false },
+  { level: 4, title: 'Abitacolo Auto', subtitle: 'Motore costante (ENG) più disturbi stradali.', targetResolved: 10, spawnIntervalSec: 1.4, baseSpeed: 40, oppositePairs: false, orbiting: true, carCabinNoise: true, isBoss: false },
+  { level: 5, title: 'Siren Boss', subtitle: 'Sirena gigante: tienila nel lobo per colpirla.', targetResolved: 1, spawnIntervalSec: 2.2, baseSpeed: 38, oppositePairs: false, orbiting: true, carCabinNoise: false, isBoss: true },
 ];
 
 const ARRAY_RADIUS = 23;
 const MAX_DIST = 158;
 const BOSS_MAX_HP = 7;
-const TILT_Y = 0.68;
+const BEST_KEY = 'beamformer:best';
+const SPRITE_R = 15;
+const BOSS_R = 26;
+const BEAM_FOLLOW_RATE = 22;
+const KEY_TURN_SPEED = 2.8;
+const GAMEPAD_TURN_SPEED = 3.2;
 
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
+interface LevelModalState {
+  completedLevel: number;
+  isVictory: boolean;
+  stars: 1 | 2 | 3;
+  levelScore: number;
+  hits: number;
+  best: BestScore;
+  newBest: boolean;
 }
 
-function normalizeAngleDiff(a: number, b: number): number {
-  let d = a - b;
-  while (d > Math.PI) d -= Math.PI * 2;
-  while (d < -Math.PI) d += Math.PI * 2;
-  return d;
+interface Layers {
+  key: string;
+  base: HTMLCanvasElement;
+  sprites: Record<SourceIcon, HTMLCanvasElement>;
+  glowCyan: HTMLCanvasElement;
+  glowRed: HTMLCanvasElement;
+  glowGold: HTMLCanvasElement;
 }
 
-function getRadarGeometry(width: number, height: number): {
-  cx: number;
-  cy: number;
-  scale: number;
-} {
-  const cx = width * 0.5;
-  const cy = height * 0.52;
-  const scaleX = (width - 28) / (MAX_DIST * 2);
-  const scaleY = (height - 34) / (MAX_DIST * 2 * TILT_Y);
-  const scale = Math.max(0.62, Math.min(scaleX, scaleY));
-  return { cx, cy, scale };
-}
+const ALL_ICONS: readonly SourceIcon[] = ['voice', 'phone', 'siren', 'keyboard', 'coffee', 'engine', 'boss'];
 
-function radarToScreen(
-  angle: number,
-  dist: number,
-  cx: number,
-  cy: number,
-  scale: number,
-): { x: number; y: number } {
+function buildLayers(w: number, h: number, dpr: number): Layers {
+  const g = radarGeom(w, h);
+  const u = g.inner / MAX_DIST;
+  const sprites = {} as Record<SourceIcon, HTMLCanvasElement>;
+  for (const k of ALL_ICONS) sprites[k] = buildSprite(k, k === 'boss' ? BOSS_R : SPRITE_R, dpr);
   return {
-    x: cx + Math.cos(angle) * dist * scale,
-    y: cy + Math.sin(angle) * dist * scale * TILT_Y,
+    key: `${w}x${h}@${dpr}`,
+    base: buildBaseLayer(w, h, dpr, ARRAY_RADIUS * u),
+    sprites,
+    glowCyan: buildGlow('rgba(34,211,238,0.55)', 30, dpr),
+    glowRed: buildGlow('rgba(239,68,68,0.55)', 30, dpr),
+    glowGold: buildGlow('rgba(250,204,21,0.5)', 30, dpr),
   };
-}
-
-/** Expressive speaking profile face in cyan/silver with animated mouth & 3 sound arcs. */
-function drawVoiceProfileIcon(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  time: number,
-  seed: number,
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-
-  const medGrad = ctx.createRadialGradient(-2, -3, 1.5, 0, 0, 12);
-  medGrad.addColorStop(0, '#172434');
-  medGrad.addColorStop(0.7, '#0B1220');
-  medGrad.addColorStop(1, '#083344');
-  ctx.beginPath();
-  ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
-  ctx.fillStyle = medGrad;
-  ctx.shadowColor = '#00E6FF';
-  ctx.shadowBlur = 11;
-  ctx.fill();
-  ctx.strokeStyle = '#00E6FF';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-
-  const talkPhase = 0.5 + 0.5 * Math.sin(time * 12 + seed * 1.7);
-  const mouthOpen = 0.8 + talkPhase * 2.1;
-
-  const skinGrad = ctx.createLinearGradient(-7, -7, 3, 7);
-  skinGrad.addColorStop(0, '#E2E8F0');
-  skinGrad.addColorStop(0.6, '#7DD3FC');
-  skinGrad.addColorStop(1, '#0891B2');
-  ctx.fillStyle = skinGrad;
-  ctx.strokeStyle = '#E2E8F0';
-  ctx.lineWidth = 0.8;
-
-  ctx.beginPath();
-  ctx.moveTo(-6.2, 7.2);
-  ctx.lineTo(-6.8, 1.5);
-  ctx.quadraticCurveTo(-7.6, -5.5, -2.5, -7.2);
-  ctx.quadraticCurveTo(1.8, -7.6, 2.6, -3.6);
-  ctx.lineTo(4.4, -0.8);
-  ctx.lineTo(2.5, -0.2);
-  ctx.lineTo(2.7, 1.2 - mouthOpen * 0.45);
-  ctx.lineTo(0.8, 1.4);
-  ctx.lineTo(2.6, 1.8 + mouthOpen * 0.55);
-  ctx.lineTo(2.2, 4.1);
-  ctx.lineTo(0.2, 4.8);
-  ctx.lineTo(-0.4, 7.2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#0B1220';
-  ctx.beginPath();
-  ctx.arc(0.4, -3.2, 0.85, 0, Math.PI * 2);
-  ctx.fill();
-
-  for (let i = 0; i < 3; i += 1) {
-    const r = 3.2 + i * 2.3;
-    const pulse = 0.45 + 0.55 * Math.sin(time * 10 - i * 0.9 + seed);
-    ctx.strokeStyle = `rgba(0, 230, 255, ${0.45 + pulse * 0.55})`;
-    ctx.lineWidth = 1.15;
-    ctx.beginPath();
-    ctx.arc(2.5, 1.4, r, -0.52, 0.52);
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-/** Realistic everyday noise source icon inside a luminous red/amber medallion. */
-function drawNoiseMedallionIcon(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  noiseKind: EverydayNoiseKind,
-  isEngine: boolean,
-  time: number,
-  seed: number,
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-
-  const medGrad = ctx.createRadialGradient(-2, -3, 1.5, 0, 0, 12);
-  medGrad.addColorStop(0, isEngine ? '#431407' : '#3B0A14');
-  medGrad.addColorStop(0.65, '#172434');
-  medGrad.addColorStop(1, '#0B1220');
-  ctx.beginPath();
-  ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
-  ctx.fillStyle = medGrad;
-  ctx.shadowColor = isEngine ? '#F59E0B' : '#EF4444';
-  ctx.shadowBlur = 11;
-  ctx.fill();
-  ctx.strokeStyle = isEngine ? '#F59E0B' : '#F43F5E';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.shadowBlur = 0;
-
-  if (noiseKind === 'traffic') {
-    const vib = Math.sin(time * 24 + seed) * 0.4;
-    ctx.translate(0, vib);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.beginPath();
-    ctx.roundRect(-6.5, -1.5, 13, 5.2, 1.6);
-    ctx.fill();
-    ctx.fillStyle = '#94A3B8';
-    ctx.beginPath();
-    ctx.moveTo(-4.4, -1.5);
-    ctx.lineTo(-2.8, -5.0);
-    ctx.lineTo(2.8, -5.0);
-    ctx.lineTo(4.4, -1.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#0B1220';
-    ctx.fillRect(-2.4, -4.1, 4.8, 2.1);
-    ctx.fillRect(-5.4, 3.3, 2.6, 2.2);
-    ctx.fillRect(2.8, 3.3, 2.6, 2.2);
-    ctx.fillStyle = '#FDE047';
-    ctx.beginPath();
-    ctx.arc(-4.6, 1.1, 1.25, 0, Math.PI * 2);
-    ctx.arc(4.6, 1.1, 1.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#FB7185';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(0, -5.2, 2.6, Math.PI * 1.15, Math.PI * 1.85);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, -5.2, 4.5, Math.PI * 1.18, Math.PI * 1.82);
-    ctx.stroke();
-  } else if (noiseKind === 'keyboard') {
-    ctx.fillStyle = '#334155';
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(-7.5, -4.5, 15, 9, 1.6);
-    ctx.fill();
-    ctx.stroke();
-
-    for (let row = 0; row < 2; row += 1) {
-      for (let col = 0; col < 4; col += 1) {
-        const bounce =
-          Math.max(0, Math.sin(time * 16 + col * 1.9 + row * 2.4 + seed)) * 1.4;
-        ctx.fillStyle = (row + col) % 2 === 0 ? '#E2E8F0' : '#FDE68A';
-        ctx.fillRect(-5.8 + col * 3.1, -2.8 + row * 3.1 - bounce, 2.3, 2.1);
-      }
-    }
-    ctx.fillStyle = '#F59E0B';
-    ctx.fillRect(-4.2, 2.7, 8.4, 1.2);
-  } else if (noiseKind === 'paper') {
-    ctx.fillStyle = '#E2E8F0';
-    ctx.strokeStyle = '#94A3B8';
-    ctx.lineWidth = 0.9;
-    ctx.beginPath();
-    ctx.moveTo(-5.5, -5.8);
-    ctx.lineTo(0.8, -6.8);
-    ctx.lineTo(6.4, -3.4);
-    ctx.lineTo(4.6, 1.5);
-    ctx.lineTo(6.0, 5.4);
-    ctx.lineTo(-0.5, 6.6);
-    ctx.lineTo(-6.2, 4.2);
-    ctx.lineTo(-4.4, -0.8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(100, 116, 139, 0.45)';
-    ctx.beginPath();
-    ctx.moveTo(-5.5, -5.8);
-    ctx.lineTo(0.2, -0.5);
-    ctx.lineTo(-4.4, -0.8);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(51, 65, 85, 0.38)';
-    ctx.beginPath();
-    ctx.moveTo(0.2, -0.5);
-    ctx.lineTo(6.4, -3.4);
-    ctx.lineTo(4.6, 1.5);
-    ctx.lineTo(-0.5, 6.6);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = '#64748B';
-    ctx.lineWidth = 0.85;
-    ctx.beginPath();
-    ctx.moveTo(-5.5, -5.8);
-    ctx.lineTo(0.2, -0.5);
-    ctx.lineTo(6.0, 5.4);
-    ctx.moveTo(0.8, -6.8);
-    ctx.lineTo(0.2, -0.5);
-    ctx.lineTo(-6.2, 4.2);
-    ctx.stroke();
-  } else if (noiseKind === 'coffee') {
-    const vibX = Math.sin(time * 32 + seed) * 0.6;
-    ctx.translate(vibX, 0);
-    ctx.fillStyle = '#94A3B8';
-    ctx.fillRect(-6.2, 5.2, 12.4, 1.6);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.beginPath();
-    ctx.moveTo(-5, -0.8);
-    ctx.lineTo(3.8, -0.8);
-    ctx.lineTo(2.8, 5.0);
-    ctx.lineTo(-4.0, 5.0);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = '#92400E';
-    ctx.fillRect(-4.6, -0.8, 8, 1.5);
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(4.0, 1.8, 2.2, -Math.PI / 2, Math.PI / 2);
-    ctx.stroke();
-    ctx.strokeStyle = '#FDE68A';
-    ctx.lineWidth = 1.05;
-    for (const sx of [-2.4, 0.8]) {
-      const sway = Math.sin(time * 7 + sx + seed) * 1.1;
-      ctx.beginPath();
-      ctx.moveTo(sx, -2.2);
-      ctx.quadraticCurveTo(sx + sway, -4.3, sx - sway * 0.7, -6.8);
-      ctx.stroke();
-    }
-  } else {
-    const swing = Math.sin(time * 22 + seed) * 0.22;
-    ctx.save();
-    ctx.rotate(swing);
-    ctx.fillStyle = '#FDE047';
-    ctx.beginPath();
-    ctx.arc(0, -5.6, 1.2, 0, Math.PI * 2);
-    ctx.fill();
-    const bellGrad = ctx.createLinearGradient(-5, -5, 5, 4);
-    bellGrad.addColorStop(0, '#FEF08A');
-    bellGrad.addColorStop(0.55, '#F59E0B');
-    bellGrad.addColorStop(1, '#B45309');
-    ctx.fillStyle = bellGrad;
-    ctx.beginPath();
-    ctx.moveTo(0, -5.2);
-    ctx.quadraticCurveTo(4.2, -4.6, 4.5, 1.2);
-    ctx.lineTo(6.0, 3.6);
-    ctx.lineTo(-6.0, 3.6);
-    ctx.lineTo(-4.5, 1.2);
-    ctx.quadraticCurveTo(-4.2, -4.6, 0, -5.2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#FEF9C3';
-    ctx.lineWidth = 0.75;
-    ctx.stroke();
-    ctx.fillStyle = '#EF4444';
-    ctx.beginPath();
-    ctx.arc(0, 4.8, 1.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    ctx.strokeStyle = '#FCA5A5';
-    ctx.lineWidth = 1.1;
-    for (const dir of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(
-        dir * 4.8,
-        -0.5,
-        3.4,
-        dir > 0 ? -0.65 : Math.PI - 0.65,
-        dir > 0 ? 0.65 : Math.PI + 0.65,
-      );
-      ctx.stroke();
-    }
-  }
-
-  ctx.restore();
 }
 
 export function BeamformerDefenderGame() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sizeRef = useRef<{ width: number; height: number }>({ width: 520, height: 312 });
+  const sizeRef = useRef<{ width: number; height: number }>({ width: 360, height: 360 });
   const synthRef = useRef<ChiptuneSynth | null>(null);
-
-  const dragStateRef = useRef<{
-    pointerId: number | null;
-    startX: number;
-    startY: number;
-    movedPx: number;
-    startedAt: number;
-  }>({
-    pointerId: null,
-    startX: 0,
-    startY: 0,
-    movedPx: 0,
-    startedAt: 0,
-  });
-
-  const joypadRef = useRef<JoypadState>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-    x: 0,
-    y: 0,
-    actionA: false,
-    actionB: false,
-  });
-
-  const prevGamepadBtnRef = useRef<{ a: boolean; b: boolean; pause: boolean }>({
-    a: false,
-    b: false,
-    pause: false,
-  });
+  const layersRef = useRef<Layers | null>(null);
+  const qualityRef = useRef(new AdaptiveQualityMonitor());
+  const dragRef = useRef<{ id: number; x: number; y: number } | null>(null);
+  const keysRef = useRef({ left: false, right: false, wide: false });
+  const wideHeldRef = useRef(false);
+  const prevPadRef = useRef({ pause: false });
 
   const [paused, setPaused] = useState<boolean>(false);
   const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
@@ -511,14 +167,21 @@ export function BeamformerDefenderGame() {
 
   const simRef = useRef({
     score: 0,
+    levelScore: 0,
+    levelStartScore: 0,
+    levelStartIntegrity: 5,
+    levelHits: 0,
     levelIdx: 0,
     levelProgress: 0,
     integrity: 5,
     voicesCaptured: 0,
     noisesNulled: 0,
     beamAngle: -Math.PI / 2,
+    beamTarget: -Math.PI / 2,
     sweepAngle: 0,
     wideMode: false,
+    nullCd: 0,
+    nullCdMax: 0.85,
     gameOver: false,
     paused: false,
     pausedForModal: false,
@@ -526,14 +189,13 @@ export function BeamformerDefenderGame() {
     engineTimer: 2.2,
     nextId: 1,
     waves: [] as IncomingWave[],
-    pulses: [] as NullPulse[],
-    shockRings: [] as ShockRing[],
-    particles: [] as CancelParticle[],
+    ripples: [] as Ripple[],
+    zaps: [] as Zap[],
+    particles: [] as Particle[],
     tags: [] as FloatingTag[],
     totalTime: 0,
     bossHp: BOSS_MAX_HP,
   });
-
   simRef.current.paused = paused;
 
   const [hud, setHud] = useState({
@@ -541,26 +203,17 @@ export function BeamformerDefenderGame() {
     levelIdx: 0,
     levelProgress: 0,
     integrity: 5,
-    voicesCaptured: 0,
-    noisesNulled: 0,
     wideMode: false,
-    angleDeg: 270,
     gameOver: false,
     bossHp: BOSS_MAX_HP,
   });
-
-  const [levelModal, setLevelModal] = useState<{
-    completedLevel: number;
-    isVictory: boolean;
-  } | null>(null);
+  const [levelModal, setLevelModal] = useState<LevelModalState | null>(null);
 
   useEffect(() => {
     const synth = new ChiptuneSynth();
     synthRef.current = synth;
     synth.startMusic('dsp-chill');
-    const unsub = subscribeGlobalAudioMuted((muted) => {
-      setGlobalMuted(muted);
-    });
+    const unsub = subscribeGlobalAudioMuted((muted) => setGlobalMuted(muted));
     return () => {
       unsub();
       synth.dispose();
@@ -576,9 +229,10 @@ export function BeamformerDefenderGame() {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const width = Math.max(200, Math.floor(el.clientWidth));
-      const height = Math.max(100, Math.floor(el.clientHeight));
-      sizeRef.current = { width, height };
+      sizeRef.current = {
+        width: Math.max(200, Math.floor(el.clientWidth)),
+        height: Math.max(100, Math.floor(el.clientHeight)),
+      };
     };
     updateSize();
     if (typeof ResizeObserver === 'undefined') {
@@ -590,398 +244,342 @@ export function BeamformerDefenderGame() {
     return () => observer.disconnect();
   }, []);
 
-  const spawnCancelExplosion = useCallback((x: number, y: number, color: string, count = 20) => {
+  // Keyboard: arrows / A D turn the beam, Space / Shift / Up hold WIDE.
+  useEffect(() => {
+    const set = (e: KeyboardEvent, down: boolean) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key.toLowerCase();
+      if (k === 'arrowleft' || k === 'a') keysRef.current.left = down;
+      else if (k === 'arrowright' || k === 'd') keysRef.current.right = down;
+      else if (k === ' ' || k === 'shift' || k === 'arrowup' || k === 'w') keysRef.current.wide = down;
+      else return;
+      if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
+    };
+    const kd = (e: KeyboardEvent) => set(e, true);
+    const ku = (e: KeyboardEvent) => set(e, false);
+    window.addEventListener('keydown', kd);
+    window.addEventListener('keyup', ku);
+    return () => {
+      window.removeEventListener('keydown', kd);
+      window.removeEventListener('keyup', ku);
+    };
+  }, []);
+
+  const burst = useCallback((x: number, y: number, color: string, count: number) => {
     const s = simRef.current;
-    for (let i = 0; i < count; i += 1) {
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
-      const spd = 55 + Math.random() * 130;
+    const scale = QUALITY_PROFILES[qualityRef.current.sampleFrame(0)].particleScale;
+    const n = Math.max(3, Math.round(count * scale));
+    for (let i = 0; i < n; i += 1) {
+      const ang = (i / n) * TWO_PI + Math.random() * 0.4;
+      const spd = 45 + Math.random() * 110;
       s.particles.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         life: 0,
-        maxLife: 0.48 + Math.random() * 0.22,
+        maxLife: 0.45 + Math.random() * 0.25,
         color,
-        size: 2 + Math.random() * 2.4,
+        size: 1.6 + Math.random() * 1.8,
       });
     }
   }, []);
 
-  const startLevel = useCallback((lvlIdx: number, resetAll: boolean) => {
+  const startLevel = useCallback((lvlIdx: number, mode: 'all' | 'next' | 'retry') => {
     const s = simRef.current;
     const lvl = LEVELS[lvlIdx];
-    if (resetAll) {
+    if (mode === 'all') {
       s.score = 0;
       s.integrity = 5;
       s.voicesCaptured = 0;
       s.noisesNulled = 0;
       s.beamAngle = -Math.PI / 2;
-      s.wideMode = false;
-    } else {
+      s.beamTarget = -Math.PI / 2;
+      s.totalTime = 0;
+    } else if (mode === 'next') {
       s.integrity = Math.min(5, s.integrity + 1);
+    } else {
+      s.score = s.levelStartScore;
+      s.integrity = Math.max(3, s.levelStartIntegrity);
     }
-
+    s.levelStartScore = s.score;
+    s.levelStartIntegrity = s.integrity;
+    s.levelScore = 0;
+    s.levelHits = 0;
     s.levelIdx = lvlIdx;
     s.levelProgress = 0;
     s.gameOver = false;
     s.pausedForModal = false;
     s.spawnTimer = 0.65;
     s.engineTimer = 1.6;
+    s.nullCd = 0.4;
     s.waves = [];
-    s.pulses = [];
-    s.shockRings = [];
+    s.ripples = [];
+    s.zaps = [];
     s.particles = [];
     s.tags = [];
     s.bossHp = BOSS_MAX_HP;
-
     if (lvl.isBoss) {
       s.waves.push({
         id: s.nextId,
         kind: 'boss',
+        icon: 'boss',
+        isNoise: true,
         angle: -Math.PI / 2,
         angVel: 0.48,
         dist: 132,
         speed: 8.5,
         hp: BOSS_MAX_HP,
-        maxHp: BOSS_MAX_HP,
         resolved: false,
+        phase: 0,
       });
       s.nextId += 1;
     }
-
     setLevelModal(null);
+    setHud((h) => ({ ...h, gameOver: false }));
   }, []);
 
   const resetGame = useCallback(() => {
     setPaused(false);
-    startLevel(0, true);
+    startLevel(0, 'all');
     synthRef.current?.playBlip(false);
   }, [startLevel]);
 
   const handleNextLevel = useCallback(() => {
     if (!levelModal) return;
-    if (levelModal.isVictory) {
-      startLevel(0, true);
-    } else {
-      startLevel(levelModal.completedLevel, false);
-    }
+    if (levelModal.isVictory) startLevel(0, 'all');
+    else startLevel(levelModal.completedLevel, 'next');
     synthRef.current?.playBlip(true);
   }, [levelModal, startLevel]);
+
+  const handleRetry = useCallback(() => {
+    startLevel(simRef.current.levelIdx, 'retry');
+    synthRef.current?.playBlip(false);
+  }, [startLevel]);
 
   const completeCurrentLevel = useCallback(() => {
     const s = simRef.current;
     s.pausedForModal = true;
     s.waves = [];
     s.score += 200 + s.levelIdx * 80;
+    s.levelScore = s.score - s.levelStartScore;
+    const stars = starsFromHits(s.levelHits);
+    const lvlNo = s.levelIdx + 1;
+    const bestMap = safeGetJson<Record<string, BestScore>>(BEST_KEY, {});
+    const { record, newBest } = mergeBestScore(bestMap[String(lvlNo)], s.levelScore, stars);
+    safeSetJson(BEST_KEY, { ...bestMap, [String(lvlNo)]: record });
     synthRef.current?.playLevelUp();
     setLevelModal({
-      completedLevel: s.levelIdx + 1,
-      isVictory: s.levelIdx + 1 >= LEVELS.length,
+      completedLevel: lvlNo,
+      isVictory: lvlNo >= LEVELS.length,
+      stars,
+      levelScore: s.levelScore,
+      hits: s.levelHits,
+      best: record,
+      newBest,
     });
   }, []);
 
-  const handlePressNull = useCallback(() => {
+  const hurt = useCallback((x: number, y: number, text: string) => {
     const s = simRef.current;
-    if (s.gameOver || s.pausedForModal || s.paused) return;
-    s.pulses.push({ angle: s.beamAngle, dist: 26, life: 0.42, maxLife: 0.42 });
-    synthRef.current?.playShoot();
-
-    const { width, height } = sizeRef.current;
-    const { cx, cy, scale } = getRadarGeometry(width, height);
-    const halfCone = s.wideMode ? 0.56 : 0.38;
-    let hitAny = false;
-
-    for (const w of s.waves) {
-      if (w.resolved || w.kind === 'voice') continue;
-      const diff = Math.abs(normalizeAngleDiff(w.angle, s.beamAngle));
-      const hitThreshold = w.kind === 'boss' ? halfCone + 0.14 : halfCone;
-
-      if (diff <= hitThreshold) {
-        hitAny = true;
-        const pos = radarToScreen(w.angle, w.dist, cx, cy, scale);
-
-        if (w.kind === 'boss') {
-          w.hp -= 1;
-          s.bossHp = Math.max(0, w.hp);
-          w.dist = Math.min(MAX_DIST - 16, w.dist + 18);
-          w.angVel = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.35);
-          s.score += 180;
-          s.noisesNulled += 1;
-          s.shockRings.push({
-            angle: w.angle,
-            dist: w.dist,
-            life: 0,
-            maxLife: 0.52,
-            color: '#FB7185',
-          });
-          spawnCancelExplosion(pos.x, pos.y, '#FB7185', 24);
-          s.tags.push({ x: pos.x, y: pos.y - 14, text: 'SIREN HIT -1 HP', color: '#FBBF24', life: 0.85 });
-          synthRef.current?.playPoint();
-
-          if (w.hp <= 0) {
-            w.resolved = true;
-            s.levelProgress = 1;
-            spawnCancelExplosion(pos.x, pos.y, '#00E6FF', 40);
-            completeCurrentLevel();
-            return;
-          }
-        } else {
-          w.resolved = true;
-          s.noisesNulled += 1;
-          s.levelProgress += 1;
-          const pts = w.kind === 'engine' ? 180 : 150;
-          s.score += pts;
-          s.shockRings.push({
-            angle: w.angle,
-            dist: w.dist,
-            life: 0,
-            maxLife: 0.45,
-            color: w.kind === 'engine' ? '#FB923C' : '#F6E29C',
-          });
-          spawnCancelExplosion(pos.x, pos.y, w.kind === 'engine' ? '#FB923C' : '#F6E29C', 18);
-          s.tags.push({
-            x: pos.x,
-            y: pos.y - 8,
-            text: w.kind === 'engine' ? 'ENG NULL +180' : 'NULL +150',
-            color: '#F6E29C',
-            life: 0.9,
-          });
-          synthRef.current?.playPoint();
-        }
-      }
+    s.integrity -= 1;
+    s.levelHits += 1;
+    s.tags.push({ x, y, text, color: '#FCA5A5', life: 1 });
+    s.ripples.push({ x, y, life: 0, maxLife: 0.6, maxR: 34, color: '#EF4444' });
+    burst(x, y, '#EF4444', 14);
+    synthRef.current?.playHit();
+    if (s.integrity <= 0) {
+      s.integrity = 0;
+      s.gameOver = true;
+      setHud((h) => ({ ...h, gameOver: true, integrity: 0 }));
     }
+  }, [burst]);
 
-    if (!hitAny) {
-      const tip = radarToScreen(s.beamAngle, 82, cx, cy, scale);
-      s.tags.push({
-        x: tip.x,
-        y: tip.y,
-        text: 'NULL STEER',
-        color: '#94A3B8',
-        life: 0.45,
-      });
-    } else {
-      const lvl = LEVELS[s.levelIdx];
-      if (!lvl.isBoss && s.levelProgress >= lvl.targetResolved) {
+  /** Automatic null: locks the strongest EMI inside the null zone. Returns true when it fired. */
+  const fireNull = useCallback((cx: number, cy: number, unit: number): boolean => {
+    const s = simRef.current;
+    const idx = pickNullTarget(s.waves, s.beamAngle, s.wideMode);
+    if (idx < 0) return false;
+    const w = s.waves[idx];
+    const x = cx + Math.cos(w.angle) * w.dist * unit;
+    const y = cy + Math.sin(w.angle) * w.dist * unit;
+    s.zaps.push({ angle: w.angle, dist: w.dist, life: 0.28 });
+    s.nullCd = s.nullCdMax = nullCooldown(s.wideMode);
+    synthRef.current?.playShoot();
+    if (w.kind === 'boss') {
+      w.hp -= 1;
+      s.bossHp = Math.max(0, w.hp);
+      w.dist = Math.min(MAX_DIST - 16, w.dist + 18);
+      w.angVel = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.35);
+      s.score += 180;
+      s.noisesNulled += 1;
+      s.ripples.push({ x, y, life: 0, maxLife: 0.6, maxR: 58, color: '#FBBF24' });
+      burst(x, y, '#FB7185', 22);
+      s.tags.push({ x, y: y - 22, text: `SIREN -1 HP · ${w.hp}`, color: '#FBBF24', life: 0.9 });
+      synthRef.current?.playPoint();
+      if (w.hp <= 0) {
+        w.resolved = true;
+        s.levelProgress = 1;
+        burst(x, y, '#22D3EE', 36);
         completeCurrentLevel();
       }
+      return true;
     }
-  }, [completeCurrentLevel, spawnCancelExplosion]);
-
-  const handlePressWide = useCallback(() => {
-    const s = simRef.current;
-    if (s.gameOver || s.pausedForModal || s.paused) return;
-    s.wideMode = !s.wideMode;
-    synthRef.current?.playBlip(s.wideMode);
-  }, []);
-
-  const handleJoypadChange = useCallback((state: JoypadState) => {
-    joypadRef.current = state;
-  }, []);
-
-  const aimFromPointer = useCallback((clientX: number, clientY: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const { width, height } = sizeRef.current;
-    const { cx, cy } = getRadarGeometry(width, height);
-    const sx = ((clientX - rect.left) / Math.max(1, rect.width)) * width;
-    const sy = ((clientY - rect.top) / Math.max(1, rect.height)) * height;
-    simRef.current.beamAngle = Math.atan2((sy - cy) / TILT_Y, sx - cx);
-  }, []);
+    w.resolved = true;
+    s.noisesNulled += 1;
+    s.levelProgress += 1;
+    s.score += w.kind === 'engine' ? 180 : 150;
+    s.ripples.push({ x, y, life: 0, maxLife: 0.55, maxR: 44, color: '#FBBF24' });
+    burst(x, y, '#F6E29C', 14);
+    s.tags.push({ x, y: y - 16, text: w.kind === 'engine' ? 'NULL ENG +180' : 'NULL +150', color: '#F6E29C', life: 0.9 });
+    synthRef.current?.playPoint();
+    const lvl = LEVELS[s.levelIdx];
+    if (!lvl.isBoss && s.levelProgress >= lvl.targetResolved) completeCurrentLevel();
+    return true;
+  }, [burst, completeCurrentLevel]);
 
   useEffect(() => {
     let rafId = 0;
     let lastTs = performance.now();
     let hudAccum = 0;
 
+    const spawnWave = (lvl: LevelDef) => {
+      const s = simRef.current;
+      const base = { dist: MAX_DIST, hp: 1, resolved: false, phase: Math.random() * 6 };
+      const noiseIcon = () => NOISE_ICONS[Math.floor(Math.random() * NOISE_ICONS.length)];
+      if (lvl.oppositePairs && Math.random() < 0.6) {
+        const ang = Math.random() * TWO_PI;
+        for (let i = 0; i < 2; i += 1) {
+          s.waves.push({
+            ...base,
+            id: s.nextId + i,
+            kind: 'noise',
+            icon: noiseIcon(),
+            isNoise: true,
+            angle: ang + i * Math.PI,
+            angVel: 0,
+            speed: lvl.baseSpeed + Math.random() * 10,
+          });
+        }
+        s.nextId += 2;
+        return;
+      }
+      const voice = Math.random() < 0.46;
+      s.waves.push({
+        ...base,
+        id: s.nextId,
+        kind: voice ? 'voice' : 'noise',
+        icon: voice ? 'voice' : noiseIcon(),
+        isNoise: !voice,
+        angle: Math.random() * TWO_PI,
+        angVel: lvl.orbiting && !voice ? (Math.random() < 0.5 ? -1 : 1) * (0.42 + Math.random() * 0.35) : 0,
+        speed: lvl.baseSpeed + Math.random() * 12,
+      });
+      s.nextId += 1;
+    };
+
     const tick = (now: number) => {
-      const dt = Math.min(0.035, Math.max(0.001, (now - lastTs) / 1000));
+      const rawDt = (now - lastTs) / 1000;
+      const dt = Math.min(0.035, Math.max(0.001, rawDt));
       lastTs = now;
+      const tier = qualityRef.current.sampleFrame(rawDt * 1000);
+      const prof = QUALITY_PROFILES[tier];
 
       const s = simRef.current;
       const gp = pollPrimaryGamepad();
+      if (gp.pausePressed && !prevPadRef.current.pause) setPaused((p) => !p);
+      prevPadRef.current.pause = gp.pausePressed;
 
-      if (gp.pausePressed && !prevGamepadBtnRef.current.pause) {
-        setPaused((p) => !p);
-      }
-      prevGamepadBtnRef.current.pause = gp.pausePressed;
-
-      if (!s.paused) {
-        if (gp.actionA && !prevGamepadBtnRef.current.a) {
-          handlePressNull();
-        }
-        if (gp.actionB && !prevGamepadBtnRef.current.b) {
-          handlePressWide();
-        }
-      }
-      prevGamepadBtnRef.current.a = gp.actionA;
-      prevGamepadBtnRef.current.b = gp.actionB;
-
-      const joy = joypadRef.current;
-      const steerX = Math.abs(joy.x) > 0.05 ? joy.x : gp.x;
       const lvl = LEVELS[s.levelIdx];
       const { width, height } = sizeRef.current;
-      const { cx, cy, scale } = getRadarGeometry(width, height);
+      const geom = radarGeom(width, height);
+      const { cx, cy } = geom;
+      const unit = geom.inner / MAX_DIST;
+      s.wideMode = wideHeldRef.current || keysRef.current.wide || gp.actionA || gp.actionB;
 
       if (!s.paused) {
         s.totalTime += dt;
-        s.sweepAngle = (s.sweepAngle + dt * 1.45) % (Math.PI * 2);
+        s.sweepAngle = (s.sweepAngle + dt * 1.45) % TWO_PI;
 
         if (!s.gameOver && !s.pausedForModal) {
-          const rotSpeed = s.wideMode ? 2.75 : 3.65;
-          if (Math.abs(steerX) > 0.05) {
-            s.beamAngle += steerX * rotSpeed * dt;
-          }
+          const keyAxis = (keysRef.current.right ? 1 : 0) - (keysRef.current.left ? 1 : 0);
+          if (keyAxis !== 0) s.beamTarget += keyAxis * KEY_TURN_SPEED * dt;
+          if (Math.abs(gp.x) > 0.05) s.beamTarget += gp.x * GAMEPAD_TURN_SPEED * dt;
+          s.beamTarget = normAngle(s.beamTarget);
+          s.beamAngle = normAngle(smoothAngle(s.beamAngle, s.beamTarget, BEAM_FOLLOW_RATE * (s.wideMode ? 0.8 : 1), dt));
 
           s.spawnTimer -= dt;
           if (s.spawnTimer <= 0) {
             s.spawnTimer = lvl.spawnIntervalSec * (0.85 + Math.random() * 0.3);
-
-            if (lvl.oppositePairs && Math.random() < 0.6) {
-              const ang = Math.random() * Math.PI * 2;
-              s.waves.push(
-                {
-                  id: s.nextId,
-                  kind: 'noise',
-                  noiseKind: randomNoiseKind(),
-                  angle: ang,
-                  angVel: 0,
-                  dist: MAX_DIST,
-                  speed: lvl.baseSpeed + Math.random() * 10,
-                  hp: 1,
-                  maxHp: 1,
-                  resolved: false,
-                },
-                {
-                  id: s.nextId + 1,
-                  kind: 'noise',
-                  noiseKind: randomNoiseKind(),
-                  angle: ang + Math.PI,
-                  angVel: 0,
-                  dist: MAX_DIST,
-                  speed: lvl.baseSpeed + Math.random() * 10,
-                  hp: 1,
-                  maxHp: 1,
-                  resolved: false,
-                },
-              );
-              s.nextId += 2;
-            } else {
-              const kind: WaveSourceKind = Math.random() < 0.46 ? 'voice' : 'noise';
-              const angVel =
-                lvl.orbiting && kind !== 'voice'
-                  ? (Math.random() < 0.5 ? -1 : 1) * (0.42 + Math.random() * 0.35)
-                  : 0;
-              s.waves.push({
-                id: s.nextId,
-                kind,
-                noiseKind: kind === 'noise' ? randomNoiseKind() : undefined,
-                angle: Math.random() * Math.PI * 2,
-                angVel,
-                dist: MAX_DIST,
-                speed: lvl.baseSpeed + Math.random() * 12,
-                hp: 1,
-                maxHp: 1,
-                resolved: false,
-              });
-              s.nextId += 1;
-            }
+            spawnWave(lvl);
           }
-
           if (lvl.carCabinNoise) {
             s.engineTimer -= dt;
             if (s.engineTimer <= 0) {
               s.engineTimer = 2.6;
-              const engineAngle = Math.random() < 0.5 ? -Math.PI / 2 : Math.PI / 2;
               s.waves.push({
                 id: s.nextId,
                 kind: 'engine',
-                angle: engineAngle + (Math.random() - 0.5) * 0.35,
+                icon: 'engine',
+                isNoise: true,
+                angle: (Math.random() < 0.5 ? -Math.PI / 2 : Math.PI / 2) + (Math.random() - 0.5) * 0.35,
                 angVel: 0,
                 dist: MAX_DIST,
                 speed: 44,
                 hp: 1,
-                maxHp: 1,
                 resolved: false,
+                phase: 0,
               });
               s.nextId += 1;
             }
           }
 
-          const captureHalfAngle = s.wideMode ? 0.6 : 0.38;
+          s.nullCd = Math.max(0, s.nullCd - dt);
+          if (s.nullCd <= 0) fireNull(cx, cy, unit);
+
           for (const w of s.waves) {
-            if (w.resolved) continue;
-            w.angle += w.angVel * dt;
+            if (w.resolved || s.pausedForModal) continue;
+            w.angle = normAngle(w.angle + w.angVel * dt);
             w.dist -= w.speed * dt;
-
-            if (w.dist <= ARRAY_RADIUS + (w.kind === 'boss' ? 16 : 8)) {
-              if (w.kind === 'boss') {
-                w.dist = 112;
-                s.integrity -= 1;
-                const pos = radarToScreen(w.angle, ARRAY_RADIUS + 18, cx, cy, scale);
-                s.tags.push({ x: pos.x, y: pos.y, text: 'SIREN IMPACT!', color: '#EF4444', life: 1.0 });
-                synthRef.current?.playHit();
-                if (s.integrity <= 0) {
-                  s.integrity = 0;
-                  s.gameOver = true;
-                }
-                continue;
-              }
-
-              w.resolved = true;
-              const diff = Math.abs(normalizeAngleDiff(w.angle, s.beamAngle));
-              const pos = radarToScreen(w.angle, ARRAY_RADIUS + 16, cx, cy, scale);
-
-              if (w.kind === 'voice') {
-                if (diff <= captureHalfAngle) {
-                  s.voicesCaptured += 1;
-                  s.levelProgress += 1;
-                  s.score += 110;
-                  s.tags.push({ x: pos.x, y: pos.y, text: 'VOX +110', color: '#00E6FF', life: 0.9 });
-                  spawnCancelExplosion(pos.x, pos.y, '#00E6FF', 12);
-                  synthRef.current?.playPoint();
-
-                  if (!lvl.isBoss && s.levelProgress >= lvl.targetResolved) {
-                    completeCurrentLevel();
-                    break;
-                  }
-                } else {
-                  s.tags.push({ x: pos.x, y: pos.y, text: 'OFF-AXIS', color: '#64748B', life: 0.65 });
+            w.phase += dt;
+            const arrive = ARRAY_RADIUS + (w.kind === 'boss' ? 16 : 8);
+            if (w.dist > arrive) continue;
+            const hx = cx + Math.cos(w.angle) * (ARRAY_RADIUS + 14) * unit;
+            const hy = cy + Math.sin(w.angle) * (ARRAY_RADIUS + 14) * unit;
+            if (w.kind === 'boss') {
+              w.dist = 112;
+              hurt(hx, hy, 'SIREN IMPACT!');
+              continue;
+            }
+            w.resolved = true;
+            if (w.kind === 'voice') {
+              if (isCaptured(w.angle, s.beamAngle, s.wideMode)) {
+                s.voicesCaptured += 1;
+                s.levelProgress += 1;
+                s.score += 110;
+                s.tags.push({ x: hx, y: hy, text: 'VOX +110', color: '#7DF9FF', life: 0.9 });
+                s.ripples.push({ x: cx, y: cy, life: 0, maxLife: 0.6, maxR: 46 * unit * 1.6, color: '#22D3EE' });
+                burst(hx, hy, '#22D3EE', 12);
+                synthRef.current?.playPoint();
+                if (!lvl.isBoss && s.levelProgress >= lvl.targetResolved) {
+                  completeCurrentLevel();
+                  break;
                 }
               } else {
-                s.integrity -= 1;
-                s.tags.push({
-                  x: pos.x,
-                  y: pos.y,
-                  text: w.kind === 'engine' ? 'ENGINE NOISE!' : 'EMI HIT!',
-                  color: '#EF4444',
-                  life: 1.0,
-                });
-                spawnCancelExplosion(pos.x, pos.y, '#EF4444', 16);
-                synthRef.current?.playHit();
-                if (s.integrity <= 0) {
-                  s.integrity = 0;
-                  s.gameOver = true;
-                }
+                s.tags.push({ x: hx, y: hy, text: 'FUORI LOBO', color: '#94A3B8', life: 0.7 });
               }
+            } else {
+              hurt(hx, hy, w.kind === 'engine' ? 'ENG IN ARRAY!' : 'EMI IN ARRAY!');
             }
           }
           s.waves = s.waves.filter((w) => !w.resolved);
         }
 
-        for (const p of s.pulses) {
-          p.dist += 330 * dt;
-          p.life -= dt;
-        }
-        s.pulses = s.pulses.filter((p) => p.life > 0);
-
-        for (const sr of s.shockRings) {
-          sr.life += dt;
-        }
-        s.shockRings = s.shockRings.filter((sr) => sr.life < sr.maxLife);
-
+        for (const r of s.ripples) r.life += dt;
+        s.ripples = s.ripples.filter((r) => r.life < r.maxLife);
+        for (const z of s.zaps) z.life -= dt;
+        s.zaps = s.zaps.filter((z) => z.life > 0);
         for (const pt of s.particles) {
           pt.x += pt.vx * dt;
           pt.y += pt.vy * dt;
@@ -990,7 +588,6 @@ export function BeamformerDefenderGame() {
           pt.life += dt;
         }
         s.particles = s.particles.filter((pt) => pt.life < pt.maxLife);
-
         for (const t of s.tags) {
           t.y -= 18 * dt;
           t.life -= dt;
@@ -998,566 +595,51 @@ export function BeamformerDefenderGame() {
         s.tags = s.tags.filter((t) => t.life > 0);
       }
 
-      // Render 3D Holographic SIGINT Radar
       const canvas = canvasRef.current;
       if (canvas) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = Math.round(width * dpr);
-        const targetH = Math.round(height * dpr);
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2, prof.dprCap);
+        const tw = Math.round(width * dpr);
+        const th = Math.round(height * dpr);
+        if (canvas.width !== tw || canvas.height !== th) {
+          canvas.width = tw;
+          canvas.height = th;
         }
-
+        const key = `${width}x${height}@${dpr}`;
+        if (!layersRef.current || layersRef.current.key !== key) layersRef.current = buildLayers(width, height, dpr);
+        const L = layersRef.current;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.save();
-          ctx.scale(dpr, dpr);
-
-          // Deep SIGINT Holographic Chamber Backdrop
-          const bgGrad = ctx.createRadialGradient(cx, cy, 18, cx, cy, Math.max(width, height) * 0.72);
-          bgGrad.addColorStop(0, '#0C2438');
-          bgGrad.addColorStop(0.55, '#07111F');
-          bgGrad.addColorStop(1, '#03060D');
-          ctx.fillStyle = bgGrad;
-          ctx.fillRect(0, 0, width, height);
-
-          // Subtle background holographic grid lines
-          ctx.save();
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.05)';
-          ctx.lineWidth = 1;
-          for (let gx = 0; gx < width; gx += 28) {
-            ctx.beginPath();
-            ctx.moveTo(gx, 0);
-            ctx.lineTo(gx, height);
-            ctx.stroke();
-          }
-          for (let gy = 0; gy < height; gy += 28) {
-            ctx.beginPath();
-            ctx.moveTo(0, gy);
-            ctx.lineTo(width, gy);
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          const outerR = 152 * scale;
-
-          // Glossy Glowing Cyan Acoustic Dome Shield around outer radar perimeter
-          ctx.save();
-          const domeShieldGrad = ctx.createRadialGradient(
-            cx - outerR * 0.25,
-            cy - outerR * 0.35,
-            outerR * 0.12,
-            cx,
-            cy,
-            outerR * 1.04,
-          );
-          domeShieldGrad.addColorStop(0, 'rgba(165, 243, 252, 0.12)');
-          domeShieldGrad.addColorStop(0.55, 'rgba(0, 230, 255, 0.05)');
-          domeShieldGrad.addColorStop(0.88, 'rgba(0, 230, 255, 0.14)');
-          domeShieldGrad.addColorStop(1, 'rgba(0, 230, 255, 0.02)');
-          ctx.fillStyle = domeShieldGrad;
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, outerR * 1.02, outerR * 1.02 * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Glossy upper-left glass dome specular arc
-          ctx.strokeStyle = 'rgba(224, 249, 255, 0.42)';
-          ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 12;
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.ellipse(
-            cx,
-            cy - 4,
-            outerR * 0.94,
-            outerR * 0.94 * TILT_Y,
-            0,
-            Math.PI * 1.08,
-            Math.PI * 1.56,
-          );
-          ctx.stroke();
-          ctx.restore();
-
-          // 3D Outer Holographic Table Pedestal Rim (depth extrusion beneath radar plane)
-          ctx.save();
-          ctx.beginPath();
-          ctx.ellipse(cx, cy + 8, outerR, outerR * TILT_Y, 0, 0, Math.PI);
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-          ctx.restore();
-
-          // Perspective-Tilted Elliptical Distance Rings
-          for (const [idx, r] of [42, 78, 114, 150].entries()) {
-            const sr = r * scale;
-            ctx.strokeStyle =
-              idx === 3 ? 'rgba(0, 230, 255, 0.42)' : 'rgba(16, 185, 129, 0.22)';
-            ctx.lineWidth = idx === 3 ? 1.5 : 1;
-            ctx.beginPath();
-            ctx.ellipse(cx, cy, sr, sr * TILT_Y, 0, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-
-          // Floating upper holographic azimuth ring
-          ctx.save();
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.16)';
-          ctx.setLineDash([4, 6]);
-          ctx.beginPath();
-          ctx.ellipse(cx, cy - 16, outerR * 0.96, outerR * 0.96 * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.restore();
-
-          // Perspective Degree Ticks & Azimuth Labels
-          ctx.save();
-          ctx.font = '700 8px JetBrains Mono, monospace';
-          ctx.textAlign = 'center';
-          for (let d = 0; d < 12; d += 1) {
-            const ang = (d * Math.PI) / 6;
-            const pIn = radarToScreen(ang, d % 3 === 0 ? 138 : 144, cx, cy, scale);
-            const pOut = radarToScreen(ang, 153, cx, cy, scale);
-            ctx.strokeStyle = d % 3 === 0 ? 'rgba(212, 175, 55, 0.55)' : 'rgba(0, 230, 255, 0.28)';
-            ctx.lineWidth = d % 3 === 0 ? 1.4 : 1;
-            ctx.beginPath();
-            ctx.moveTo(pIn.x, pIn.y);
-            ctx.lineTo(pOut.x, pOut.y);
-            ctx.stroke();
-          }
-          ctx.strokeStyle = 'rgba(16, 185, 129, 0.18)';
-          ctx.beginPath();
-          ctx.moveTo(cx - outerR, cy);
-          ctx.lineTo(cx + outerR, cy);
-          ctx.moveTo(cx, cy - outerR * TILT_Y);
-          ctx.lineTo(cx, cy + outerR * TILT_Y);
-          ctx.stroke();
-          ctx.restore();
-
-          // Volumetric Tilted Radar Sweep Wedge
-          ctx.save();
-          for (let seg = 0; seg < 10; seg += 1) {
-            const a0 = s.sweepAngle - seg * 0.06;
-            const a1 = a0 - 0.065;
-            const p0 = radarToScreen(a0, 150, cx, cy, scale);
-            const p1 = radarToScreen(a1, 150, cx, cy, scale);
-            ctx.beginPath();
-            ctx.moveTo(cx, cy);
-            ctx.lineTo(p0.x, p0.y);
-            ctx.lineTo(p1.x, p1.y);
-            ctx.closePath();
-            ctx.fillStyle = `rgba(16, 185, 129, ${0.14 * (1 - seg / 10)})`;
-            ctx.fill();
-          }
-          const sweepEnd = radarToScreen(s.sweepAngle, 150, cx, cy, scale);
-          ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(sweepEnd.x, sweepEnd.y);
-          ctx.stroke();
-          ctx.restore();
-
-          if (lvl.carCabinNoise) {
-            ctx.save();
-            ctx.font = '700 8.5px JetBrains Mono, monospace';
-            ctx.fillStyle = 'rgba(251, 146, 60, 0.72)';
-            ctx.textAlign = 'center';
-            ctx.fillText('SIGINT CABIN ENGINE RUMBLE ZONE', cx, 16);
-            ctx.restore();
-          }
-
-          // Volumetric 3D Holographic Beamforming Lobe (Ground Plane + Elevated Hologram Cone)
-          const lobeLen = s.wideMode ? 118 : 144;
-          const lobeSpread = s.wideMode ? 0.58 : 0.36;
-          const lobePts: Array<{ x: number; y: number }> = [];
-          for (let a = -Math.PI; a <= Math.PI; a += 0.08) {
-            const worldA = s.beamAngle + a;
-            const cosDiff = Math.max(0, Math.cos(a));
-            const power = Math.pow(cosDiff, s.wideMode ? 1.6 : 3.5);
-            const rad = 16 + lobeLen * power;
-            lobePts.push(radarToScreen(worldA, rad, cx, cy, scale));
-          }
-
-          ctx.save();
-          // Ground polar lobe
-          ctx.beginPath();
-          lobePts.forEach((pt, idx) => {
-            if (idx === 0) ctx.moveTo(pt.x, pt.y);
-            else ctx.lineTo(pt.x, pt.y);
-          });
-          ctx.closePath();
-          const lobeGrad = ctx.createRadialGradient(cx, cy, 8, cx, cy, lobeLen * scale);
-          lobeGrad.addColorStop(0, 'rgba(0, 230, 255, 0.48)');
-          lobeGrad.addColorStop(0.55, 'rgba(0, 230, 255, 0.18)');
-          lobeGrad.addColorStop(1, 'rgba(0, 230, 255, 0.03)');
-          ctx.fillStyle = lobeGrad;
-          ctx.fill();
-          ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 14;
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.92)';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-
-          // Elevated holographic volumetric beam layer (lifted -14px in Z)
-          ctx.shadowBlur = 0;
-          ctx.beginPath();
-          lobePts.forEach((pt, idx) => {
-            if (idx === 0) ctx.moveTo(pt.x, pt.y - 14);
-            else ctx.lineTo(pt.x, pt.y - 14);
-          });
-          ctx.closePath();
-          ctx.strokeStyle = 'rgba(125, 211, 252, 0.38)';
-          ctx.lineWidth = 1.1;
-          ctx.stroke();
-
-          // Aim guide rays & outer gold crest
-          const edgeL = radarToScreen(s.beamAngle - lobeSpread, 150, cx, cy, scale);
-          const edgeR = radarToScreen(s.beamAngle + lobeSpread, 150, cx, cy, scale);
-          const tipMain = radarToScreen(s.beamAngle, lobeLen * 0.94, cx, cy, scale);
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.34)';
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(edgeL.x, edgeL.y);
-          ctx.moveTo(cx, cy);
-          ctx.lineTo(edgeR.x, edgeR.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // Vertical holographic tip beacon
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.78)';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(tipMain.x, tipMain.y);
-          ctx.lineTo(tipMain.x, tipMain.y - 14);
-          ctx.stroke();
-          ctx.restore();
-
-          // Null Steering Anti-Phase Pulses (crisp chrome-white leading arc + dual gold/cyan beams)
-          for (const p of s.pulses) {
-            const alpha = clamp(p.life / p.maxLife, 0, 1);
-            const arcSpan = s.wideMode ? 0.54 : 0.36;
-            ctx.save();
-            ctx.beginPath();
-            for (let k = -10; k <= 10; k += 1) {
-              const a = p.angle + (k / 10) * arcSpan;
-              const pt = radarToScreen(a, p.dist, cx, cy, scale);
-              if (k === -10) ctx.moveTo(pt.x, pt.y);
-              else ctx.lineTo(pt.x, pt.y);
-            }
-            ctx.strokeStyle = `rgba(246, 226, 156, ${alpha})`;
-            ctx.shadowColor = '#D4AF37';
-            ctx.shadowBlur = 16;
-            ctx.lineWidth = 5;
-            ctx.stroke();
-
-            // Razor-sharp chrome-white anti-phase leading crest
-            ctx.shadowColor = '#00E6FF';
-            ctx.shadowBlur = 10;
-            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.95})`;
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-
-            // Elevated null-steering hologram wave
-            ctx.beginPath();
-            for (let k = -10; k <= 10; k += 1) {
-              const a = p.angle + (k / 10) * arcSpan;
-              const pt = radarToScreen(a, p.dist, cx, cy, scale);
-              if (k === -10) ctx.moveTo(pt.x, pt.y - 10 * alpha);
-              else ctx.lineTo(pt.x, pt.y - 10 * alpha);
-            }
-            ctx.strokeStyle = `rgba(0, 230, 255, ${alpha * 0.85})`;
-            ctx.lineWidth = 2.2;
-            ctx.stroke();
-            ctx.restore();
-          }
-
-          // Crisp Dual-Ring Null Shockwave Pulse on Cancelled Interference
-          for (const sr of s.shockRings) {
-            const prog = clamp(sr.life / sr.maxLife, 0, 1);
-            const pos = radarToScreen(sr.angle, sr.dist, cx, cy, scale);
-            const r = (8 + prog * 38) * scale;
-            ctx.save();
-            ctx.globalAlpha = 1 - prog;
-            ctx.strokeStyle = sr.color;
-            ctx.shadowColor = sr.color;
-            ctx.shadowBlur = 16;
-            ctx.lineWidth = 2.8;
-            ctx.beginPath();
-            ctx.ellipse(pos.x, pos.y, r, r * TILT_Y, 0, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Secondary crisp chrome-cyan inner echo cancellation ring
-            ctx.strokeStyle = '#E0F9FF';
-            ctx.shadowColor = '#00E6FF';
-            ctx.shadowBlur = 10;
-            ctx.lineWidth = 1.3;
-            ctx.beginPath();
-            ctx.ellipse(pos.x, pos.y, r * 0.66, r * 0.66 * TILT_Y, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
-
-          // Incoming Waves (VOX, EMI, ENG, BOSS) projected onto tilted 3D radar
-          for (const w of s.waves) {
-            const pos = radarToScreen(w.angle, w.dist, cx, cy, scale);
-            const floatY = pos.y - 6;
-
-            // Holographic projection drop-line to ground plane
-            ctx.save();
-            ctx.strokeStyle =
-              w.kind === 'voice'
-                ? 'rgba(0, 230, 255, 0.4)'
-                : w.kind === 'engine'
-                  ? 'rgba(245, 158, 11, 0.45)'
-                  : 'rgba(239, 68, 68, 0.45)';
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(pos.x, pos.y);
-            ctx.lineTo(pos.x, floatY);
-            ctx.stroke();
-            ctx.restore();
-
-            if (w.kind === 'boss') {
-              const pulse = 1 + Math.sin(s.totalTime * 8) * 0.12;
-              ctx.save();
-              ctx.beginPath();
-              for (let k = -8; k <= 8; k += 1) {
-                const a = w.angle + (k / 8) * 0.38;
-                const arcPt = radarToScreen(a, w.dist, cx, cy, scale);
-                if (k === -8) ctx.moveTo(arcPt.x, arcPt.y);
-                else ctx.lineTo(arcPt.x, arcPt.y);
-              }
-              ctx.strokeStyle = 'rgba(244, 63, 94, 0.92)';
-              ctx.shadowColor = '#EF4444';
-              ctx.shadowBlur = 18;
-              ctx.lineWidth = 5.5 * pulse;
-              ctx.stroke();
-
-              ctx.beginPath();
-              ctx.arc(pos.x, floatY, 14 * pulse, 0, Math.PI * 2);
-              ctx.fillStyle = '#DC2626';
-              ctx.fill();
-              ctx.strokeStyle = '#FECDD3';
-              ctx.lineWidth = 2;
-              ctx.stroke();
-
-              ctx.font = '800 8px JetBrains Mono, monospace';
-              ctx.fillStyle = '#FFFFFF';
-              ctx.textAlign = 'center';
-              ctx.fillText('SIREN', pos.x, floatY + 3);
-
-              const bw = 38;
-              const bh = 5;
-              ctx.fillStyle = '#090D16';
-              ctx.fillRect(pos.x - bw / 2, floatY - 23, bw, bh);
-              ctx.fillStyle = '#F43F5E';
-              ctx.fillRect(pos.x - bw / 2, floatY - 23, (w.hp / w.maxHp) * bw, bh);
-              ctx.strokeStyle = '#FECDD3';
-              ctx.lineWidth = 1;
-              ctx.strokeRect(pos.x - bw / 2, floatY - 23, bw, bh);
-              ctx.restore();
-              continue;
-            }
-
-            const isVoice = w.kind === 'voice';
-            const isEngine = w.kind === 'engine';
-
-            ctx.save();
-            ctx.beginPath();
-            for (let k = -4; k <= 4; k += 1) {
-              const a = w.angle + (k / 4) * 0.16;
-              const arcPt = radarToScreen(a, w.dist, cx, cy, scale);
-              if (k === -4) ctx.moveTo(arcPt.x, arcPt.y);
-              else ctx.lineTo(arcPt.x, arcPt.y);
-            }
-            ctx.strokeStyle = isVoice
-              ? 'rgba(0, 230, 255, 0.85)'
-              : isEngine
-                ? 'rgba(245, 158, 11, 0.92)'
-                : 'rgba(239, 68, 68, 0.88)';
-            ctx.lineWidth = 2.8;
-            ctx.stroke();
-            ctx.restore();
-
-            if (isVoice) {
-              drawVoiceProfileIcon(ctx, pos.x, floatY, s.totalTime, w.id);
-            } else {
-              drawNoiseMedallionIcon(
-                ctx,
-                pos.x,
-                floatY,
-                isEngine ? 'traffic' : w.noiseKind ?? 'siren',
-                isEngine,
-                s.totalTime,
-                w.id,
-              );
-            }
-          }
-
-          // Particles
-          for (const pt of s.particles) {
-            const alpha = Math.max(0, 1 - pt.life / pt.maxLife);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = pt.color;
-            ctx.shadowColor = pt.color;
-            ctx.shadowBlur = 9;
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          // Central 3D Chrome-and-Gold Microphone Array Emblem + Glossy Cyan Dome
-          ctx.save();
-          const ar = ARRAY_RADIUS * scale;
-          const domeGrad = ctx.createRadialGradient(cx - 5, cy - 8, 3, cx, cy, ar + 18);
-          domeGrad.addColorStop(0, 'rgba(165, 243, 252, 0.46)');
-          domeGrad.addColorStop(0.45, 'rgba(0, 230, 255, 0.22)');
-          domeGrad.addColorStop(0.75, 'rgba(212, 175, 55, 0.08)');
-          domeGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
-          ctx.fillStyle = domeGrad;
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, ar + 18, (ar + 18) * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          // 3D cylindrical base skirt with champagne-gold collar
-          ctx.fillStyle = '#09101D';
-          ctx.beginPath();
-          ctx.ellipse(cx, cy + 5.5, ar + 1.5, (ar + 1.5) * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.72)';
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-
-          // Top brushed chrome-titanium array emblem disk
-          const plateGrad = ctx.createLinearGradient(cx - ar, cy - ar, cx + ar, cy + ar);
-          plateGrad.addColorStop(0, '#94A3B8');
-          plateGrad.addColorStop(0.32, '#475569');
-          plateGrad.addColorStop(0.65, '#1E293B');
-          plateGrad.addColorStop(1, '#0F172A');
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, ar, ar * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.fillStyle = plateGrad;
-          ctx.fill();
-          ctx.strokeStyle = '#E2E8F0';
-          ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 12;
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-
-          // Engraved champagne-gold inner emblem ring
-          ctx.beginPath();
-          ctx.ellipse(cx, cy, ar * 0.72, ar * 0.72 * TILT_Y, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(246, 226, 156, 0.65)';
-          ctx.lineWidth = 1.1;
-          ctx.stroke();
-
-          // 4 Elevated 3D Chrome-and-Gold Microphone Stalks & Capsules
-          for (let m = 0; m < 4; m += 1) {
-            const ma = (m * Math.PI) / 2 + Math.PI / 4;
-            const base = radarToScreen(ma, 12, cx, cy, scale);
-            const capY = base.y - 6.5;
-
-            // Brushed chrome stalk
-            ctx.strokeStyle = '#CBD5E1';
-            ctx.lineWidth = 2.3;
-            ctx.beginPath();
-            ctx.moveTo(base.x, base.y);
-            ctx.lineTo(base.x, capY);
-            ctx.stroke();
-
-            // Champagne-gold capsule head
-            const micGrad = ctx.createRadialGradient(base.x - 1.5, capY - 1.5, 0.5, base.x, capY, 5.2);
-            micGrad.addColorStop(0, '#FFFBEB');
-            micGrad.addColorStop(0.45, '#F6E29C');
-            micGrad.addColorStop(0.78, '#D4AF37');
-            micGrad.addColorStop(1, '#6D5210');
-            ctx.fillStyle = micGrad;
-            ctx.beginPath();
-            ctx.arc(base.x, capY, 4.8, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#FFFFFF';
-            ctx.lineWidth = 0.85;
-            ctx.stroke();
-          }
-
-          // Central glowing cyan acoustic jewel core + glossy dome reflection arc
-          const coreGrad = ctx.createRadialGradient(cx - 1.5, cy - 5.5, 0.6, cx, cy - 4, 5.2);
-          coreGrad.addColorStop(0, '#FFFFFF');
-          coreGrad.addColorStop(0.42, '#67E8F9');
-          coreGrad.addColorStop(1, '#0284C7');
-          ctx.beginPath();
-          ctx.arc(cx, cy - 4, 4.8, 0, Math.PI * 2);
-          ctx.fillStyle = coreGrad;
-          ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 14;
-          ctx.fill();
-          ctx.shadowBlur = 0;
-
-          // Glossy cyan glass dome cap over central array
-          ctx.beginPath();
-          ctx.arc(cx, cy - 2, ar * 0.86, Math.PI * 1.12, Math.PI * 1.88);
-          ctx.strokeStyle = 'rgba(224, 249, 255, 0.45)';
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.restore();
-
-          // Floating tags
-          for (const t of s.tags) {
-            ctx.save();
-            ctx.globalAlpha = Math.min(1, t.life * 1.4);
-            ctx.font = '700 10px JetBrains Mono, monospace';
-            ctx.fillStyle = t.color;
-            ctx.textAlign = 'center';
-            ctx.fillText(t.text, t.x, t.y);
-            ctx.restore();
-          }
-
-          if (s.gameOver) {
-            ctx.fillStyle = 'rgba(4, 8, 16, 0.86)';
-            ctx.fillRect(0, 0, width, height);
-            ctx.textAlign = 'center';
-            ctx.font = '800 18px Inter, sans-serif';
-            ctx.fillStyle = '#FCA5A5';
-            ctx.fillText('ARRAY SATURATED', cx, cy - 12);
-            ctx.font = '700 13px JetBrains Mono, monospace';
-            ctx.fillStyle = '#22D3EE';
-            ctx.fillText(`SCORE: ${s.score} · LV ${s.levelIdx + 1}/5`, cx, cy + 14);
-          }
-
-          ctx.restore();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.drawImage(L.base, 0, 0);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          drawFrame(ctx, L, s, geom, unit, prof.enablePostGlow, width, height);
         }
       }
 
       hudAccum += dt;
-      if (hudAccum >= 0.08) {
+      if (hudAccum >= 0.1) {
         hudAccum = 0;
-        const deg = Math.round((((s.beamAngle * 180) / Math.PI) % 360 + 360) % 360);
-        setHud({
-          score: s.score,
-          levelIdx: s.levelIdx,
-          levelProgress: s.levelProgress,
-          integrity: s.integrity,
-          voicesCaptured: s.voicesCaptured,
-          noisesNulled: s.noisesNulled,
-          wideMode: s.wideMode,
-          angleDeg: deg,
-          gameOver: s.gameOver,
-          bossHp: s.bossHp,
+        setHud((h) => {
+          if (
+            h.score === s.score && h.levelIdx === s.levelIdx && h.levelProgress === s.levelProgress &&
+            h.integrity === s.integrity && h.wideMode === s.wideMode && h.gameOver === s.gameOver && h.bossHp === s.bossHp
+          ) return h;
+          return {
+            score: s.score,
+            levelIdx: s.levelIdx,
+            levelProgress: s.levelProgress,
+            integrity: s.integrity,
+            wideMode: s.wideMode,
+            gameOver: s.gameOver,
+            bossHp: s.bossHp,
+          };
         });
       }
-
       rafId = window.requestAnimationFrame(tick);
     };
-
     rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [completeCurrentLevel, handlePressNull, handlePressWide, spawnCancelExplosion]);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [burst, completeCurrentLevel, fireNull, hurt]);
 
   const currentLvl = LEVELS[hud.levelIdx];
   const hudTop = (
@@ -1578,39 +660,76 @@ export function BeamformerDefenderGame() {
         background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
         border: '1px solid rgba(0, 230, 255, 0.36)',
       }}
-      title={`LV ${currentLvl.level}/${LEVELS.length} · ${hud.angleDeg}° · ${hud.wideMode ? 'WIDE' : 'NARROW'}`}
+      title={`LV ${currentLvl.level}/${LEVELS.length}`}
     >
       <span style={{ color: '#A5F3FC' }}>
-        LV{currentLvl.level} {currentLvl.isBoss ? `B${hud.bossHp}/${BOSS_MAX_HP}` : `${hud.levelProgress}/${currentLvl.targetResolved}`}
+        LV{currentLvl.level}/{LEVELS.length} {currentLvl.isBoss ? `HP${hud.bossHp}` : `${hud.levelProgress}/${currentLvl.targetResolved}`}
       </span>
       <span style={{ color: '#FCD34D' }}>{hud.score}</span>
       <span style={{ color: hud.integrity > 2 ? '#6EE7B7' : '#FCA5A5', letterSpacing: '-0.05em' }}>
         {'●'.repeat(hud.integrity)}
-        {'○'.repeat(5 - hud.integrity)}
+        {'○'.repeat(Math.max(0, 5 - hud.integrity))}
       </span>
     </div>
   );
 
+  const setWide = (v: boolean) => {
+    wideHeldRef.current = v;
+  };
   const overlayControls = (
-    <div>
-      <VirtualJoypad
-        mode="2way"
-        labelA="NULL"
-        toneA="amber"
-        labelB="WIDE"
-        toneB="cyan"
-        onChange={handleJoypadChange}
-        onPressA={handlePressNull}
-        onPressB={handlePressWide}
-      />
-    </div>
+    <button
+      type="button"
+      aria-label="WIDE: tieni premuto per allargare il lobo"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setWide(true);
+      }}
+      onPointerUp={() => setWide(false)}
+      onPointerCancel={() => setWide(false)}
+      onLostPointerCapture={() => setWide(false)}
+      onContextMenu={(e) => e.preventDefault()}
+      className="mono"
+      style={{
+        width: '100%',
+        minHeight: 48,
+        borderRadius: 12,
+        touchAction: 'none',
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        fontSize: '0.85rem',
+        fontWeight: 900,
+        letterSpacing: '0.08em',
+        color: hud.wideMode ? '#06202A' : '#A5F3FC',
+        background: hud.wideMode
+          ? 'linear-gradient(180deg, #7DF9FF 0%, #22D3EE 100%)'
+          : 'linear-gradient(180deg, rgba(30, 48, 70, 0.95) 0%, rgba(12, 20, 34, 0.98) 100%)',
+        border: '1.5px solid rgba(34, 211, 238, 0.55)',
+        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.2), 0 4px 12px rgba(0,0,0,0.5)',
+        cursor: 'pointer',
+      }}
+    >
+      WIDE · tieni premuto
+    </button>
   );
+
+  const overlayBox = (borderColor: string): CSSProperties => ({
+    position: 'absolute',
+    inset: 0,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+    background: 'rgba(3, 7, 14, 0.7)',
+    backdropFilter: 'blur(3px)',
+    border: `1.5px solid ${borderColor}`,
+  });
 
   return (
     <ArcadeStage
       title="Beamformer Defender"
-      subtitle={`Radar Olografico 3D SIGINT · ${currentLvl.subtitle}`}
-      tutorialHint="Trascina sul radar 3D per ruotare il lobo, tocca o premi NULL sulle interferenze rosse e cattura VOX cyan!"
+      subtitle={`Radar ad array di microfoni · ${currentLvl.subtitle}`}
+      tutorialHint="Trascina sul radar per ruotare il lobo: i VOX cyan dentro il lobo si catturano, le EMI rosse vicine al lobo vengono annullate da sole. Tieni WIDE per allargarlo."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
       onRestart={resetGame}
@@ -1625,11 +744,10 @@ export function BeamformerDefenderGame() {
           flex: '1 1 0',
           minHeight: 0,
           borderRadius: 14,
-          border: '1.5px solid rgba(0, 230, 255, 0.46)',
+          border: '1.5px solid rgba(212, 175, 55, 0.4)',
           background: '#03060D',
           overflow: 'hidden',
-          boxShadow:
-            'inset 0 0 30px rgba(0, 0, 0, 0.88), inset 0 0 0 2px rgba(212, 175, 55, 0.24), 0 12px 30px rgba(2, 6, 14, 0.62)',
+          boxShadow: 'inset 0 0 30px rgba(0, 0, 0, 0.88), 0 12px 30px rgba(2, 6, 14, 0.62)',
         }}
       >
         <button
@@ -1638,179 +756,361 @@ export function BeamformerDefenderGame() {
           onClick={() => setLocalAudioOn((prev) => !prev)}
           aria-pressed={audioActive}
           aria-label="Attiva o disattiva audio"
-          style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', opacity: 0.85 }}
+          style={{ position: 'absolute', top: 4, right: 4, zIndex: 2, minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', opacity: 0.8 }}
         >
           {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </button>
         <canvas
           ref={canvasRef}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'block',
-            width: '100%',
-            height: '100%',
-            touchAction: 'none',
-            cursor: 'crosshair',
-          }}
+          style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%', touchAction: 'none', cursor: 'grab' }}
           onPointerDown={(e) => {
-            if (simRef.current.gameOver || simRef.current.pausedForModal || simRef.current.paused) {
-              return;
-            }
+            const s = simRef.current;
+            if (s.gameOver || s.pausedForModal || s.paused) return;
             e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
-            dragStateRef.current = {
-              pointerId: e.pointerId,
-              startX: e.clientX,
-              startY: e.clientY,
-              movedPx: 0,
-              startedAt: performance.now(),
-            };
-            aimFromPointer(e.clientX, e.clientY);
+            dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
           }}
           onPointerMove={(e) => {
-            const drag = dragStateRef.current;
-            if (drag.pointerId !== e.pointerId) return;
+            const d = dragRef.current;
+            if (!d || d.id !== e.pointerId) return;
             e.preventDefault();
-            drag.movedPx = Math.max(
-              drag.movedPx,
-              Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY),
+            const rect = e.currentTarget.getBoundingClientRect();
+            const { cx, cy, inner } = radarGeom(sizeRef.current.width, sizeRef.current.height);
+            const sx = sizeRef.current.width / Math.max(1, rect.width);
+            const sy = sizeRef.current.height / Math.max(1, rect.height);
+            const delta = dragAngleDelta(
+              (d.x - rect.left) * sx, (d.y - rect.top) * sy,
+              (e.clientX - rect.left) * sx, (e.clientY - rect.top) * sy,
+              cx, cy, inner * 0.45,
             );
-            aimFromPointer(e.clientX, e.clientY);
+            simRef.current.beamTarget = normAngle(simRef.current.beamTarget + delta);
+            d.x = e.clientX;
+            d.y = e.clientY;
           }}
           onPointerUp={(e) => {
-            const drag = dragStateRef.current;
-            if (drag.pointerId !== e.pointerId) return;
-            const elapsed = performance.now() - drag.startedAt;
-            const wasQuickTap = drag.movedPx < 8 && elapsed < 240;
-            dragStateRef.current.pointerId = null;
-            if (wasQuickTap) {
-              handlePressNull();
-            }
+            if (dragRef.current?.id === e.pointerId) dragRef.current = null;
           }}
           onPointerCancel={(e) => {
-            if (dragStateRef.current.pointerId !== e.pointerId) return;
-            dragStateRef.current.pointerId = null;
+            if (dragRef.current?.id === e.pointerId) dragRef.current = null;
           }}
         />
 
         {paused && !hud.gameOver && !levelModal && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background: 'rgba(3, 6, 13, 0.72)',
-              backdropFilter: 'blur(4px)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-            }}
-          >
-            <span
-              className="mono"
-              style={{
-                fontSize: '1.08rem',
-                fontWeight: 900,
-                color: '#00E6FF',
-                letterSpacing: '0.12em',
-              }}
-            >
+          <div style={{ ...overlayBox('transparent'), flexDirection: 'column', gap: 8 }}>
+            <span className="mono" style={{ fontSize: '1.08rem', fontWeight: 900, color: '#00E6FF', letterSpacing: '0.12em' }}>
               RADAR IN PAUSA
             </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setPaused(false)}
-              style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}
-            >
+            <button type="button" className="btn btn-primary" onClick={() => setPaused(false)} style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}>
               Riprendi
             </button>
           </div>
         )}
 
-        {hud.gameOver && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 10,
-              borderRadius: 10,
-              background: 'rgba(4, 8, 16, 0.9)',
-              border: '1.5px solid rgba(239, 68, 68, 0.72)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 10,
-              padding: 14,
-              textAlign: 'center',
-            }}
-          >
+        {hud.gameOver && !levelModal && (
+          <div style={{ ...overlayBox('transparent'), flexDirection: 'column', gap: 8, textAlign: 'center' }}>
             <div className="row" style={{ color: '#FCA5A5', fontWeight: 800, fontSize: '1.05rem' }}>
               <ShieldAlert size={20} />
-              <span>ARRAY SATURATO!</span>
+              <span>ARRAY SATURATO</span>
             </div>
             <div className="mono" style={{ fontSize: '0.82rem', color: '#CBD5E1' }}>
-              SCORE {hud.score} PT · LIVELLO {currentLvl.level}/5
+              SCORE {hud.score} · LIVELLO {currentLvl.level}/{LEVELS.length}
             </div>
-            <button
-              type="button"
-              className="btn btn-danger"
-              onClick={resetGame}
-              style={{ minHeight: 44, padding: '8px 18px', fontWeight: 700 }}
-            >
-              <RotateCcw size={16} />
-              <span>RIPROVA</span>
-            </button>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn btn-danger" onClick={handleRetry} style={{ minHeight: 44, padding: '8px 16px', fontWeight: 700 }}>
+                <RotateCcw size={16} />
+                <span>Riprova livello</span>
+              </button>
+            </div>
           </div>
         )}
 
         {levelModal && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 10,
-              borderRadius: 10,
-              background: 'rgba(4, 9, 20, 0.92)',
-              border: '1.5px solid rgba(34, 211, 238, 0.72)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: 14,
-              textAlign: 'center',
-              backdropFilter: 'blur(5px)',
-            }}
-          >
-            <div className="row" style={{ color: '#4ADE80', fontWeight: 800, fontSize: '1.05rem' }}>
-              {levelModal.isVictory ? <Trophy size={20} /> : <Sparkles size={20} />}
-              <span>
-                {levelModal.isVictory
-                  ? 'SIREN BOSS ANNULLATA!'
-                  : `LIVELLO ${levelModal.completedLevel}/5 COMPLETATO!`}
-              </span>
+          <div style={overlayBox('transparent')}>
+            <div className="card-frame-legendary" data-testid="level-card" style={{ width: 'min(100%, 280px)', maxHeight: '100%' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: '#F6E29C' }}>
+                  {levelModal.isVictory ? 'CAMPAGNA COMPLETATA' : `LIVELLO ${levelModal.completedLevel}/${LEVELS.length}`}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {levelModal.isVictory ? <Trophy size={18} /> : <Sparkles size={16} />}
+                  {LEVELS[levelModal.completedLevel - 1].title}
+                </h3>
+                <hr className="collector-divider" />
+                <div style={{ display: 'flex', gap: 6 }} aria-label={`${levelModal.stars} stelle su 3`}>
+                  {[1, 2, 3].map((n) => (
+                    <Star
+                      key={n}
+                      size={30}
+                      strokeWidth={1.6}
+                      color={n <= levelModal.stars ? '#F6E29C' : '#475569'}
+                      fill={n <= levelModal.stars ? '#D4AF37' : 'transparent'}
+                      style={{ filter: n <= levelModal.stars ? 'drop-shadow(0 0 6px rgba(212,175,55,0.7))' : 'none' }}
+                    />
+                  ))}
+                </div>
+                <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
+                  <div>PUNTI {levelModal.levelScore} · COLPI {levelModal.hits}</div>
+                  <div style={{ color: levelModal.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                    {levelModal.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                    {levelModal.best.score} · ★★★ senza colpi
+                  </div>
+                </div>
+                <p className="collector-tagline" style={{ fontSize: '0.72rem' }}>
+                  {levelModal.stars === 3
+                    ? 'Lobo chirurgico. Nessuna EMI è sfuggita.'
+                    : levelModal.stars === 2
+                      ? 'Buono. Qualche disturbo ha bussato.'
+                      : 'Ce l’hai fatta, con qualche ammaccatura.'}
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 2, width: '100%' }}>
+                  <button type="button" className="btn btn-ghost" onClick={handleRetry} style={{ flex: 1, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}>
+                    <RotateCcw size={15} />
+                    <span>Riprova</span>
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={handleNextLevel} style={{ flex: 1.2, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}>
+                    <span>{levelModal.isVictory ? 'Da capo' : 'Avanti'}</span>
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="mono" style={{ fontSize: '0.8rem', color: '#CBD5E1' }}>
-              SCORE {hud.score} PT · VOX {hud.voicesCaptured} · NULL {hud.noisesNulled}
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleNextLevel}
-              style={{ minHeight: 44, padding: '8px 18px', fontWeight: 700 }}
-            >
-              <span>
-                {levelModal.isVictory
-                  ? 'NUOVA DIFESA'
-                  : `LIVELLO ${levelModal.completedLevel + 1}`}
-              </span>
-              <ChevronRight size={17} />
-            </button>
           </div>
         )}
       </div>
     </ArcadeStage>
   );
+}
+
+interface DrawSim {
+  levelIdx: number;
+  beamAngle: number;
+  sweepAngle: number;
+  wideMode: boolean;
+  nullCd: number;
+  nullCdMax: number;
+  gameOver: boolean;
+  totalTime: number;
+  waves: IncomingWave[];
+  ripples: Ripple[];
+  zaps: Zap[];
+  particles: Particle[];
+  tags: FloatingTag[];
+}
+
+function drawTagText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, color: string, alpha: number): void {
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = 'rgba(3,7,14,0.92)';
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
+  ctx.globalAlpha = 1;
+}
+
+function drawFrame(
+  ctx: CanvasRenderingContext2D,
+  L: Layers,
+  s: DrawSim,
+  geom: ReturnType<typeof radarGeom>,
+  unit: number,
+  glow: boolean,
+  width: number,
+  height: number,
+): void {
+  const { cx, cy, inner } = geom;
+  const wide = s.wideMode;
+  const hubR = ARRAY_RADIUS * unit;
+  const patR = inner * 0.8;
+  const beam = s.beamAngle;
+  const capHalf = captureHalfAngle(wide);
+  const nullHalf = nullHalfAngle(wide);
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, inner - 1, 0, TWO_PI);
+  ctx.clip();
+
+  // sweep trail
+  if (glow) {
+    for (let i = 0; i < 8; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, inner, s.sweepAngle - (i + 1) * 0.07, s.sweepAngle - i * 0.07);
+      ctx.closePath();
+      ctx.fillStyle = `rgba(34,211,238,${0.075 - i * 0.009})`;
+      ctx.fill();
+    }
+  }
+
+  // null zone: faint amber wedge
+  const nz = ctx.createRadialGradient(cx, cy, hubR, cx, cy, 124 * unit);
+  nz.addColorStop(0, 'rgba(251,191,36,0.0)');
+  nz.addColorStop(1, 'rgba(251,191,36,0.13)');
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, 124 * unit, beam - nullHalf, beam + nullHalf);
+  ctx.closePath();
+  ctx.fillStyle = nz;
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(251,191,36,0.35)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 4]);
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(beam + sgn * nullHalf) * hubR, cy + Math.sin(beam + sgn * nullHalf) * hubR);
+    ctx.lineTo(cx + Math.cos(beam + sgn * nullHalf) * 124 * unit, cy + Math.sin(beam + sgn * nullHalf) * 124 * unit);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // polar beam pattern: array factor with main lobe and side lobes
+  const steps = 200;
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i += 1) {
+    const th = (i / steps) * TWO_PI - Math.PI;
+    const r = hubR + patternGain(th, wide) * (patR - hubR);
+    const a = beam + th;
+    const px = cx + Math.cos(a) * r;
+    const py = cy + Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  const pg = ctx.createRadialGradient(cx, cy, hubR, cx, cy, patR);
+  pg.addColorStop(0, 'rgba(34,211,238,0.06)');
+  pg.addColorStop(1, wide ? 'rgba(125,249,255,0.42)' : 'rgba(34,211,238,0.36)');
+  ctx.fillStyle = pg;
+  ctx.fill();
+  if (glow) {
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(34,211,238,0.16)';
+    ctx.stroke();
+  }
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = '#8CF6FF';
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  // -6 dB capture edges
+  ctx.strokeStyle = 'rgba(224,250,255,0.5)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2, 3]);
+  for (const sgn of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(beam + sgn * capHalf) * hubR, cy + Math.sin(beam + sgn * capHalf) * hubR);
+    ctx.lineTo(cx + Math.cos(beam + sgn * capHalf) * patR, cy + Math.sin(beam + sgn * capHalf) * patR);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // null zaps (hub to target)
+  for (const z of s.zaps) {
+    const a = z.life / 0.28;
+    ctx.strokeStyle = `rgba(253,230,138,${a})`;
+    ctx.lineWidth = 2.5 * a + 0.5;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(z.angle) * hubR, cy + Math.sin(z.angle) * hubR);
+    ctx.lineTo(cx + Math.cos(z.angle) * z.dist * unit, cy + Math.sin(z.angle) * z.dist * unit);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // array hub: mics (WIDE lights only half of them) and null recharge ring
+  const mics = 8;
+  for (let i = 0; i < mics; i += 1) {
+    const a = beam + (i / mics) * TWO_PI;
+    const active = !wide || i % 2 === 0;
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(a) * hubR, cy + Math.sin(a) * hubR, 2.6, 0, TWO_PI);
+    ctx.fillStyle = active ? '#F6E29C' : '#4B5563';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+  const cdFrac = s.nullCdMax > 0 ? 1 - Math.min(1, s.nullCd / s.nullCdMax) : 1;
+  ctx.lineWidth = 2.6;
+  ctx.strokeStyle = 'rgba(251,191,36,0.22)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR * 0.78, 0, TWO_PI);
+  ctx.stroke();
+  ctx.strokeStyle = cdFrac >= 1 ? '#FDE68A' : '#F59E0B';
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR * 0.78, -Math.PI / 2, -Math.PI / 2 + cdFrac * TWO_PI);
+  ctx.stroke();
+  // beam direction pointer on the hub
+  ctx.beginPath();
+  ctx.moveTo(cx + Math.cos(beam) * (hubR + 4), cy + Math.sin(beam) * (hubR + 4));
+  ctx.lineTo(cx + Math.cos(beam + 0.35) * (hubR - 1), cy + Math.sin(beam + 0.35) * (hubR - 1));
+  ctx.lineTo(cx + Math.cos(beam - 0.35) * (hubR - 1), cy + Math.sin(beam - 0.35) * (hubR - 1));
+  ctx.closePath();
+  ctx.fillStyle = '#7DF9FF';
+  ctx.fill();
+
+  // sources
+  ctx.font = '800 10px ui-monospace, Menlo, Consolas, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const w of s.waves) {
+    const x = cx + Math.cos(w.angle) * w.dist * unit;
+    const y = cy + Math.sin(w.angle) * w.dist * unit;
+    const isBoss = w.kind === 'boss';
+    const r = isBoss ? BOSS_R : SPRITE_R;
+    const col = ICON_RIM[w.icon];
+    const g = w.kind === 'voice' ? L.glowCyan : L.glowRed;
+    const gs = r * 2.4;
+    ctx.globalAlpha = 0.7 + 0.3 * Math.sin(w.phase * 6);
+    ctx.drawImage(g, x - gs / 2, y - gs / 2, gs, gs);
+    ctx.globalAlpha = 1;
+    // radiating wave rings
+    for (let k = 0; k < 2; k += 1) {
+      const ph = (w.phase * 0.9 + k * 0.5) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.5;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 2 + ph * 12, 0, TWO_PI);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    const sp = L.sprites[w.icon];
+    const side = (r + 3) * 2;
+    ctx.drawImage(sp, x - side / 2, y - side / 2, side, side);
+    drawTagText(ctx, isBoss ? ICON_LABEL.boss : ICON_LABEL[w.icon], x, y + r + 9, w.kind === 'voice' ? '#9BF3FF' : '#FDBA9B', 1);
+    if (isBoss) {
+      const bw = 56;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(x - bw / 2, y - r - 10, bw, 5);
+      ctx.fillStyle = '#EF4444';
+      ctx.fillRect(x - bw / 2 + 0.5, y - r - 9.5, (bw - 1) * (w.hp / BOSS_MAX_HP), 4);
+    }
+  }
+
+  // ripples, particles
+  for (const rp of s.ripples) {
+    const t = rp.life / rp.maxLife;
+    ctx.globalAlpha = (1 - t) * 0.85;
+    ctx.strokeStyle = rp.color;
+    ctx.lineWidth = 2.4 * (1 - t) + 0.6;
+    ctx.beginPath();
+    ctx.arc(rp.x, rp.y, 6 + (rp.maxR - 6) * (1 - (1 - t) * (1 - t)), 0, TWO_PI);
+    ctx.stroke();
+    ctx.globalAlpha = (1 - t) * 0.4;
+    ctx.beginPath();
+    ctx.arc(rp.x, rp.y, 3 + (rp.maxR * 0.6) * t, 0, TWO_PI);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  for (const pt of s.particles) {
+    ctx.globalAlpha = 1 - pt.life / pt.maxLife;
+    ctx.fillStyle = pt.color;
+    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+  }
+  ctx.globalAlpha = 1;
+  ctx.font = '800 11px ui-monospace, Menlo, Consolas, monospace';
+  for (const t of s.tags) drawTagText(ctx, t.text, t.x, t.y, t.color, Math.min(1, t.life * 2));
+
+  if (s.totalTime < 7 && s.levelIdx === 0 && !s.gameOver) {
+    ctx.font = '700 11px ui-sans-serif, system-ui, sans-serif';
+    drawTagText(ctx, 'Trascina per ruotare il lobo', width / 2, height - 12, '#CFFAFE', Math.min(1, (7 - s.totalTime) / 2));
+  }
 }
