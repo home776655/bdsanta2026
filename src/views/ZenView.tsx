@@ -508,6 +508,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
   musicMutedRef.current = musicState.muted;
 
   const triggeredSlotsRef = useRef<Set<string>>(new Set());
+  const sessionStartedRef = useRef<boolean>(false);
   const lastFrameRef = useRef<number | null>(null);
 
   const effectivePattern = useMemo<BreathPattern>(() => {
@@ -545,6 +546,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
       stopAudio();
       stopMusic();
       triggeredSlotsRef.current.clear();
+      sessionStartedRef.current = false;
       setRunning(false);
       setElapsedSec(0);
       setActiveCueText(null);
@@ -629,6 +631,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     }
 
     if (elapsedSec >= activeSession.durationSec) {
+      sessionStartedRef.current = false;
       setRunning(false);
     }
   }, [running, elapsedSec, activeSession, drawnCues, play]);
@@ -691,6 +694,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
       stopAudio();
       stopMusic();
       triggeredSlotsRef.current.clear();
+      sessionStartedRef.current = false;
       setRunning(false);
       setElapsedSec(0);
       setActiveCueText(null);
@@ -708,12 +712,13 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
   const triggerAbortEasterEgg = useCallback((): string | null => {
     if (
       !activeSession ||
-      elapsedSec < 1.5 ||
-      elapsedSec >= activeSession.durationSec - 3 ||
+      !sessionStartedRef.current ||
+      elapsedSec >= activeSession.durationSec - 2 ||
       ZEN_ABORT_PHRASES.length === 0
     ) {
       return null;
     }
+    sessionStartedRef.current = false;
     const picked = pickWithoutRecentRepeat(ZEN_ABORT_PHRASES, 'zen-abort', 0.5);
     if (!picked) {
       return null;
@@ -772,6 +777,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     }
 
     setAbortModalText(null);
+    sessionStartedRef.current = true;
     setRunning(true);
     if (!musicMutedRef.current) {
       const sessionTrack = MUSIC_TRACKS.find((t) => t.id === activeSession.id);
