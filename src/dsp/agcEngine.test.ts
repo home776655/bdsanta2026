@@ -65,77 +65,130 @@ describe('agcEngine DSP', () => {
     });
   });
 
-  describe('hysteresis anti-oscillation', () => {
-    it('prevents chatter between thresholdDb - hysteresisDb and thresholdDb', () => {
-      const processor = new AgcProcessor({
-        thresholdDb: -18,
-        hysteresisDb: 3.5,
-        attackMs: 10,
-        releaseMs: 10,
-        cooldownSec: 12,
-      });
+  describe('speech-driven trigger', () => {
+    const DT = 20;
 
-      // Push above threshold (-18 dB)
-      let res = processor.step(-14, 100);
-      expect(res.smoothedDb).toBeGreaterThanOrEqual(-18);
-      expect(res.isClipping).toBe(true);
-
-      // Drop to -20 dB (above -18 - 3.5 = -21.5 dB): must remain clipping
-      for (let i = 0; i < 10; i += 1) {
-        res = processor.step(-20, 50);
+    /** Calibrated processor: quiet room at roomDb. */
+    function calibrated(roomDb: number): AgcProcessor {
+      const processor = new AgcProcessor();
+      processor.startCalibration(3000);
+      for (let i = 0; i < 150; i += 1) {
+        processor.step(roomDb, DT);
       }
-      expect(res.smoothedDb).toBeCloseTo(-20, 1);
-      expect(res.isClipping).toBe(true);
+      return processor;
+    }
 
-      // Drop to -24 dB (below -21.5 dB): must clear clipping
-      for (let i = 0; i < 10; i += 1) {
-        res = processor.step(-24, 50);
+    function run(
+      processor: AgcProcessor,
+      db: number,
+      ms: number,
+      playing = false,
+    ): { triggers: number; last: ReturnType<AgcProcessor['step']> } {
+      let triggers = 0;
+      let last = processor.step(db, 0, playing);
+      for (let t = 0; t < ms; t += DT) {
+        last = processor.step(db, DT, playing);
+        if (last.shouldTriggerAlert) {
+          triggers += 1;
+        }
       }
-      expect(res.smoothedDb).toBeLessThanOrEqual(-21.5);
-      expect(res.isClipping).toBe(false);
+      return { triggers, last };
+    }
+
+    it('does not trigger on steady noise above the old default threshold', () => {
+      // Fan at -15 dBFS (old default threshold was -18): calibration learns it.
+      const processor = calibrated(-15);
+      expect(processor.getConfig().baselineDb).toBe(-15);
+      expect(processor.getConfig().thresholdDb).toBeGreaterThan(-15);
+      expect(run(processor, -15, 30_000).triggers).toBe(0);
     });
-  });
 
-  describe('cooldown alerts', () => {
-    it('triggers once on clip and suppresses alerts until cooldownSec expires', () => {
-      const processor = new AgcProcessor({
-        thresholdDb: -18,
-        hysteresisDb: 3.5,
-        attackMs: 5,
-        releaseMs: 50,
-        cooldownSec: 12,
-      });
+    it('triggers on sustained speech-like level and not before the hold time', () => {
+      const processor = calibrated(-50);
+      const speech = processor.getConfig().thresholdDb + 8;
+      expect(run(processor, speech, 300).triggers).toBe(0);
+      expect(run(processor, speech, 300).triggers).toBe(1);
+    });
 
-      // First clip triggers alert
-      const first = processor.step(-10, 50);
-      expect(first.isClipping).toBe(true);
-      expect(first.shouldTriggerAlert).toBe(true);
-      expect(first.cooldownRemainingSec).toBe(12);
-
-      // Subsequent loud frames during cooldown do not re-trigger
-      const second = processor.step(-10, 1000);
-      expect(second.shouldTriggerAlert).toBe(false);
-      expect(second.cooldownRemainingSec).toBeCloseTo(11, 4);
-
-      // Advance 11 more seconds (total 12s elapsed since trigger): cooldown reaches 0 and re-triggers if still clipping
-      for (let i = 0; i < 10; i += 1) {
-        const mid = processor.step(-10, 1000);
-        expect(mid.shouldTriggerAlert).toBe(false);
+    it('triggers on speech with short pauses between syllables', () => {
+      const processor = calibrated(-50);
+      const speech = processor.getConfig().thresholdDb + 8;
+      let triggers = 0;
+      for (let i = 0; i < 12; i += 1) {
+        triggers += run(processor, speech, 140).triggers;
+        triggers += run(processor, -50, 60).triggers;
       }
-      const afterCooldown = processor.step(-10, 1000);
-      expect(afterCooldown.shouldTriggerAlert).toBe(true);
-      expect(afterCooldown.cooldownRemainingSec).toBe(12);
+      expect(triggers).toBeGreaterThanOrEqual(1);
+    });
+
+    it('does not trigger on a 100 ms bump', () => {
+      const processor = calibrated(-50);
+      const loud = processor.getConfig().thresholdDb + 25;
+      let triggers = run(processor, loud, 100).triggers;
+      triggers += run(processor, -50, 5_000).triggers;
+      expect(triggers).toBe(0);
+    });
+
+    it('triggers again after the phrase ended plus the gap, with the level still high', () => {
+      const processor = calibrated(-50);
+      const speech = processor.getConfig().thresholdDb + 8;
+      const gapMs = processor.getConfig().gapMs;
+
+      expect(run(processor, speech, 600).triggers).toBe(1);
+      // phrase plays for 3 s: no trigger while playing, even though the level is high
+      expect(run(processor, speech, 3_000, true).triggers).toBe(0);
+      // phrase ended: still blocked during the gap
+      expect(run(processor, speech, gapMs - 200).triggers).toBe(0);
+      // gap over, level never dropped: next trigger without falling below the threshold
+      expect(run(processor, speech, 600).triggers).toBe(1);
+    });
+
+    it('does not trigger while a phrase is playing, and not on a level that was loud only then', () => {
+      const processor = calibrated(-50);
+      const speech = processor.getConfig().thresholdDb + 8;
+      expect(run(processor, speech, 5_000, true).triggers).toBe(0);
+      // Back to silence when the phrase ends: nothing pending.
+      expect(run(processor, -50, 5_000).triggers).toBe(0);
+    });
+
+    it('does not trigger twice before the phrase starts playing (pending)', () => {
+      const processor = calibrated(-50);
+      const speech = processor.getConfig().thresholdDb + 8;
+      expect(run(processor, speech, 2_000).triggers).toBe(1);
+    });
+
+    it('resumes after a pending timeout if the phrase never played', () => {
+      const processor = calibrated(-50);
+      const speech = processor.getConfig().thresholdDb + 8;
+      expect(run(processor, speech, 8_000).triggers).toBeGreaterThanOrEqual(2);
+    });
+
+    it('lets the level keep escalating while loud', () => {
+      const processor = calibrated(-50);
+      const thr = processor.getConfig().thresholdDb;
+      const first = run(processor, thr + 2, 800).last;
+      const loud = run(processor, thr + 12, 1_500).last;
+      expect(loud.level).toBeGreaterThan(first.level);
+      expect(loud.level).toBe(5);
+    });
+
+    it('adaptive floor rises slowly and falls fast', () => {
+      const processor = calibrated(-50);
+      const floor0 = run(processor, -50, 100).last.noiseFloorDb;
+      const raised = run(processor, -35, 4_000).last.noiseFloorDb;
+      expect(raised).toBeGreaterThan(floor0);
+      expect(raised).toBeLessThan(floor0 + 6); // ~1 dB/s
+      const fallen = run(processor, -60, 3_000).last.noiseFloorDb;
+      expect(fallen).toBeLessThan(raised - 5);
     });
   });
 
   describe('3s calibration', () => {
-    it('averages ambient RMS dB over 3s, updates baseline & clamped threshold, and notifies callback', () => {
+    it('uses the median ambient level over 3s, sets floor and threshold, and notifies', () => {
       const onDone = vi.fn();
       const processor = new AgcProcessor(DEFAULT_AGC_CONFIG, onDone);
-
       processor.startCalibration(3000);
 
-      // Feed 29 frames of 100 ms at -38 dB (2900 ms)
       for (let i = 0; i < 29; i += 1) {
         const step = processor.step(-38, 100);
         expect(step.isCalibrating).toBe(true);
@@ -144,7 +197,6 @@ describe('agcEngine DSP', () => {
       }
       expect(onDone).not.toHaveBeenCalled();
 
-      // 30th frame completes 3000 ms
       const doneStep = processor.step(-38, 100);
       expect(doneStep.isCalibrating).toBe(false);
       expect(doneStep.calibrationProgress).toBe(1);
@@ -152,14 +204,47 @@ describe('agcEngine DSP', () => {
 
       const updated = processor.getConfig();
       expect(updated.baselineDb).toBe(-38);
-      expect(updated.thresholdDb).toBe(-26); // clamp(-38 + 12, -32, -6)
+      expect(updated.thresholdDb).toBe(-20); // -38 + 18
 
-      // Test threshold lower clamp (-50 + 12 = -38 -> clamped to -32)
+      // Quiet room: threshold lower clamp
       processor.startCalibration(3000);
       for (let i = 0; i < 30; i += 1) {
-        processor.step(-50, 100);
+        processor.step(-60, 100);
       }
-      expect(processor.getConfig().thresholdDb).toBe(-32);
+      expect(processor.getConfig().thresholdDb).toBe(-30);
+    });
+
+    it('retries when someone talks during calibration, then uses the median', () => {
+      const onDone = vi.fn();
+      const processor = new AgcProcessor(DEFAULT_AGC_CONFIG, onDone);
+      processor.startCalibration(3000);
+
+      // 3 s with half of the frames loud: high spread -> retry
+      let last = processor.step(-50, 100);
+      for (let i = 0; i < 30; i += 1) {
+        last = processor.step(i % 2 === 0 ? -50 : -15, 100);
+      }
+      expect(onDone).not.toHaveBeenCalled();
+      expect(last.isCalibrating).toBe(true);
+      expect(last.calibrationRetries).toBe(1);
+
+      // quiet retry succeeds
+      for (let i = 0; i < 30; i += 1) {
+        last = processor.step(-50, 100);
+      }
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(processor.getConfig().baselineDb).toBe(-50);
+    });
+
+    it('stops retrying after 2 retries and keeps a robust median', () => {
+      const onDone = vi.fn();
+      const processor = new AgcProcessor(DEFAULT_AGC_CONFIG, onDone);
+      processor.startCalibration(3000);
+      for (let i = 0; i < 100; i += 1) {
+        processor.step(i % 4 === 0 ? -15 : -50, 100);
+      }
+      expect(onDone).toHaveBeenCalledTimes(1);
+      expect(processor.getConfig().baselineDb).toBe(-50);
     });
   });
 

@@ -1,35 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ChevronDown,
-  ChevronUp,
-  FlaskConical,
-  Maximize2,
-  Mic,
-  Minimize2,
-  RotateCcw,
-  SlidersHorizontal,
-  Square,
-  Volume2,
-  VolumeX,
-  Wind,
-} from 'lucide-react';
+import { Maximize2, Mic, Minimize2, Square, Volume2, VolumeX } from 'lucide-react';
 import { AudioBar } from '../components/AudioBar';
 import { LevelBadge } from '../components/LevelBadge';
-import { RotaryKnob } from '../components/RotaryKnob';
 import { VuMeterCanvas } from '../components/VuMeterCanvas';
 import vuPhrasesData from '../data/vuPhrases.json';
-import { DB_FLOOR, DEFAULT_AGC_CONFIG } from '../dsp/agcEngine';
+import { DB_FLOOR } from '../dsp/agcEngine';
 import { useAudioCue } from '../hooks/useAudioCue';
 import { useMicrophoneAgc } from '../hooks/useMicrophoneAgc';
 import type { AppRoute, EscalationLevel, VuPhrase } from '../types';
 import { pickWithoutRecentRepeat } from '../utils/antiRepeat';
 
-const ENABLE_SIM_MODE = true;
+const CALIBRATION_SECONDS = 3;
 const HISTORY_MAX_POINTS = 120;
 const HISTORY_INTERVAL_MS = 125;
 
 export interface VuMeterViewProps {
-  onNavigate: (route: AppRoute) => void;
+  /** Kept for the router; the VU Meter no longer navigates away. */
+  onNavigate?: (route: AppRoute) => void;
 }
 
 type VuBand = 'warn' | 'clip' | 'red';
@@ -114,48 +101,13 @@ function formatDbNumeric(db: number): string {
   return db.toFixed(1);
 }
 
-function getPreviewDbForLevel(
-  level: EscalationLevel,
-  thresholdDb: number,
-  baselineDb: number,
-): number {
-  const span = Math.max(4, thresholdDb - baselineDb);
-  switch (level) {
-    case 1:
-      return Math.max(DB_FLOOR, baselineDb);
-    case 2:
-      return Math.min(0, baselineDb + span * 0.5);
-    case 3:
-      return Math.min(0, thresholdDb - 1.5);
-    case 4:
-      return Math.min(0, thresholdDb + 2.5);
-    case 5:
-      return Math.min(0, thresholdDb + 8);
-  }
-}
-
-export function VuMeterView({ onNavigate }: VuMeterViewProps) {
-  const {
-    status,
-    error,
-    config,
-    metrics,
-    simDb,
-    simWaveEnabled,
-    startMicrophone,
-    startSimulation,
-    stop,
-    setSimDb,
-    setSimWaveEnabled,
-    updateConfig,
-    resetConfig,
-    startCalibration,
-  } = useMicrophoneAgc();
-
+export function VuMeterView(_props: VuMeterViewProps) {
   const { playing, source, play, stop: stopAudio } = useAudioCue();
 
+  const { status, error, metrics, startMicrophone, stop, startCalibration } =
+    useMicrophoneAgc({ phrasePlaying: playing });
+
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
-  const [showParams, setShowParams] = useState<boolean>(false);
   const [lastPhrase, setLastPhrase] = useState<VuPhrase | null>(null);
   const [historyDb, setHistoryDb] = useState<number[]>([]);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
@@ -171,7 +123,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
 
   const pulseTimeoutRef = useRef<number | null>(null);
 
-  const isRunning = status === 'live' || status === 'simulation';
+  const isRunning = status === 'live';
 
   const triggerInterventionPulse = useCallback(() => {
     setInterventionSeq((prev) => prev + 1);
@@ -288,11 +240,6 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
     void startMicrophone();
   };
 
-  const handleStartSim = () => {
-    setHistoryDb([]);
-    startSimulation();
-  };
-
   const handleStopAll = () => {
     stop();
     stopAudio();
@@ -337,20 +284,16 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
   const statusTagLabel =
     status === 'live'
       ? 'MIC LIVE'
-      : status === 'simulation'
-        ? 'SIMULAZIONE'
-        : status === 'starting'
-          ? 'AVVIO...'
-          : 'STANDBY';
+      : status === 'starting'
+        ? 'AVVIO...'
+        : 'STANDBY';
 
   const statusDotColor =
     status === 'live'
       ? '#10B981'
-      : status === 'simulation'
-        ? '#D4AF37'
-        : status === 'error'
-          ? '#EF4444'
-          : '#64748B';
+      : status === 'error'
+        ? '#EF4444'
+        : '#64748B';
 
   return (
     <div
@@ -472,11 +415,6 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
           transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease;
         }
 
-        .vu-pro-esc-seg[data-interactive='true']:hover {
-          border-color: rgba(212, 175, 55, 0.45);
-          transform: translateY(-1px);
-        }
-
         .vu-pro-esc-led {
           width: 78%;
           height: 3.5px;
@@ -555,16 +493,36 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
           }
         }
 
-        .vu-pro-knobs-grid {
-          display: grid;
-          grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 10px;
+        .vu-phrase-line {
+          position: relative;
+          z-index: 1;
+          margin: 0;
+          font-size: 0.94rem;
+          line-height: 1.42;
+          height: calc(2 * 1.42em);
+          display: -webkit-box;
+          -webkit-line-clamp: 2;
+          -webkit-box-orient: vertical;
+          overflow: hidden;
         }
 
-        @media (min-width: 640px) {
-          .vu-pro-knobs-grid {
-            grid-template-columns: repeat(4, minmax(0, 1fr));
-          }
+        .vu-status-slot {
+          display: flex;
+          flex-direction: column;
+          gap: 4px;
+          height: 34px;
+          overflow: hidden;
+          font-size: 0.78rem;
+        }
+
+        .vu-status-line {
+          display: flex;
+          justify-content: space-between;
+          gap: 8px;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          line-height: 1.3;
         }
       `}</style>
 
@@ -661,10 +619,9 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
         <VuMeterCanvas
           smoothedDb={metrics.smoothedDb}
           peakHoldDb={metrics.peakHoldDb}
-          thresholdDb={config.thresholdDb}
-          baselineDb={config.baselineDb}
+          thresholdDb={metrics.effectiveThresholdDb}
+          baselineDb={metrics.noiseFloorDb}
           isClipping={metrics.isClipping}
-          isSimulation={status === 'simulation'}
           historyDb={historyDb}
           fill={!isFullscreen}
         />
@@ -698,7 +655,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
           <div className="row-between vu-esc-head">
             <span className="vu-pro-tel-kicker">Escalation DSP (5 Livelli)</span>
             <span className="mono muted" style={{ fontSize: '0.68rem' }}>
-              Soglia {config.thresholdDb.toFixed(1)} dBFS · Base {config.baselineDb.toFixed(1)} dBFS
+              Soglia {metrics.effectiveThresholdDb.toFixed(1)} dBFS · Rumore {metrics.noiseFloorDb.toFixed(1)} dBFS
             </span>
           </div>
 
@@ -710,33 +667,14 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
             {ESCALATION_SEGMENTS.map((seg) => {
               const isCurrent = metrics.level === seg.level;
               const isReached = metrics.level >= seg.level;
-              const canPreviewSim = status === 'simulation';
 
               return (
-                <button
+                <div
                   key={seg.level}
-                  type="button"
-                  data-interactive={canPreviewSim ? 'true' : 'false'}
                   className="vu-pro-esc-seg"
                   aria-current={isCurrent ? 'step' : undefined}
-                  title={
-                    canPreviewSim
-                      ? `${seg.code} ${seg.name} (clicca per simulare questo livello)`
-                      : `${seg.code} ${seg.name}`
-                  }
-                  onClick={() => {
-                    if (canPreviewSim) {
-                      setSimDb(
-                        getPreviewDbForLevel(
-                          seg.level,
-                          config.thresholdDb,
-                          config.baselineDb,
-                        ),
-                      );
-                    }
-                  }}
+                  title={`${seg.code} ${seg.name}`}
                   style={{
-                    cursor: canPreviewSim ? 'pointer' : 'default',
                     borderColor: isCurrent
                       ? seg.color
                       : isReached
@@ -766,7 +704,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
                     {seg.code}
                   </span>
                   <span className="vu-pro-esc-name">{seg.name}</span>
-                </button>
+                </div>
               );
             })}
           </div>
@@ -803,81 +741,103 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
               DSP INTERVENTION
             </span>
             <div className="row" style={{ gap: 6 }}>
-              {lastPhrase && (
-                <span className="badge badge-gold mono" style={{ padding: '2px 8px', fontSize: '0.68rem' }}>
-                  CUE · {bandLabel(lastPhrase.band)}
-                </span>
-              )}
-              {metrics.cooldownRemainingSec > 0 && (
-                <span className="mono muted" style={{ fontSize: '0.7rem' }}>
-                  Cooldown {Math.ceil(metrics.cooldownRemainingSec)}s
-                </span>
-              )}
+              <span
+                className="badge badge-gold mono"
+                style={{
+                  padding: '2px 8px',
+                  fontSize: '0.68rem',
+                  visibility: lastPhrase ? 'visible' : 'hidden',
+                }}
+              >
+                CUE · {lastPhrase ? bandLabel(lastPhrase.band) : 'WARN'}
+              </span>
             </div>
           </div>
 
           <p
+            className="vu-phrase-line"
             style={{
-              position: 'relative',
-              zIndex: 1,
-              margin: 0,
-              fontSize: '0.94rem',
               fontWeight: lastPhrase ? 600 : 500,
               color: lastPhrase ? '#F1F5F9' : '#94A3B8',
-              lineHeight: 1.42,
             }}
           >
             {lastPhrase
               ? lastPhrase.text
               : isRunning
-                ? 'Monitoraggio locale attivo: gli interventi vocali scattano solo oltre la soglia DSP.'
-                : 'Avvia il microfono o Test Sim per monitorare il livello vocale relativo in tempo reale.'}
+                ? 'Monitoraggio locale attivo: gli interventi vocali scattano solo se la voce resta alta.'
+                : 'Avvia il microfono per monitorare il livello vocale relativo in tempo reale.'}
           </p>
 
-          {lastPhrase && (
-            <div style={{ position: 'relative', zIndex: 1 }}>
-              <AudioBar
-                playing={playing}
-                source={source}
-                onPlay={() => {
+          <div
+            className="vu-replay"
+            style={{
+              position: 'relative',
+              zIndex: 1,
+              visibility: lastPhrase ? 'visible' : 'hidden',
+            }}
+            aria-hidden={lastPhrase ? undefined : true}
+          >
+            <AudioBar
+              playing={playing}
+              source={source}
+              onPlay={() => {
+                if (lastPhrase) {
                   void play({
                     audioPath: lastPhrase.audioFile,
                     fallbackText: lastPhrase.text,
                   });
-                }}
-                onStop={stopAudio}
-                label="Riascolta"
-              />
-            </div>
-          )}
+                }
+              }}
+              onStop={stopAudio}
+              label="Riascolta"
+            />
+          </div>
         </div>
 
-        {/* Calibration Progress & Error Banner */}
-        {metrics.isCalibrating && (
-          <div className="stack" style={{ gap: 6 }}>
-            <div className="row-between" style={{ fontSize: '0.78rem' }}>
-              <span className="muted">Calibrazione rumore ambiente (3s)...</span>
+        {/* Fixed-size status slot: calibration, error or hint (never changes the layout) */}
+        <div className="vu-status-slot" role="status" aria-live="polite">
+          {status === 'error' && error ? (
+            <span className="vu-status-line" style={{ color: '#FCA5A5', whiteSpace: 'normal' }}>
+              {error}
+            </span>
+          ) : metrics.isCalibrating ? (
+            <span className="vu-status-line">
+              <span style={{ color: '#F6E29C' }}>
+                {metrics.calibrationRetries > 0 ? 'Troppo rumore, riprovo. ' : ''}
+                Silenzio per {Math.max(1, Math.ceil(CALIBRATION_SECONDS * (1 - metrics.calibrationProgress)))} s…
+              </span>
               <span className="mono" style={{ color: '#00E6FF' }}>
                 {Math.round(metrics.calibrationProgress * 100)}%
               </span>
-            </div>
-            <div className="progress-bar">
-              <div
-                className="progress-bar-fill"
-                style={{ width: `${Math.round(metrics.calibrationProgress * 100)}%` }}
-              />
-            </div>
+            </span>
+          ) : isRunning ? (
+            <span className="vu-status-line muted">
+              <span>In ascolto della voce</span>
+              <span className="mono">
+                rumore {metrics.noiseFloorDb.toFixed(0)} · soglia {metrics.effectiveThresholdDb.toFixed(0)} dBFS
+              </span>
+            </span>
+          ) : (
+            <span className="vu-status-line muted">
+              Prima di iniziare misuro 3 s di silenzio per calibrare.
+            </span>
+          )}
+          <div
+            className="progress-bar"
+            style={{ visibility: metrics.isCalibrating ? 'visible' : 'hidden' }}
+          >
+            <div
+              className="progress-bar-fill"
+              style={{ width: `${Math.round(metrics.calibrationProgress * 100)}%` }}
+            />
           </div>
-        )}
-
-        {status === 'error' && error && (
-          <div className="status-banner status-err" role="alert">
-            <span>{error}</span>
-          </div>
-        )}
+        </div>
 
         {/* Action Controls (Quick Call Controls in Fullscreen vs Full Controls in Normal Mode) */}
-        <div className="vu-actions-grid">
+        <div
+          className="vu-actions-grid"
+          style={isFullscreen ? undefined : { gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}
+        >
           {isRunning ? (
             <button
               type="button"
@@ -906,9 +866,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
             disabled={!isRunning || metrics.isCalibrating}
           >
             <span>
-              {metrics.isCalibrating
-                ? `${Math.round(metrics.calibrationProgress * 100)}%`
-                : 'Calibra 3s'}
+              Calibra
             </span>
           </button>
 
@@ -926,7 +884,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
             <span>{voiceEnabled ? 'Voce ON' : 'Muto'}</span>
           </button>
 
-          {isFullscreen ? (
+          {isFullscreen && (
             <button
               type="button"
               className="btn btn-ghost"
@@ -935,178 +893,10 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
               <Minimize2 size={16} aria-hidden="true" />
               <span>Esci</span>
             </button>
-          ) : (
-            ENABLE_SIM_MODE && (
-              <button
-                type="button"
-                className={status === 'simulation' ? 'btn btn-amber' : 'btn btn-ghost'}
-                onClick={() => {
-                  if (status === 'simulation') {
-                    handleStopAll();
-                  } else {
-                    handleStartSim();
-                  }
-                }}
-              >
-                <FlaskConical size={15} aria-hidden="true" />
-                <span>Test Sim</span>
-              </button>
-            )
           )}
         </div>
 
-        {/* Simulation Panel (Normal Mode) */}
-        {!isFullscreen && ENABLE_SIM_MODE && status === 'simulation' && (
-          <div className="sim-panel stack" style={{ gap: 10 }}>
-            <div className="row-between">
-              <span className="badge badge-gold mono">[SIMULAZIONE TEST]</span>
-              <button
-                type="button"
-                className={simWaveEnabled ? 'chip chip-active' : 'chip'}
-                style={{ minHeight: 36, padding: '4px 10px', fontSize: '0.76rem' }}
-                onClick={() => setSimWaveEnabled(!simWaveEnabled)}
-              >
-                {simWaveEnabled ? 'Onda ON' : 'Onda OFF'}
-              </button>
-            </div>
-
-            <div className="slider-row">
-              <div className="slider-row-head">
-                <label htmlFor="vu-sim-db">Livello simulato</label>
-                <span className="mono" style={{ color: '#00E6FF' }}>
-                  {simDb.toFixed(1)} dBFS
-                </span>
-              </div>
-              <input
-                id="vu-sim-db"
-                className="slider-input"
-                type="range"
-                min={DB_FLOOR}
-                max={0}
-                step={0.5}
-                value={simDb}
-                onChange={(e) => setSimDb(Number(e.target.value))}
-              />
-            </div>
-
-            <div className="row" style={{ gap: 6 }}>
-              <span className="mono muted" style={{ fontSize: '0.72rem' }}>
-                Test frase:
-              </span>
-              {(['warn', 'clip', 'red'] as const).map((band) => (
-                <button
-                  key={band}
-                  type="button"
-                  className="btn btn-ghost"
-                  style={{ minHeight: 36, padding: '4px 10px', fontSize: '0.76rem' }}
-                  onClick={() => triggerBandPhrase(band, voiceEnabledRef.current)}
-                >
-                  {bandLabel(band)}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Advanced DSP Parameters Accordion with 4 RotaryKnob Controls */}
-        {!isFullscreen && (
-          <div>
-            <button
-              type="button"
-              className="accordion-btn"
-              aria-expanded={showParams}
-              aria-controls="vu-params-panel"
-              onClick={() => setShowParams((prev) => !prev)}
-            >
-              <span className="row" style={{ gap: 8 }}>
-                <SlidersHorizontal size={15} style={{ color: '#D4AF37' }} aria-hidden="true" />
-                <span>
-                  Parametri DSP<span className="vu-acc-long"> Avanzati (Soglia {config.thresholdDb.toFixed(0)} dBFS)</span>
-                </span>
-              </span>
-              {showParams ? (
-                <ChevronUp size={16} aria-hidden="true" />
-              ) : (
-                <ChevronDown size={16} aria-hidden="true" />
-              )}
-            </button>
-
-            {showParams && (
-              <div id="vu-params-panel" className="accordion-body">
-                <div className="vu-pro-knobs-grid">
-                  <RotaryKnob
-                    label="Threshold"
-                    value={config.thresholdDb}
-                    min={-36}
-                    max={-4}
-                    step={0.5}
-                    unit="dBFS"
-                    defaultValue={DEFAULT_AGC_CONFIG.thresholdDb}
-                    accent="gold"
-                    formatValue={(v) => v.toFixed(1)}
-                    onChange={(next) => updateConfig({ thresholdDb: next })}
-                  />
-
-                  <RotaryKnob
-                    label="Attack"
-                    value={config.attackMs}
-                    min={5}
-                    max={250}
-                    step={5}
-                    unit="ms"
-                    defaultValue={DEFAULT_AGC_CONFIG.attackMs}
-                    accent="cyan"
-                    formatValue={(v) => Math.round(v).toString()}
-                    onChange={(next) => updateConfig({ attackMs: next })}
-                  />
-
-                  <RotaryKnob
-                    label="Release"
-                    value={config.releaseMs}
-                    min={100}
-                    max={1500}
-                    step={20}
-                    unit="ms"
-                    defaultValue={DEFAULT_AGC_CONFIG.releaseMs}
-                    accent="cyan"
-                    formatValue={(v) => Math.round(v).toString()}
-                    onChange={(next) => updateConfig({ releaseMs: next })}
-                  />
-
-                  <RotaryKnob
-                    label="Cooldown"
-                    value={config.cooldownSec}
-                    min={3}
-                    max={30}
-                    step={1}
-                    unit="s"
-                    defaultValue={DEFAULT_AGC_CONFIG.cooldownSec}
-                    accent="emerald"
-                    formatValue={(v) => Math.round(v).toString()}
-                    onChange={(next) => updateConfig({ cooldownSec: next })}
-                  />
-                </div>
-
-                <div className="row-between" style={{ paddingTop: 2 }}>
-                  <span className="mono muted" style={{ fontSize: '0.72rem' }}>
-                    Baseline: {config.baselineDb.toFixed(1)} dBFS · Trascina o usa rotellina (doppio tap = reset)
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ minHeight: 38, padding: '6px 14px', fontSize: '0.8rem' }}
-                    onClick={resetConfig}
-                  >
-                    <RotateCcw size={14} aria-hidden="true" />
-                    <span>Reset</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Privacy & Relative dBFS Disclaimer + Emergency Zen Cooling Shortcut */}
+        {/* Privacy & relative dBFS disclaimer */}
         {!isFullscreen && (
           <details className="vu-info-mobile">
             <summary>Info</summary>
@@ -1121,17 +911,6 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
             100% locale · dBFS relativi (nessun audio in rete) — misura il livello microfonico relativo, non emozioni o rabbia.
           </span>
 
-          {!isFullscreen && metrics.level >= 4 && (
-            <button
-              type="button"
-              className="btn btn-amber"
-              style={{ minHeight: 44, padding: '6px 12px', fontSize: '0.8rem' }}
-              onClick={() => onNavigate({ view: 'zen', session: 'emergency-cooling' })}
-            >
-              <Wind size={15} aria-hidden="true" />
-              <span>Passa a Zen Cooling</span>
-            </button>
-          )}
         </div>
       </section>
     </div>

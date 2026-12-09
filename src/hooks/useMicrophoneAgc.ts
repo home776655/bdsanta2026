@@ -9,40 +9,47 @@ import type { AgcConfig, AgcStepResult } from '../types';
 import { logger } from '../utils/logger';
 import { safeGetJson, safeSetJson } from '../utils/storage';
 
-export type MicrophoneAgcStatus = 'idle' | 'starting' | 'live' | 'simulation' | 'error';
+export type MicrophoneAgcStatus = 'idle' | 'starting' | 'live' | 'error';
 
-const CONFIG_STORAGE_KEY = 'agc-config';
+const CALIBRATION_STORAGE_KEY = 'agc-calibration';
 const UI_UPDATE_INTERVAL_MS = 33;
+const CALIBRATION_MS = 3000;
+/** Analysed band: speech only, so fans, rumble and hiss weigh little. */
+const SPEECH_HIGHPASS_HZ = 120;
+const SPEECH_LOWPASS_HZ = 4000;
 
-function pickFiniteNumber(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
+type SavedCalibration = { baselineDb: number; thresholdDb: number };
 
-function sanitizeAgcConfig(raw: unknown): AgcConfig {
+function loadCalibration(): SavedCalibration | null {
+  const raw = safeGetJson<unknown>(CALIBRATION_STORAGE_KEY, null);
   if (typeof raw !== 'object' || raw === null) {
-    return { ...DEFAULT_AGC_CONFIG };
+    return null;
   }
-  const record = raw as Record<string, unknown>;
-  return {
-    thresholdDb: pickFiniteNumber(record.thresholdDb, DEFAULT_AGC_CONFIG.thresholdDb),
-    hysteresisDb: pickFiniteNumber(record.hysteresisDb, DEFAULT_AGC_CONFIG.hysteresisDb),
-    attackMs: pickFiniteNumber(record.attackMs, DEFAULT_AGC_CONFIG.attackMs),
-    releaseMs: pickFiniteNumber(record.releaseMs, DEFAULT_AGC_CONFIG.releaseMs),
-    cooldownSec: pickFiniteNumber(record.cooldownSec, DEFAULT_AGC_CONFIG.cooldownSec),
-    baselineDb: pickFiniteNumber(record.baselineDb, DEFAULT_AGC_CONFIG.baselineDb),
-  };
+  const { baselineDb, thresholdDb } = raw as Record<string, unknown>;
+  if (
+    typeof baselineDb === 'number' &&
+    Number.isFinite(baselineDb) &&
+    typeof thresholdDb === 'number' &&
+    Number.isFinite(thresholdDb)
+  ) {
+    return { baselineDb, thresholdDb };
+  }
+  return null;
 }
 
-function createInitialStepResult(): AgcStepResult {
+function createInitialStepResult(config: AgcConfig): AgcStepResult {
   return {
     smoothedDb: DB_FLOOR,
     peakHoldDb: DB_FLOOR,
     level: 1,
     isClipping: false,
     shouldTriggerAlert: false,
-    cooldownRemainingSec: 0,
+    noiseFloorDb: config.baselineDb,
+    effectiveThresholdDb: config.thresholdDb,
+    gapRemainingSec: 0,
     isCalibrating: false,
     calibrationProgress: 0,
+    calibrationRetries: 0,
   };
 }
 
@@ -57,10 +64,10 @@ function getAudioContextConstructor(): typeof AudioContext | null {
 function formatMicError(err: unknown): string {
   if (err instanceof DOMException) {
     if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-      return 'Permesso microfono negato. Puoi attivare la modalità [SIMULAZIONE] per testare senza microfono.';
+      return 'Permesso microfono negato.';
     }
     if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
-      return 'Nessun microfono rilevato sul dispositivo. Usa la modalità [SIMULAZIONE].';
+      return 'Nessun microfono rilevato sul dispositivo.';
     }
     if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
       return 'Microfono occupato da un’altra applicazione (es. call attiva).';
@@ -73,49 +80,55 @@ function formatMicError(err: unknown): string {
   return 'Impossibile inizializzare il microfono.';
 }
 
+export type UseMicrophoneAgcOptions = {
+  /** The app is playing a phrase: the mic is ignored for triggering (speaker bleed). */
+  phrasePlaying: boolean;
+};
+
 export type UseMicrophoneAgcReturn = {
   status: MicrophoneAgcStatus;
   error: string | null;
   config: AgcConfig;
   metrics: AgcStepResult;
-  simDb: number;
-  simWaveEnabled: boolean;
   startMicrophone: () => Promise<void>;
-  startSimulation: () => void;
   stop: () => void;
-  setSimDb: (db: number) => void;
-  setSimWaveEnabled: (enabled: boolean) => void;
-  updateConfig: (partial: Partial<AgcConfig>) => void;
-  resetConfig: () => void;
   startCalibration: () => void;
 };
 
-export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
-  const [config, setConfig] = useState<AgcConfig>(() =>
-    sanitizeAgcConfig(safeGetJson<unknown>(CONFIG_STORAGE_KEY, DEFAULT_AGC_CONFIG)),
-  );
+export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): UseMicrophoneAgcReturn {
+  const savedCalibrationRef = useRef<SavedCalibration | null | undefined>(undefined);
+  if (savedCalibrationRef.current === undefined) {
+    savedCalibrationRef.current = loadCalibration();
+  }
+  const [config, setConfig] = useState<AgcConfig>(() => ({
+    ...DEFAULT_AGC_CONFIG,
+    ...(savedCalibrationRef.current ?? {}),
+  }));
   const [status, setStatus] = useState<MicrophoneAgcStatus>('idle');
   const [error, setError] = useState<string | null>(null);
-  const [metrics, setMetrics] = useState<AgcStepResult>(createInitialStepResult);
-  const [simDb, setSimDbState] = useState<number>(-32);
-  const [simWaveEnabled, setSimWaveEnabledState] = useState<boolean>(false);
+  const [metrics, setMetrics] = useState<AgcStepResult>(() => createInitialStepResult(config));
 
   const processorRef = useRef<AgcProcessor | null>(null);
   if (processorRef.current === null) {
     processorRef.current = new AgcProcessor(config, (calibratedConfig) => {
       setConfig(calibratedConfig);
-      safeSetJson(CONFIG_STORAGE_KEY, calibratedConfig);
+      const saved: SavedCalibration = {
+        baselineDb: calibratedConfig.baselineDb,
+        thresholdDb: calibratedConfig.thresholdDb,
+      };
+      savedCalibrationRef.current = saved;
+      safeSetJson(CALIBRATION_STORAGE_KEY, saved);
     });
   }
+
+  const phrasePlayingRef = useRef<boolean>(phrasePlaying);
+  phrasePlayingRef.current = phrasePlaying;
 
   const rafIdRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const sessionTokenRef = useRef<number>(0);
-
-  const simDbRef = useRef<number>(simDb);
-  const simWaveRef = useRef<boolean>(simWaveEnabled);
 
   const cleanupResources = useCallback(() => {
     if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -149,7 +162,7 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
     sessionTokenRef.current += 1;
     cleanupResources();
     processorRef.current?.reset();
-    setMetrics(createInitialStepResult());
+    setMetrics(createInitialStepResult(processorRef.current?.getConfig() ?? DEFAULT_AGC_CONFIG));
     setError(null);
     setStatus('idle');
   }, [cleanupResources]);
@@ -168,7 +181,7 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
       typeof navigator.mediaDevices.getUserMedia !== 'function'
     ) {
       setStatus('error');
-      setError('API microfono non supportata in questo browser. Usa la modalità [SIMULAZIONE].');
+      setError('API microfono non supportata in questo browser.');
       return;
     }
 
@@ -233,10 +246,20 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
         return;
       }
 
+      // Meter only the speech band: high-pass + low-pass before the analyser.
+      // The analyser is not connected to the destination (no mic playback).
       const source = audioCtx.createMediaStreamSource(stream);
+      const highpass = audioCtx.createBiquadFilter();
+      highpass.type = 'highpass';
+      highpass.frequency.value = SPEECH_HIGHPASS_HZ;
+      const lowpass = audioCtx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = SPEECH_LOWPASS_HZ;
       const analyser = audioCtx.createAnalyser();
       analyser.fftSize = 2048;
-      source.connect(analyser);
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(analyser);
 
       streamRef.current = stream;
       audioCtxRef.current = audioCtx;
@@ -248,6 +271,11 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
 
       setStatus('live');
 
+      // First run without a saved calibration: measure the room right away.
+      if (savedCalibrationRef.current === null) {
+        processorRef.current?.startCalibration(CALIBRATION_MS);
+      }
+
       const tick = (now: number) => {
         if (sessionTokenRef.current !== token || !analyserRef.current || !processorRef.current) {
           return;
@@ -258,7 +286,7 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
 
         analyserRef.current.getFloatTimeDomainData(buffer);
         const frame = computeFrameMetrics(buffer);
-        const stepResult = processorRef.current.step(frame.rmsDb, dtMs);
+        const stepResult = processorRef.current.step(frame.rmsDb, dtMs, phrasePlayingRef.current);
 
         if (
           stepResult.shouldTriggerAlert ||
@@ -283,82 +311,8 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
     }
   }, [cleanupResources]);
 
-  const startSimulation = useCallback(() => {
-    sessionTokenRef.current += 1;
-    const token = sessionTokenRef.current;
-
-    cleanupResources();
-    processorRef.current?.reset();
-    setError(null);
-    setStatus('simulation');
-
-    let lastFrameTime = performance.now();
-    let lastUiUpdateTime = 0;
-
-    const tick = (now: number) => {
-      if (sessionTokenRef.current !== token || !processorRef.current) {
-        return;
-      }
-
-      const dtMs = Math.max(1, now - lastFrameTime);
-      lastFrameTime = now;
-
-      const baseSimDb = simDbRef.current;
-      const tSec = now / 1000;
-      const waveOffset = simWaveRef.current
-        ? Math.sin(tSec * 2.1) * 5.5 + Math.sin(tSec * 6.3) * 2.5
-        : 0;
-      const effectiveDb = Math.max(DB_FLOOR, Math.min(0, baseSimDb + waveOffset));
-
-      const stepResult = processorRef.current.step(effectiveDb, dtMs);
-
-      if (
-        stepResult.shouldTriggerAlert ||
-        now - lastUiUpdateTime >= UI_UPDATE_INTERVAL_MS
-      ) {
-        lastUiUpdateTime = now;
-        setMetrics(stepResult);
-      }
-
-      rafIdRef.current = requestAnimationFrame(tick);
-    };
-
-    rafIdRef.current = requestAnimationFrame(tick);
-  }, [cleanupResources]);
-
-  const setSimDb = useCallback((db: number) => {
-    const clamped = Math.max(DB_FLOOR, Math.min(0, db));
-    simDbRef.current = clamped;
-    setSimDbState(clamped);
-  }, []);
-
-  const setSimWaveEnabled = useCallback((enabled: boolean) => {
-    simWaveRef.current = enabled;
-    setSimWaveEnabledState(enabled);
-  }, []);
-
-  const updateConfig = useCallback((partial: Partial<AgcConfig>) => {
-    if (!processorRef.current) {
-      return;
-    }
-    processorRef.current.updateConfig(partial);
-    const nextConfig = processorRef.current.getConfig();
-    setConfig(nextConfig);
-    safeSetJson(CONFIG_STORAGE_KEY, nextConfig);
-  }, []);
-
-  const resetConfig = useCallback(() => {
-    if (!processorRef.current) {
-      return;
-    }
-    processorRef.current.updateConfig(DEFAULT_AGC_CONFIG);
-    const nextConfig = processorRef.current.getConfig();
-    setConfig(nextConfig);
-    safeSetJson(CONFIG_STORAGE_KEY, nextConfig);
-  }, []);
-
   const startCalibration = useCallback(() => {
-    processorRef.current?.startCalibration(3000);
+    processorRef.current?.startCalibration(CALIBRATION_MS);
   }, []);
 
   useEffect(() => {
@@ -373,15 +327,8 @@ export function useMicrophoneAgc(): UseMicrophoneAgcReturn {
     error,
     config,
     metrics,
-    simDb,
-    simWaveEnabled,
     startMicrophone,
-    startSimulation,
     stop,
-    setSimDb,
-    setSimWaveEnabled,
-    updateConfig,
-    resetConfig,
     startCalibration,
   };
 }

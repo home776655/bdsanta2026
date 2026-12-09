@@ -74,12 +74,18 @@ export type GameId =
   | 'prompt-arkanoid';
 
 export type AgcConfig = {
+  /** Absolute trigger threshold (relative dBFS), set by calibration. */
   thresholdDb: number;
-  hysteresisDb: number;
+  /** Measured room noise floor (relative dBFS), set by calibration. */
+  baselineDb: number;
+  /** Margin above the adaptive noise floor required to count as speech. */
+  marginDb: number;
+  /** Level must stay above the effective threshold this long before a trigger. */
+  holdMs: number;
+  /** Pause after a phrase has ended before the next trigger is allowed. */
+  gapMs: number;
   attackMs: number;
   releaseMs: number;
-  cooldownSec: number;
-  baselineDb: number;
 };
 
 export type FrameMetrics = {
@@ -93,11 +99,19 @@ export type AgcStepResult = {
   smoothedDb: number;
   peakHoldDb: number;
   level: EscalationLevel;
+  /** Level is above the effective threshold (display only). */
   isClipping: boolean;
   shouldTriggerAlert: boolean;
-  cooldownRemainingSec: number;
+  /** Adaptive noise floor estimate. */
+  noiseFloorDb: number;
+  /** max(threshold, noise floor + margin). */
+  effectiveThresholdDb: number;
+  /** Seconds left of the pause after a phrase (0 when none). */
+  gapRemainingSec: number;
   isCalibrating: boolean;
   calibrationProgress: number;
+  /** Retries done because speech/noise was detected during calibration. */
+  calibrationRetries: number;
 };
 
 export type PlaybackSource = 'file' | 'tts' | 'silent';

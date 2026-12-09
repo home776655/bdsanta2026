@@ -7,7 +7,6 @@ export interface VuMeterCanvasProps {
   thresholdDb: number;
   baselineDb: number;
   isClipping: boolean;
-  isSimulation: boolean;
   historyDb?: readonly number[];
   compact?: boolean;
   /** Fill the parent height (flex child) instead of using a width based height. */
@@ -244,7 +243,6 @@ export function VuMeterCanvas({
   thresholdDb,
   baselineDb,
   isClipping,
-  isSimulation,
   historyDb,
   compact = false,
   fill = false,
@@ -263,8 +261,7 @@ export function VuMeterCanvas({
     thresholdDb: number;
     baselineDb: number;
     isClipping: boolean;
-    isSimulation: boolean;
-    historyDb?: readonly number[];
+      historyDb?: readonly number[];
     compact: boolean;
     fill: boolean;
   }>({
@@ -273,8 +270,7 @@ export function VuMeterCanvas({
     thresholdDb,
     baselineDb,
     isClipping,
-    isSimulation,
-    historyDb,
+      historyDb,
     compact,
     fill,
   });
@@ -285,8 +281,7 @@ export function VuMeterCanvas({
     thresholdDb,
     baselineDb,
     isClipping,
-    isSimulation,
-    historyDb,
+      historyDb,
     compact,
     fill,
   };
@@ -686,24 +681,6 @@ export function VuMeterCanvas({
       const badgeFontSize = Math.max(8.5, Math.min(10, Math.round(width * 0.019)));
       ctx.font = `700 ${badgeFontSize}px "JetBrains Mono", ui-monospace, SFMono-Regular, monospace`;
       ctx.textBaseline = 'middle';
-
-      if (props.isSimulation) {
-        const simLabel = '[SIM]';
-        const simW = Math.max(40, ctx.measureText(simLabel).width + 12);
-        const simH = 18;
-        const simX = dialX + 7;
-        const simY = dialY + 6;
-        ctx.fillStyle = 'rgba(11, 18, 32, 0.82)';
-        ctx.beginPath();
-        ctx.roundRect(simX, simY, simW, simH, 5);
-        ctx.fill();
-        ctx.strokeStyle = '#D4AF37';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.fillStyle = '#F6E29C';
-        ctx.textAlign = 'center';
-        ctx.fillText(simLabel, simX + simW / 2, simY + simH / 2 + 0.5);
-      }
 
       const clipLabel = 'CLIPPING';
       const clipW = Math.max(58, ctx.measureText(clipLabel).width + 14);

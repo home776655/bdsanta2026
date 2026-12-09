@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Home, Volume2, VolumeX } from 'lucide-react';
 import type { AppRoute } from '../types';
 import {
   isGlobalAudioMuted,
@@ -10,11 +10,12 @@ import { setMusicMuted } from '../utils/musicPlayer';
 import { BrandLogo } from './BrandLogo';
 
 export interface NavShellProps {
+  route: AppRoute;
   onNavigate: (route: AppRoute) => void;
   children: ReactNode;
 }
 
-export function NavShell({ onNavigate, children }: NavShellProps) {
+export function NavShell({ route, onNavigate, children }: NavShellProps) {
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
 
   useEffect(() => subscribeGlobalAudioMuted(setGlobalMuted), []);
@@ -47,6 +48,17 @@ export function NavShell({ onNavigate, children }: NavShellProps) {
             </button>
 
             <div className="top-actions">
+              {route.view !== 'home' && (
+                <button
+                  type="button"
+                  className="top-audio-pill top-home-pill"
+                  onClick={() => onNavigate({ view: 'home' })}
+                  aria-label="Torna alla Home"
+                  title="Home"
+                >
+                  <Home size={18} aria-hidden="true" />
+                </button>
+              )}
               <button
                 type="button"
                 className={globalMuted ? 'top-audio-pill muted-state' : 'top-audio-pill'}

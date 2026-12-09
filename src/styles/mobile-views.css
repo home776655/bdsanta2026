@@ -46,19 +46,19 @@
   .vu-mobile .vu-pro-telemetry { grid-template-columns: 1fr 1fr; padding: 4px 10px; gap: 6px; }
   .vu-mobile .vu-pro-tel-cell { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
   .vu-mobile .vu-pro-tel-val { font-size: 1.05rem; }
-  .vu-mobile .vu-pro-tel-state, .vu-mobile .vu-pro-tel-unit, .vu-mobile .vu-fs-label, .vu-mobile .vu-int-kicker, .vu-mobile .vu-acc-long { display: none; }
+  .vu-mobile .vu-pro-tel-state, .vu-mobile .vu-pro-tel-unit, .vu-mobile .vu-fs-label, .vu-mobile .vu-int-kicker { display: none; }
   .vu-mobile .vu-esc-head { display: none; }
   .vu-mobile .vu-pro-esc-seg { padding: 3px 2px; gap: 2px; }
   .vu-mobile .vu-pro-esc-led { width: 70%; height: 3px; }
   .vu-mobile .vu-pro-esc-name { display: none; }
   .vu-mobile .vu-pro-intervention { padding: 6px 10px; gap: 4px !important; }
-  .vu-mobile .vu-pro-intervention p {
-    font-size: 0.8rem !important; line-height: 1.3 !important;
-    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  .vu-mobile .vu-pro-intervention .vu-phrase-line {
+    font-size: 0.8rem !important; line-height: 1.3 !important; height: calc(2 * 1.3em);
   }
+  .vu-mobile .vu-replay { display: none; }
+  .vu-mobile .vu-status-slot { height: 30px; font-size: 0.72rem; }
   .vu-mobile .vu-actions-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
   .vu-mobile .vu-actions-grid .btn { min-height: 38px; padding: 4px 2px; font-size: 0.72rem; gap: 3px; }
-  .vu-mobile .accordion-btn { padding: 6px 10px; min-height: 36px; font-size: 0.76rem; }
   .vu-mobile .vu-disclaimer > span { display: none; }
   .vu-mobile .vu-disclaimer { padding-top: 0 !important; }
   .vu-mobile .vu-info-mobile { display: block; font-size: 0.7rem; color: #94A3B8; }
@@ -159,7 +159,7 @@
   .smorza-root:not(.smorza-expanded) .smorza-controls button { min-height: 48px !important; }
   .smorza-root:not(.smorza-expanded) .smorza-footer { display: none !important; }
   .page-header-slot .smorza-act-btn { width: 34px; height: 34px; }
-  .page-header-title { font-size: 0.9rem; }
+  .page-header-title { font-size: 0.86rem; letter-spacing: 0.08em; }
 }
 
 /* ---- Time Estimator (one screen) ---- */

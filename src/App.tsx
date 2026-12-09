@@ -1,7 +1,6 @@
-import { ArrowLeft } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { NavShell } from './components/NavShell';
-import { PageHeader } from './components/PageHeader';
+import { PageHeader, type PageAccent } from './components/PageHeader';
 import type { AppRoute } from './types';
 import { parseRoute, syncRouteToHistory } from './utils/deepLink';
 import { BrainResetView, getBrainResetGameTitle } from './views/BrainResetView';
@@ -111,34 +110,45 @@ export function App() {
       case 'reset':
         return getBrainResetGameTitle(route.game) ?? 'Brain Reset';
       case 'smorza':
-        return 'Smorza Usei Compressor™';
+        return 'Smorza Usei™';
       case 'estimator':
-        return 'BdSound Time Estimator™';
+        return 'Time Estimator™';
       default:
         return 'VU Meter';
     }
   };
 
-  const headerRight =
-    route.view === 'reset' && getBrainResetGameTitle(route.game) ? (
-      <button
-        type="button"
-        className="page-header-games"
-        onClick={() => handleGameChange(undefined)}
-        aria-label="Torna all'elenco dei giochi"
-      >
-        <ArrowLeft size={16} aria-hidden="true" />
-        <span>Giochi</span>
-      </button>
-    ) : undefined;
+  const pageAccent = (): PageAccent => {
+    switch (route.view) {
+      case 'zen':
+        return 'emerald';
+      case 'reset':
+        return 'violet';
+      case 'smorza':
+      case 'estimator':
+        return 'gold';
+      default:
+        return 'cyan';
+    }
+  };
+
+  const handleBack = () => {
+    if (route.view === 'reset' && route.game) {
+      handleGameChange(undefined);
+    } else if (route.view === 'zen' && route.session) {
+      handleSessionChange(undefined);
+    } else {
+      handleNavigate({ view: 'home' });
+    }
+  };
 
   return (
-    <NavShell onNavigate={handleNavigate}>
+    <NavShell route={route} onNavigate={handleNavigate}>
       {route.view !== 'home' && (
         <PageHeader
           title={pageTitle()}
-          onHome={() => handleNavigate({ view: 'home' })}
-          right={headerRight}
+          accent={pageAccent()}
+          onBack={handleBack}
         />
       )}
       {renderActiveView()}
