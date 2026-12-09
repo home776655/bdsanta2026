@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
-  Shield,
   Sparkles,
   Trophy,
   Volume2,
   VolumeX,
-  Waves,
-  Zap,
 } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { VirtualJoypad, type JoypadState } from '../../components/VirtualJoypad';
@@ -369,8 +366,8 @@ export function AsrcSurferGame() {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const width = Math.max(280, Math.floor(el.clientWidth));
-      const height = Math.max(220, Math.floor(el.clientHeight));
+      const width = Math.max(200, Math.floor(el.clientWidth));
+      const height = Math.max(100, Math.floor(el.clientHeight));
       sizeRef.current = { width, height };
     };
     updateSize();
@@ -1255,128 +1252,65 @@ export function AsrcSurferGame() {
 
   const currentLvl = LEVELS[hud.levelIdx];
   const fifoInZone = hud.fifoPct >= 35 && hud.fifoPct <= 65;
-  const levelProgressPct = clamp((hud.levelSyncs / currentLvl.targetSyncs) * 100, 0, 100);
-
   const hudTop = (
     <div
+      className="mono"
       style={{
         display: 'flex',
-        flexDirection: 'column',
-        gap: 6,
-        width: '100%',
+        alignItems: 'center',
+        gap: 8,
+        height: 40,
+        padding: '0 8px',
+        borderRadius: 12,
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.72rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        border: '1px solid rgba(0, 230, 255, 0.36)',
       }}
+      title={`LV ${currentLvl.level}/${LEVELS.length} · ${currentLvl.name} · FIFO ${hud.fifoPct}% · ERR ${Math.abs(hud.errPpm).toFixed(1)} ppm`}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          flexWrap: 'wrap',
-          padding: '6px 10px',
-          borderRadius: 12,
-          background:
-            'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
-          border: '1px solid rgba(0, 230, 255, 0.36)',
-          boxShadow:
-            '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.18), inset 0 -1px 0 rgba(212, 175, 55, 0.16)',
-          backdropFilter: 'blur(12px)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-          <span className="badge badge-cyan mono" style={{ fontSize: '0.72rem' }}>
-            <Waves size={12} />
-            <span>
-              LV {currentLvl.level}/{LEVELS.length} · {currentLvl.name} ({hud.levelSyncs}/
-              {currentLvl.targetSyncs})
-            </span>
-          </span>
-          <span className="badge badge-amber mono" style={{ fontSize: '0.72rem' }}>
-            SCORE {hud.score}
-          </span>
-          <span
-            className={`badge mono ${fifoInZone ? 'badge-success' : 'badge-danger'}`}
-            style={{ fontSize: '0.72rem' }}
-          >
-            FIFO {hud.fifoPct}%
-          </span>
-          <span
-            className={`badge mono ${Math.abs(hud.errPpm) < 4.5 ? 'badge-success' : 'badge-amber'}`}
-            style={{ fontSize: '0.72rem' }}
-          >
-            |ERR| {Math.abs(hud.errPpm).toFixed(1)} ppm
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div
-            style={{
-              width: 52,
-              height: 6,
-              borderRadius: 999,
-              background: 'rgba(15, 23, 42, 0.9)',
-              overflow: 'hidden',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-            }}
-            aria-hidden="true"
-          >
-            <div
-              style={{
-                width: `${levelProgressPct}%`,
-                height: '100%',
-                background: 'linear-gradient(90deg, #00E6FF, #10B981)',
-              }}
-            />
-          </div>
-          <button
-            type="button"
-            className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={() => setLocalAudioOn((prev) => !prev)}
-            aria-pressed={audioActive}
-            aria-label="Attiva o disattiva audio"
-            style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-          >
-            {audioActive ? <Volume2 size={14} /> : <VolumeX size={14} />}
-            <span>{globalMuted ? 'MUTO' : 'AUDIO'}</span>
-          </button>
-        </div>
-      </div>
-
-      {(hud.turboTimer > 0 || hud.magnetTimer > 0 || hud.shields > 0 || hud.locked) && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {hud.turboTimer > 0 && (
-            <span className="badge badge-amber mono" style={{ fontSize: '0.7rem' }}>
-              <Zap size={12} />
-              <span>TURBO 2× ({hud.turboTimer}s)</span>
-            </span>
-          )}
-          {hud.magnetTimer > 0 && (
-            <span className="badge badge-cyan mono" style={{ fontSize: '0.7rem' }}>
-              <span>🧲 MAGNET ({hud.magnetTimer}s)</span>
-            </span>
-          )}
-          {hud.shields > 0 && (
-            <span className="badge badge-success mono" style={{ fontSize: '0.7rem' }}>
-              <Shield size={12} />
-              <span>SHIELD ×{hud.shields}</span>
-            </span>
-          )}
-          {hud.locked && (
-            <span className="badge badge-success mono" style={{ fontSize: '0.7rem' }}>
-              LOCK ({hud.lockTimer}s)
-            </span>
-          )}
-        </div>
-      )}
+      <span style={{ color: '#A5F3FC' }}>LV{currentLvl.level} {hud.levelSyncs}/{currentLvl.targetSyncs}</span>
+      <span style={{ color: '#FCD34D' }}>{hud.score}</span>
+      <span style={{ color: fifoInZone ? '#6EE7B7' : '#FCA5A5' }}>F{hud.fifoPct}%</span>
+      <span style={{ color: Math.abs(hud.errPpm) < 4.5 ? '#6EE7B7' : '#FCD34D' }}>±{Math.abs(hud.errPpm).toFixed(0)}</span>
     </div>
   );
 
-  const overlayControls = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+  const powerups = (hud.turboTimer > 0 || hud.magnetTimer > 0 || hud.shields > 0 || hud.locked) && (
+    <div
+      className="mono"
+      style={{
+        position: 'absolute',
+        top: 6,
+        left: 6,
+        display: 'flex',
+        gap: 4,
+        flexWrap: 'wrap',
+        pointerEvents: 'none',
+        fontSize: '0.66rem',
+        fontWeight: 800,
+      }}
+    >
+      {hud.turboTimer > 0 && <span className="badge badge-amber mono" style={{ fontSize: '0.66rem' }}>⚡{hud.turboTimer}s</span>}
+      {hud.magnetTimer > 0 && <span className="badge badge-cyan mono" style={{ fontSize: '0.66rem' }}>🧲{hud.magnetTimer}s</span>}
+      {hud.shields > 0 && <span className="badge badge-success mono" style={{ fontSize: '0.66rem' }}>🛡×{hud.shields}</span>}
+      {hud.locked && <span className="badge badge-success mono" style={{ fontSize: '0.66rem' }}>LOCK {hud.lockTimer}s</span>}
+    </div>
+  );
+
+  const feedbackBar = (
       <div
         className="mono"
         style={{
-          padding: '5px 10px',
+          position: 'absolute',
+          left: 6,
+          right: 6,
+          bottom: 6,
+          pointerEvents: 'none',
+          padding: '4px 8px',
           borderRadius: 10,
           background: 'rgba(11, 18, 32, 0.86)',
           border: `1px solid ${
@@ -1388,15 +1322,21 @@ export function AsrcSurferGame() {
                   ? 'rgba(245, 158, 11, 0.45)'
                   : 'rgba(0, 230, 255, 0.35)'
           }`,
-          fontSize: '0.74rem',
+          fontSize: '0.68rem',
           fontWeight: 700,
           color: '#E2E8F0',
           textAlign: 'center',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          whiteSpace: 'nowrap',
         }}
       >
         {hud.feedbackMsg}
       </div>
+  );
 
+  const overlayControls = (
+    <div>
       <VirtualJoypad
         mode="2way"
         labelA="ESTIM"
@@ -1413,7 +1353,7 @@ export function AsrcSurferGame() {
   return (
     <ArcadeStage
       title="ASRC Surfer"
-      subtitle="Tunnel Digitale 2.5D · Naviga il flusso tra Turbo, Magnet, Shield e Jitter Spike."
+      subtitle="Tunnel Digitale 2.5D · Raccogli cristalli SYNC e power-up (Turbo, Magnet, Shield), schiva i Jitter Spike."
       tutorialHint="Sterza nel tunnel 3D con Joypad/Frecce/Gamepad o trascinando sullo schermo, premi ESTIM e poi LOCK (< 4.5 ppm)."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
@@ -1427,8 +1367,8 @@ export function AsrcSurferGame() {
         style={{
           position: 'relative',
           width: '100%',
-          height: '100%',
-          minHeight: 246,
+          flex: '1 1 0',
+          minHeight: 0,
           borderRadius: 14,
           border: '1.5px solid rgba(0, 230, 255, 0.48)',
           background: '#03060E',
@@ -1437,6 +1377,16 @@ export function AsrcSurferGame() {
             'inset 0 0 30px rgba(0, 0, 0, 0.88), inset 0 0 0 2px rgba(212, 175, 55, 0.22), 0 12px 30px rgba(2, 6, 14, 0.6)',
         }}
       >
+        <button
+          type="button"
+          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
+          onClick={() => setLocalAudioOn((prev) => !prev)}
+          aria-pressed={audioActive}
+          aria-label="Attiva o disattiva audio"
+          style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', opacity: 0.85 }}
+        >
+          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </button>
         <canvas
           ref={canvasRef}
           style={{
@@ -1472,6 +1422,9 @@ export function AsrcSurferGame() {
             dragSteerRef.current = { pointerId: null, x: 0 };
           }}
         />
+
+        {powerups}
+        {feedbackBar}
 
         {paused && !levelModal && (
           <div

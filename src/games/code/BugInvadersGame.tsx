@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Music, RotateCcw, Shield, Terminal, Volume2, VolumeX } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { Music, Shield, Volume2, VolumeX } from 'lucide-react';
+import { useFitBox } from './useFitBox';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { VirtualJoypad } from '../../components/VirtualJoypad';
 import type { JoypadState } from '../../components/VirtualJoypad';
@@ -538,6 +540,7 @@ export function BugInvadersGame() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const synthRef = useRef<ChiptuneSynth | null>(null);
   const lastTsRef = useRef<number>(performance.now());
+  const endAtRef = useRef<number>(0);
   const bounceCooldownRef = useRef<number>(0);
 
   const [paused, setPaused] = useState<boolean>(false);
@@ -700,6 +703,7 @@ export function BugInvadersGame() {
     if (pausedRef.current) return;
     const s = simRef.current;
     if (s.phase === 'won' || s.phase === 'lost') {
+      if (performance.now() - endAtRef.current < 700) return;
       resetGame();
       return;
     }
@@ -990,6 +994,7 @@ export function BugInvadersGame() {
                 if (s.hp <= 0) {
                   s.hp = 0;
                   s.phase = 'lost';
+                  endAtRef.current = performance.now();
                 } else {
                   const maxEnemyY = s.enemies.reduce((mx, en) => Math.max(mx, en.y), 0);
                   const pushUp = Math.max(68, maxEnemyY - 120);
@@ -1136,6 +1141,7 @@ export function BugInvadersGame() {
                   if (s.hp <= 0) {
                     s.hp = 0;
                     s.phase = 'lost';
+                    endAtRef.current = performance.now();
                   }
                 }
                 continue;
@@ -1211,6 +1217,7 @@ export function BugInvadersGame() {
                     if (b.level >= 5) {
                       s.enemies = [];
                       s.phase = 'won';
+                      endAtRef.current = performance.now();
                       if (sfxOnRef.current) synthRef.current?.playWin();
                     }
                   }
@@ -1823,34 +1830,46 @@ export function BugInvadersGame() {
     };
   }, [firePatch, syncHudNow]);
 
+  const { boxRef, size: fit } = useFitBox(CANVAS_W / CANVAS_H);
+
+  const hudStyle: CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    padding: '0 8px',
+    borderRadius: 12,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    fontSize: '0.72rem',
+    fontWeight: 800,
+    color: '#E2E8F0',
+    background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+    border: '1px solid rgba(0, 230, 255, 0.34)',
+  };
+
   const hudTop = (
-    <div className="row-between" style={{ gap: 6, flexWrap: 'wrap', width: '100%' }}>
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-cyan mono">
-          <Terminal size={13} />
-          <span>Lv.{hud.level}/5</span>
-        </span>
-        <span className="badge mono" style={{ color: '#00E6FF', background: 'rgba(11,18,32,0.78)' }}>
-          SCORE {hud.score}
-        </span>
-        <span
-          className="badge mono"
-          style={{
-            color: hud.hp > 1 ? '#10B981' : '#F43F5E',
-            background: 'rgba(11,18,32,0.78)',
-          }}
-        >
-          HP {'♥'.repeat(Math.max(0, hud.hp)) || '0'}
-        </span>
+    <div className="mono" style={hudStyle} title={`Lv.${hud.level}/5 · ${LEVEL_TITLES[hud.level]}`}>
+      <span style={{ color: '#A5F3FC' }}>LV{hud.level}/5</span>
+      <span style={{ color: '#00E6FF' }}>{hud.score}</span>
+      <span style={{ color: hud.hp > 1 ? '#10B981' : '#F43F5E' }}>{'♥'.repeat(Math.max(0, hud.hp)) || '0'}</span>
+    </div>
+  );
+
+  const audioButtons = (
+    <>
+      <div
+        className="mono"
+        style={{ position: 'absolute', top: 6, left: 6, display: 'flex', gap: 4, zIndex: 2, pointerEvents: 'none', fontSize: '0.66rem', fontWeight: 800 }}
+      >
         {hud.weapon !== 'SINGLE' && (
           <span className="badge badge-amber mono">
-            {POWERUP_META[hud.weapon].badge} ({Math.ceil(hud.weaponTimer)}s)
+            {POWERUP_META[hud.weapon].badge} {Math.ceil(hud.weaponTimer)}s
           </span>
         )}
         {hud.shieldHits > 0 && (
           <span className="badge badge-success mono">
-            <Shield size={12} />
-            <span>x{hud.shieldHits}</span>
+            <Shield size={11} />x{hud.shieldHits}
           </span>
         )}
         {hud.bossHp > 0 && (
@@ -1859,47 +1878,29 @@ export function BugInvadersGame() {
           </span>
         )}
       </div>
-
-      <div className="row" style={{ gap: 5 }}>
-        <button
-          type="button"
-          className={`btn mono ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={toggleMusic}
-          aria-pressed={musicOn}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.68rem', fontWeight: 800 }}
-        >
-          <Music size={12} />
-          <span>{musicOn ? 'ON' : 'OFF'}</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-          onClick={() => setSfxOn((v) => !v)}
-          aria-pressed={sfxOn}
-          aria-label="Attiva o disattiva SFX"
-          style={{ minHeight: 30, padding: '3px 7px' }}
-        >
-          {sfxOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-        </button>
-        <button
-          type="button"
-          className={`btn mono ${autoFire ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={toggleAutoFire}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.68rem', fontWeight: 800 }}
-        >
-          AUTO {autoFire ? 'ON' : 'OFF'}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={resetGame}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.72rem' }}
-        >
-          <RotateCcw size={12} />
-          <span>Reset</span>
-        </button>
-      </div>
+    <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 6, zIndex: 2 }}>
+      <button
+        type="button"
+        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
+        onClick={toggleMusic}
+        aria-pressed={musicOn}
+        aria-label="Attiva o disattiva musica"
+        style={{ minHeight: 36, minWidth: 36, padding: 0, justifyContent: 'center', opacity: 0.88 }}
+      >
+        <Music size={15} />
+      </button>
+      <button
+        type="button"
+        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+        onClick={() => setSfxOn((v) => !v)}
+        aria-pressed={sfxOn}
+        aria-label="Attiva o disattiva SFX"
+        style={{ minHeight: 36, minWidth: 36, padding: 0, justifyContent: 'center', opacity: 0.88 }}
+      >
+        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+      </button>
     </div>
+    </>
   );
 
   return (
@@ -1926,27 +1927,24 @@ export function BugInvadersGame() {
       }
     >
       <div
+        ref={boxRef}
         style={{
+          position: 'relative',
+          flex: '1 1 0',
+          minHeight: 0,
           width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          overflow: 'hidden',
           background: '#050912',
-          padding: 4,
-          boxSizing: 'border-box',
         }}
       >
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <canvas
           ref={canvasRef}
           width={CANVAS_W * DPR}
           height={CANVAS_H * DPR}
           style={{
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
+            width: fit.w || undefined,
+            height: fit.h || undefined,
             display: 'block',
             borderRadius: 10,
             cursor: 'pointer',
@@ -1957,6 +1955,8 @@ export function BugInvadersGame() {
             firePatch();
           }}
         />
+        </div>
+        {audioButtons}
       </div>
     </ArcadeStage>
   );

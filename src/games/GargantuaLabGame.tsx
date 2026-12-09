@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Play,
   RotateCcw,
-  Sparkles,
 } from 'lucide-react';
 import { ArcadeStage } from '../components/ArcadeStage';
 import { VirtualJoypad, type JoypadState } from '../components/VirtualJoypad';
@@ -107,7 +106,8 @@ const OVERLAY_BACKDROP_STYLE: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  padding: 12,
+  padding: '64px 8px 8px',
+  boxSizing: 'border-box',
   background: 'rgba(6, 10, 20, 0.68)',
   backdropFilter: 'blur(5px)',
   WebkitBackdropFilter: 'blur(5px)',
@@ -117,14 +117,17 @@ const OVERLAY_BACKDROP_STYLE: CSSProperties = {
 const MODAL_CARD_STYLE: CSSProperties = {
   width: '100%',
   maxWidth: 356,
-  padding: '13px 14px',
+  padding: '10px 12px',
   borderRadius: 14,
   background: 'linear-gradient(180deg, rgba(23, 36, 52, 0.96), rgba(11, 18, 32, 0.98))',
   border: '1px solid rgba(212, 175, 55, 0.48)',
   boxShadow: '0 14px 36px rgba(0, 0, 0, 0.68)',
   display: 'flex',
   flexDirection: 'column',
-  gap: 9,
+  gap: 6,
+  maxHeight: '100%',
+  overflowY: 'auto',
+  boxSizing: 'border-box',
 };
 
 export function GargantuaLabGame() {
@@ -489,23 +492,57 @@ export function GargantuaLabGame() {
 
   const hudTop = (
     <div
+      className="mono"
       style={{
         display: 'flex',
-        flexDirection: 'column',
+        alignItems: 'center',
         gap: 6,
-        width: '100%',
+        height: 40,
+        padding: '0 8px',
+        borderRadius: 12,
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.68rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        border: '1px solid rgba(212, 175, 55, 0.34)',
+      }}
+      title={`${hud.levelBadge} · ${activeLevelInfo.levelLabel}`}
+    >
+      <span style={{ color: '#F6E29C', flexShrink: 0 }}>{hud.levelBadge.replace(/\s+/g, '')}</span>
+      <span
+        style={{
+          color: pillStyle.text,
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+          minWidth: 0,
+        }}
+      >
+        {hud.pillText}
+      </span>
+    </div>
+  );
+
+  /* Mission tabs + live metrics float on top of the canvas (the toolbar has one line only). */
+  const topOverlay = (
+    <div
+      style={{
+        position: 'absolute',
+        top: 6,
+        left: 6,
+        right: 6,
+        zIndex: 13,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        pointerEvents: 'none',
       }}
     >
-      {/* 4-Mission Selector Pills */}
       <div
         role="tablist"
         aria-label="Seleziona missione Gargantua"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, minmax(0, 1fr)) auto',
-          gap: 5,
-          alignItems: 'center',
-        }}
+        style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}
       >
         {MISSIONS.map((m) => {
           const active = m.id === missionId;
@@ -517,23 +554,21 @@ export function GargantuaLabGame() {
               aria-selected={active}
               onClick={() => selectMission(m.id)}
               style={{
-                minHeight: 34,
-                padding: '4px 5px',
+                pointerEvents: 'auto',
+                minHeight: 32,
+                padding: '0 2px',
                 borderRadius: 999,
                 border: active
                   ? '1px solid rgba(0, 230, 255, 0.76)'
                   : '1px solid rgba(212, 175, 55, 0.28)',
-                background: active
-                  ? 'linear-gradient(135deg, rgba(0, 230, 255, 0.2), rgba(212, 175, 55, 0.14))'
-                  : 'rgba(23, 36, 52, 0.88)',
+                background: active ? 'rgba(8, 40, 52, 0.9)' : 'rgba(23, 36, 52, 0.82)',
                 color: active ? '#ECFEFF' : '#94A3B8',
-                fontSize: '0.67rem',
+                fontSize: '0.6rem',
                 fontWeight: 700,
                 fontFamily: 'var(--font-mono)',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                backdropFilter: 'blur(8px)',
+                textOverflow: 'clip',
                 cursor: 'pointer',
               }}
             >
@@ -541,126 +576,27 @@ export function GargantuaLabGame() {
             </button>
           );
         })}
-
-        <button
-          type="button"
-          aria-label="Riavvia briefing missione"
-          onClick={() => resetMission(missionId, hud.level, 'briefing')}
-          style={{
-            minHeight: 34,
-            minWidth: 34,
-            padding: '0 8px',
-            borderRadius: 999,
-            border: '1px solid rgba(212, 175, 55, 0.42)',
-            background: 'rgba(23, 36, 52, 0.88)',
-            color: '#F6E29C',
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-          }}
-        >
-          <RotateCcw size={13} />
-        </button>
       </div>
-
-      {/* Compact Glassmorphic Telemetry Strip */}
       <div
+        className="mono"
         style={{
           display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 6,
-          padding: '6px 9px',
-          borderRadius: 12,
-          background: 'rgba(11, 18, 32, 0.86)',
-          border: '1px solid rgba(212, 175, 55, 0.28)',
-          backdropFilter: 'blur(10px)',
-          WebkitBackdropFilter: 'blur(10px)',
-          minWidth: 0,
+          gap: 8,
+          alignSelf: 'flex-start',
+          padding: '2px 8px',
+          borderRadius: 8,
+          background: 'rgba(11, 18, 32, 0.6)',
+          whiteSpace: 'nowrap',
+          maxWidth: '100%',
+          overflow: 'hidden',
         }}
       >
-        <span
-          className="mono"
-          style={{
-            flexShrink: 0,
-            padding: '2px 7px',
-            borderRadius: 999,
-            border: '1px solid rgba(212, 175, 55, 0.6)',
-            background: 'rgba(212, 175, 55, 0.14)',
-            color: '#F6E29C',
-            fontSize: '0.62rem',
-            fontWeight: 800,
-            letterSpacing: '0.03em',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {hud.levelBadge}
-        </span>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            minWidth: 0,
-            flex: 1,
-            overflow: 'hidden',
-          }}
-        >
-          {hud.metrics.map((metric) => (
-            <div
-              key={metric.label}
-              style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                gap: 3,
-                minWidth: 0,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              <span
-                style={{
-                  fontSize: '0.57rem',
-                  color: '#94A3B8',
-                  fontFamily: 'var(--font-mono)',
-                  letterSpacing: '0.015em',
-                }}
-              >
-                {metric.label}
-              </span>
-              <span
-                className="mono"
-                style={{
-                  fontSize: '0.72rem',
-                  fontWeight: 700,
-                  color: metricTextColor(metric.tone),
-                }}
-              >
-                {metric.value}
-              </span>
-            </div>
-          ))}
-        </div>
-
-        <span
-          className="mono"
-          style={{
-            flexShrink: 0,
-            padding: '3px 7px',
-            borderRadius: 999,
-            border: `1px solid ${pillStyle.border}`,
-            background: pillStyle.bg,
-            color: pillStyle.text,
-            boxShadow: pillStyle.glow,
-            fontSize: '0.61rem',
-            fontWeight: 800,
-            letterSpacing: '0.02em',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {hud.pillText}
-        </span>
+        {hud.metrics.map((metric) => (
+          <span key={metric.label} style={{ fontSize: '0.64rem' }}>
+            <span style={{ color: '#94A3B8' }}>{metric.label} </span>
+            <span style={{ fontWeight: 800, color: metricTextColor(metric.tone) }}>{metric.value}</span>
+          </span>
+        ))}
       </div>
     </div>
   );
@@ -681,8 +617,8 @@ export function GargantuaLabGame() {
   return (
     <ArcadeStage
       title="GARGANTUA: No Time for Hollywood"
-      subtitle={activeLevelInfo.levelLabel}
-      tutorialHint={activeMeta.line1}
+      subtitle={hud.phase === 'briefing' ? undefined : activeLevelInfo.levelLabel}
+      tutorialHint={hud.phase === 'briefing' ? undefined : activeMeta.line1}
       paused={paused}
       onTogglePause={hud.phase === 'playing' ? handleTogglePause : undefined}
       onRestart={handleRestart}
@@ -694,9 +630,9 @@ export function GargantuaLabGame() {
         ref={stageRef}
         style={{
           position: 'relative',
+          flex: '1 1 0',
+          minHeight: 0,
           width: '100%',
-          height: '100%',
-          minHeight: 'clamp(300px, 46dvh, 410px)',
           background: '#050914',
           overflow: 'hidden',
         }}
@@ -708,12 +644,16 @@ export function GargantuaLabGame() {
           onPointerUp={onCanvasPointerUp}
           onPointerCancel={onCanvasPointerUp}
           style={{
+            position: 'absolute',
+            inset: 0,
             display: 'block',
             width: '100%',
             height: '100%',
             touchAction: 'none',
           }}
         />
+
+        {topOverlay}
 
         {/* WebGL Fallback Warning */}
         {webglError && (
@@ -734,7 +674,7 @@ export function GargantuaLabGame() {
             className="mono"
             style={{
               position: 'absolute',
-              top: 12,
+              top: 72,
               left: '50%',
               transform: 'translateX(-50%)',
               padding: '4px 11px',
@@ -846,21 +786,12 @@ export function GargantuaLabGame() {
         {hud.phase === 'briefing' && !webglError && (
           <div style={OVERLAY_BACKDROP_STYLE}>
             <div style={MODAL_CARD_STYLE}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                }}
-              >
-                <strong style={{ fontSize: '0.88rem', color: '#E2E8F0', lineHeight: 1.2 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                <strong style={{ fontSize: '0.86rem', color: '#E2E8F0', lineHeight: 1.2 }}>
                   {activeMeta.title}
                 </strong>
-                <span className="badge badge-gold" style={{ fontSize: '0.62rem', padding: '2px 7px' }}>
-                  <Sparkles size={11} />
-                  <span>{`${hud.levelBadge} · ${activeLevelInfo.levelLabel}`}</span>
+                <span className="mono" style={{ fontSize: '0.64rem', color: '#F6E29C', fontWeight: 700 }}>
+                  {`${hud.levelBadge} · ${activeLevelInfo.levelLabel}`}
                 </span>
               </div>
 
@@ -880,7 +811,7 @@ export function GargantuaLabGame() {
 
               <div
                 style={{
-                  padding: '7px 9px',
+                  padding: '5px 8px',
                   borderRadius: 9,
                   background: 'rgba(212, 175, 55, 0.1)',
                   border: '1px solid rgba(212, 175, 55, 0.34)',
@@ -896,7 +827,7 @@ export function GargantuaLabGame() {
               <button
                 type="button"
                 className="btn btn-primary"
-                style={{ width: '100%', minHeight: 44, fontSize: '0.86rem' }}
+                style={{ width: '100%', minHeight: 40, fontSize: '0.84rem' }}
                 onClick={startMission}
               >
                 <Play size={15} fill="currentColor" />

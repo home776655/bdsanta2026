@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, Cpu, Orbit, Radio, Sparkles, Terminal } from 'lucide-react';
+import { ChevronRight, Cpu, Orbit, Radio, Sparkles, Terminal } from 'lucide-react';
 import { BugInvadersGame } from '../games/code/BugInvadersGame';
 import { PromptArkanoidGame } from '../games/code/PromptArkanoidGame';
 import { AsrcSurferGame } from '../games/dsp/AsrcSurferGame';
@@ -240,6 +240,17 @@ function getGameCoverUrl(gameId: GameId): string {
   return `${import.meta.env.BASE_URL}assets/games/${gameId}.jpg`;
 }
 
+export function getBrainResetGameTitle(raw?: string): string | null {
+  const id = resolveGameId(raw);
+  if (!id) {
+    return null;
+  }
+  if (id === 'gargantua') {
+    return 'GARGANTUA';
+  }
+  return ARCADE_GAMES.find((g) => g.id === id)?.title ?? null;
+}
+
 export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewProps) {
   const lastInitialRef = useRef<string | undefined>(initialGameId);
   const [activeGame, setActiveGame] = useState<GameId | null>(() =>
@@ -295,54 +306,17 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
 
   if (activeGame && activeMeta) {
     return (
-      <div className="stack">
-        <div
-          className="panel row-between"
-          style={{
-            padding: '10px 12px',
-            borderRadius: 'var(--radius-md)',
-            borderColor: 'rgba(212, 175, 55, 0.45)',
-          }}
-        >
-          <button
-            type="button"
-            className="btn btn-secondary"
-            style={{ minHeight: 40, padding: '6px 12px' }}
-            onClick={() => selectGame(null)}
-          >
-            <ArrowLeft size={16} />
-            <span>Giochi</span>
-          </button>
-
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              minWidth: 0,
-              flexWrap: 'wrap',
-              justifyContent: 'flex-end',
-            }}
-          >
-            <strong style={{ fontSize: '0.96rem', color: '#E2E8F0' }}>{activeMeta.title}</strong>
-            <span className={getCategoryBadgeClass(activeMeta.category)}>
-              {renderGameIcon(activeMeta.category)}
-              <span>{activeMeta.categoryLabel}</span>
-            </span>
-          </div>
-        </div>
-
+      <div className="game-view">
         <div className="game-stage">{renderGameComponent(activeGame)}</div>
       </div>
     );
   }
 
   return (
-    <div className="stack">
+    <div className="stack reset-hub">
       <section className="panel stack">
         <div className="panel-header" style={{ marginBottom: 0 }}>
-          <div>
-            <h2 className="panel-title">Brain Reset · 11 Moduli Arcade &amp; Lab</h2>
+          <div className="reset-hub-sub">
             <p className="panel-subtitle">
               1 Flagship Interstellar + 10 Arcade su Signal Processing, System Control e Recovery
             </p>
@@ -366,8 +340,9 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
           className="game-flagship-card card-frame-legendary"
           onClick={() => selectGame('gargantua')}
         >
-          <div className="card-frame-inner">
+          <div className="card-frame-inner flagship-inner">
             <div
+              className="list-cover"
               style={{
                 position: 'relative',
                 width: '100%',
@@ -431,6 +406,7 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
             </div>
 
             <div
+              className="flagship-text"
               style={{
                 padding: '11px 14px 12px',
                 textAlign: 'left',
@@ -502,6 +478,7 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
               >
                 <div className="card-frame-inner">
                   <div
+                    className="list-cover"
                     style={{
                       position: 'relative',
                       width: '100%',

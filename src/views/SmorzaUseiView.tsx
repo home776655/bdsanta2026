@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import * as THREE from 'three';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowRight,
   ArrowUp,
   ChevronLeft,
@@ -47,9 +47,6 @@ import {
 } from '../utils/audioSettings';
 import { AdaptiveQualityMonitor } from '../utils/adaptiveQuality';
 
-export interface SmorzaUseiViewProps {
-  onBack: () => void;
-}
 
 type GamePhase = 'ready' | 'playing' | 'paused' | 'gameover';
 type LaneIndex = -1 | 0 | 1;
@@ -1114,7 +1111,7 @@ function disposeObject3D(root: THREE.Object3D, preserveTextures?: Set<THREE.Text
    Main Component: SmorzaUseiView (3D Behind-the-Bird 5-Level Endless Runner)
    ============================================================================ */
 
-export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
+export function SmorzaUseiView() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const sfxRef = useRef<SmorzaRunnerSfx | null>(null);
@@ -2441,10 +2438,79 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
 
   const avatarSrc = `${import.meta.env.BASE_URL}assets/home/card_smorza_usei.jpg`;
   const isExpanded = isFullscreen || isPseudoFullscreen;
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setHeaderSlot(document.getElementById('page-header-slot'));
+  }, []);
+
+  const actionButtons = (
+    <>
+      {(phase === 'playing' || phase === 'paused') && (
+        <>
+          <button
+            type="button"
+            className="smorza-act-btn"
+            onClick={togglePause}
+            aria-label={phase === 'paused' ? 'Riprendi' : 'Pausa'}
+            style={{
+              background:
+                phase === 'paused' ? 'rgba(246, 226, 156, 0.22)' : 'rgba(15, 23, 42, 0.85)',
+              border: '1px solid rgba(212, 175, 55, 0.38)',
+              color: '#F6E29C',
+            }}
+          >
+            {phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}
+          </button>
+          <button
+            type="button"
+            className="smorza-act-btn"
+            onClick={startNewRun}
+            aria-label="Ricomincia"
+            style={{
+              background: 'rgba(15, 23, 42, 0.85)',
+              border: '1px solid rgba(148, 163, 184, 0.28)',
+              color: '#E2E8F0',
+            }}
+          >
+            <RotateCcw size={16} />
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        className="smorza-act-btn"
+        onClick={() => toggleGlobalAudioMuted()}
+        aria-label={globalMuted ? 'Attiva audio' : 'Disattiva audio'}
+        style={{
+          background: 'rgba(15, 23, 42, 0.85)',
+          border: globalMuted
+            ? '1px solid rgba(239, 68, 68, 0.45)'
+            : '1px solid rgba(0, 230, 255, 0.35)',
+          color: globalMuted ? '#FCA5A5' : '#00E6FF',
+        }}
+      >
+        {globalMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
+      </button>
+      <button
+        type="button"
+        className="smorza-act-btn"
+        onClick={toggleFullscreen}
+        aria-label={isExpanded ? 'Esci da schermo intero' : 'Schermo intero'}
+        style={{
+          background: 'rgba(15, 23, 42, 0.85)',
+          border: '1px solid rgba(148, 163, 184, 0.28)',
+          color: '#E2E8F0',
+        }}
+      >
+        {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+      </button>
+    </>
+  );
 
   return (
     <div
       ref={containerRef}
+      className={isExpanded ? 'smorza-root smorza-expanded' : 'smorza-root'}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -2469,190 +2535,34 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
             : {}),
       }}
     >
-      {/* Top Studio Header Bar */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexWrap: 'wrap',
-          padding: '10px 14px',
-          borderRadius: 14,
-          background:
-            'linear-gradient(180deg, rgba(20, 32, 51, 0.94) 0%, rgba(11, 18, 32, 0.96) 100%)',
-          border:
-            hud.bypassRemaining > 0
-              ? '1px solid rgba(246, 226, 156, 0.65)'
-              : '1px solid rgba(212, 175, 55, 0.32)',
-          boxShadow: '0 8px 24px rgba(2, 6, 14, 0.45)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-          <button
-            type="button"
-            onClick={() => {
-              if (isPseudoFullscreen) setIsPseudoFullscreen(false);
-              onBack();
-            }}
-            aria-label="Torna alla Home"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: 'rgba(15, 23, 42, 0.85)',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              color: '#E2E8F0',
-              flexShrink: 0,
-              cursor: 'pointer',
-            }}
-          >
-            <ArrowLeft size={18} />
-          </button>
-
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <h1
-                style={{
-                  margin: 0,
-                  fontSize: 'clamp(1.05rem, 2.5vw, 1.32rem)',
-                  fontWeight: 900,
-                  letterSpacing: '0.06em',
-                  background: 'linear-gradient(90deg, #F6E29C 0%, #F5B82E 58%, #00E6FF 100%)',
-                  WebkitBackgroundClip: 'text',
-                  WebkitTextFillColor: 'transparent',
-                }}
-              >
-                SMORZA USEI
-              </h1>
-              <span
-                className="mono"
-                style={{
-                  fontSize: '0.64rem',
-                  fontWeight: 800,
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                  background: 'rgba(0, 230, 255, 0.14)',
-                  border: '1px solid rgba(0, 230, 255, 0.38)',
-                  color: '#7DD3FC',
-                  letterSpacing: '0.07em',
-                }}
-              >
-                3D · 5 LIVELLI
-              </span>
-            </div>
-            <p
-              style={{
-                margin: '2px 0 0',
-                fontSize: '0.75rem',
-                color: '#94A3B8',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-              }}
-            >
-              3D Reality-Check Runner · 5 Livelli
-            </p>
-          </div>
+      {/* Action buttons: in the page header (portal) when not fullscreen, own slim bar otherwise */}
+      {!isExpanded && headerSlot ? (
+        createPortal(actionButtons, headerSlot)
+      ) : (
+        <div
+          className="smorza-topbar"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: 7,
+            padding: '4px 6px',
+            borderRadius: 12,
+            background:
+              'linear-gradient(180deg, rgba(20, 32, 51, 0.94) 0%, rgba(11, 18, 32, 0.96) 100%)',
+            border:
+              hud.bypassRemaining > 0
+                ? '1px solid rgba(246, 226, 156, 0.65)'
+                : '1px solid rgba(212, 175, 55, 0.32)',
+          }}
+        >
+          {actionButtons}
         </div>
-
-        {/* Action Controls (Pause, Restart, Mute, Fullscreen) */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          {(phase === 'playing' || phase === 'paused') && (
-            <>
-              <button
-                type="button"
-                onClick={togglePause}
-                aria-label={phase === 'paused' ? 'Riprendi' : 'Pausa'}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 36,
-                  height: 36,
-                  borderRadius: 10,
-                  background:
-                    phase === 'paused'
-                      ? 'rgba(246, 226, 156, 0.22)'
-                      : 'rgba(15, 23, 42, 0.85)',
-                  border: '1px solid rgba(212, 175, 55, 0.38)',
-                  color: '#F6E29C',
-                  cursor: 'pointer',
-                }}
-              >
-                {phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}
-              </button>
-              <button
-                type="button"
-                onClick={startNewRun}
-                aria-label="Ricomincia"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  width: 36,
-                  height: 36,
-                  borderRadius: 10,
-                  background: 'rgba(15, 23, 42, 0.85)',
-                  border: '1px solid rgba(148, 163, 184, 0.28)',
-                  color: '#E2E8F0',
-                  cursor: 'pointer',
-                }}
-              >
-                <RotateCcw size={16} />
-              </button>
-            </>
-          )}
-
-          <button
-            type="button"
-            onClick={() => toggleGlobalAudioMuted()}
-            aria-label={globalMuted ? 'Attiva audio' : 'Disattiva audio'}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: 'rgba(15, 23, 42, 0.85)',
-              border: globalMuted
-                ? '1px solid rgba(239, 68, 68, 0.45)'
-                : '1px solid rgba(0, 230, 255, 0.35)',
-              color: globalMuted ? '#FCA5A5' : '#00E6FF',
-              cursor: 'pointer',
-            }}
-          >
-            {globalMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-          </button>
-
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            aria-label={isExpanded ? 'Esci da schermo intero' : 'Schermo intero'}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: 'rgba(15, 23, 42, 0.85)',
-              border: '1px solid rgba(148, 163, 184, 0.28)',
-              color: '#E2E8F0',
-              cursor: 'pointer',
-            }}
-          >
-            {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-          </button>
-        </div>
-      </div>
+      )}
 
       {/* 3D WebGL Stage Container */}
       <div
+        className="smorza-stage"
         style={{
           position: 'relative',
           width: '100%',
@@ -3378,6 +3288,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
 
       {/* Mobile-First Touch Controls Row: ◀ | SALTA | SCIVOLA | ▶ */}
       <div
+        className="smorza-controls"
         style={{
           display: 'grid',
           gridTemplateColumns: 'minmax(56px, 0.72fr) 1fr 1fr minmax(56px, 0.72fr)',
@@ -3501,6 +3412,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
 
       {/* Subtle Controls & Lore Footer */}
       <div
+        className="smorza-footer"
         style={{
           display: 'flex',
           alignItems: 'center',

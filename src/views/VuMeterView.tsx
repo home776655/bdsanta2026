@@ -355,7 +355,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
   return (
     <div
       ref={viewShellRef}
-      className={isFullscreen ? 'vu-pro-fullscreen stack' : 'stack'}
+      className={isFullscreen ? 'vu-pro-fullscreen stack' : 'stack vu-mobile'}
     >
       <style>{`
         .vu-pro-fullscreen {
@@ -569,7 +569,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
       `}</style>
 
       <section
-        className={isFullscreen ? 'panel stack vu-pro-fullscreen-inner' : 'panel stack'}
+        className={isFullscreen ? 'panel stack vu-pro-fullscreen-inner' : 'panel stack vu-section'}
       >
         {/* Header Bar */}
         {isFullscreen ? (
@@ -613,8 +613,8 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
             </button>
           </div>
         ) : (
-          <div className="panel-header" style={{ marginBottom: 0 }}>
-            <div style={{ minWidth: 0 }}>
+          <div className="panel-header vu-head" style={{ marginBottom: 0 }}>
+            <div className="vu-head-text" style={{ minWidth: 0 }}>
               <span
                 className="mono"
                 style={{
@@ -628,7 +628,6 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
               >
                 ANDREA DSP™ · VOCAL UNSTABILITY METER
               </span>
-              <h2 className="panel-title">VU Meter Analogico &amp; LED</h2>
               <p className="panel-subtitle">
                 Monitoraggio livello relativo · {VU_PHRASES.length} cue vocali locali
               </p>
@@ -652,7 +651,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
                 title="Modalità schermo intero per call"
               >
                 <Maximize2 size={14} aria-hidden="true" />
-                <span>Schermo Intero</span>
+                <span className="vu-fs-label">Schermo Intero</span>
               </button>
             </div>
           </div>
@@ -667,6 +666,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
           isClipping={metrics.isClipping}
           isSimulation={status === 'simulation'}
           historyDb={historyDb}
+          fill={!isFullscreen}
         />
 
         {/* Telemetry Bar (INPUT RMS · PEAK HOLD · SYSTEM STATE) */}
@@ -695,7 +695,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
 
         {/* 5-Level Escalation Indicator */}
         <div className="stack" style={{ gap: 5 }}>
-          <div className="row-between">
+          <div className="row-between vu-esc-head">
             <span className="vu-pro-tel-kicker">Escalation DSP (5 Livelli)</span>
             <span className="mono muted" style={{ fontSize: '0.68rem' }}>
               Soglia {config.thresholdDb.toFixed(1)} dBFS · Base {config.baselineDb.toFixed(1)} dBFS
@@ -792,7 +792,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
 
           <div className="row-between" style={{ position: 'relative', zIndex: 1 }}>
             <span
-              className="mono"
+              className="mono vu-int-kicker"
               style={{
                 fontSize: '0.7rem',
                 fontWeight: 800,
@@ -1021,7 +1021,7 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
               <span className="row" style={{ gap: 8 }}>
                 <SlidersHorizontal size={15} style={{ color: '#D4AF37' }} aria-hidden="true" />
                 <span>
-                  Parametri DSP Avanzati (Soglia {config.thresholdDb.toFixed(0)} dBFS)
+                  Parametri DSP<span className="vu-acc-long"> Avanzati (Soglia {config.thresholdDb.toFixed(0)} dBFS)</span>
                 </span>
               </span>
               {showParams ? (
@@ -1107,7 +1107,16 @@ export function VuMeterView({ onNavigate }: VuMeterViewProps) {
         )}
 
         {/* Privacy & Relative dBFS Disclaimer + Emergency Zen Cooling Shortcut */}
-        <div className="row-between" style={{ paddingTop: 2 }}>
+        {!isFullscreen && (
+          <details className="vu-info-mobile">
+            <summary>Info</summary>
+            <p>
+              ANDREA DSP™ · VOCAL UNSTABILITY METER. Monitoraggio livello relativo · {VU_PHRASES.length} cue vocali locali.
+              100% locale · dBFS relativi (nessun audio in rete) — misura il livello microfonico relativo, non emozioni o rabbia.
+            </p>
+          </details>
+        )}
+        <div className="row-between vu-disclaimer" style={{ paddingTop: 2 }}>
           <span className="mono muted" style={{ fontSize: '0.7rem', lineHeight: 1.4 }}>
             100% locale · dBFS relativi (nessun audio in rete) — misura il livello microfonico relativo, non emozioni o rabbia.
           </span>

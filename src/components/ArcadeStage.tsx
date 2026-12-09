@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import {
   Gamepad2,
+  HelpCircle,
   Maximize2,
   Minimize2,
   Pause,
@@ -11,6 +12,35 @@ import {
   X,
 } from 'lucide-react';
 import { useGamepadConnected } from '../hooks/useGamepad';
+
+/*
+ * ArcadeStage layout contract (mobile first, portrait 360x640 / 390x664, no page scroll).
+ *
+ * Page shell: BrainResetView renders `.game-view` with
+ *   min-height: calc(100dvh - var(--top-header-h) - var(--page-header-h) - paddings)   (theme.css)
+ * ArcadeStage is a flex column that fills it:
+ *   [toolbar]   one row: `hudTop` (flex 1, min-width 0) + icon-only buttons (info, pause, restart, fullscreen)
+ *   [canvas]    `children`: flex 1 1 auto, min-height 0, overflow hidden. Takes ALL the remaining height
+ *               (a child with `flex: 1 1 0; min-height: 0` adds nothing to the natural height, so it fills).
+ *   [controls]  `overlayControls`: bottom slot, natural height (knobs, d-pad, buttons).
+ * The stage shows no title and no long text: the page header has the game name; `subtitle` and
+ * `tutorialHint` are shown once in a dismissible overlay over the canvas ("?" button reopens it).
+ *
+ * A game MUST:
+ *  - render ONE root element as the child, with `flex: 1 1 0; min-height: 0; width: 100%`;
+ *    never `height: Npx` or `minHeight` above ~120px on the root or on the canvas box.
+ *  - keep `hudTop` to ONE line (about 150px wide at 360px with 4 icon buttons): short chips, no wrap.
+ *  - keep `overlayControls` as short as possible (it is subtracted from the canvas height); no hint
+ *    text there, put hints in `tutorialHint`.
+ *  - size the canvas from its container: canvas `position: absolute; inset: 0; width/height: 100%`
+ *    inside a `position: relative; flex: 1; min-height: 0; overflow: hidden` box, and read
+ *    clientWidth/clientHeight of that BOX with a ResizeObserver (observe the box, never the canvas).
+ *    Do NOT write back to the container size (no style.height / minHeight from the measured size, no
+ *    canvas in normal flow): that created the infinite growth loop fixed in commit 3627d0f.
+ *    Set only the canvas backing store (canvas.width/height) from the measured size.
+ *  - keep gameplay overlays (pause, level end) `position: absolute; inset: 0` inside the box.
+ * Fullscreen (native or CSS fallback) renders children full-bleed; toolbar and controls float on top.
+ */
 
 export interface ArcadeStageProps {
   title: string;
@@ -54,23 +84,22 @@ const SERIF_DISPLAY_FONT =
 const COMPACT_ACTION_BTN_STYLE: CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
-  gap: 5,
-  padding: '6px 11px',
-  borderRadius: 999,
+  justifyContent: 'center',
+  width: 40,
+  height: 40,
+  padding: 0,
+  borderRadius: 12,
   border: '1px solid rgba(212, 175, 55, 0.42)',
   background:
     'linear-gradient(180deg, rgba(28, 41, 61, 0.88) 0%, rgba(11, 18, 32, 0.94) 100%)',
   color: '#E2E8F0',
-  fontSize: '0.75rem',
-  fontWeight: 700,
-  letterSpacing: '0.03em',
-  lineHeight: 1.1,
   boxShadow:
     '0 4px 12px rgba(2, 6, 14, 0.48), inset 0 1px 0 rgba(246, 226, 156, 0.2), inset 0 -1px 0 rgba(0, 230, 255, 0.08)',
   backdropFilter: 'blur(12px)',
   WebkitBackdropFilter: 'blur(12px)',
   cursor: 'pointer',
   touchAction: 'manipulation',
+  flexShrink: 0,
 };
 
 function getNativeFullscreenElement(): Element | null {
@@ -96,7 +125,7 @@ export function ArcadeStage({
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(false);
   const [isCssFullscreen, setIsCssFullscreen] = useState<boolean>(false);
-  const [hintDismissed, setHintDismissed] = useState<boolean>(false);
+  const [infoOpen, setInfoOpen] = useState<boolean>(false);
   const gamepadConnected = useGamepadConnected();
 
   const isFullscreen = isNativeFullscreen || isCssFullscreen;
@@ -289,22 +318,29 @@ export function ArcadeStage({
     };
   }, [exitFullscreen]);
 
-  // Reset & auto-dismiss tutorial hint pill.
+  // Auto-open the description overlay once per game instance (the first time there is text);
+  // later hint/subtitle changes do not reopen it. "?" reopens it with the current text.
+  const hasInfo = Boolean(tutorialHint || subtitle);
+  const infoAutoOpenedRef = useRef<boolean>(false);
   useEffect(() => {
-    setHintDismissed(false);
-    if (!tutorialHint) {
+    if (hasInfo && !infoAutoOpenedRef.current) {
+      infoAutoOpenedRef.current = true;
+      setInfoOpen(true);
+    }
+  }, [hasInfo]);
+
+  // Any time the overlay is open it dismisses itself after the timeout.
+  useEffect(() => {
+    if (!infoOpen) {
       return undefined;
     }
     const timerId = window.setTimeout(() => {
-      setHintDismissed(true);
+      setInfoOpen(false);
     }, TUTORIAL_AUTO_DISMISS_MS);
-
     return () => {
       window.clearTimeout(timerId);
     };
-  }, [tutorialHint]);
-
-  const showTutorialPill = Boolean(tutorialHint) && !hintDismissed;
+  }, [infoOpen]);
 
   const fullscreenContainerStyle: CSSProperties = isFullscreen
     ? {
@@ -324,10 +360,12 @@ export function ArcadeStage({
         position: 'relative',
         display: 'flex',
         flexDirection: 'column',
-        gap: 10,
+        gap: 6,
         width: '100%',
-        padding: '12px 12px 13px',
-        borderRadius: 18,
+        flex: '1 1 auto',
+        minHeight: 0,
+        padding: 6,
+        borderRadius: 14,
         border: '1.5px solid rgba(212, 175, 55, 0.5)',
         background:
           'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.016) 0px, rgba(255, 255, 255, 0.016) 1px, transparent 1px, transparent 4px), radial-gradient(circle at 18% 0%, rgba(0, 230, 255, 0.1) 0%, transparent 45%), radial-gradient(circle at 86% 6%, rgba(212, 175, 55, 0.1) 0%, transparent 42%), linear-gradient(162deg, #1E2C40 0%, #101A2B 48%, #09101C 100%)',
@@ -342,11 +380,22 @@ export function ArcadeStage({
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 6,
-        flexWrap: 'wrap',
+        gap: 4,
+        flexShrink: 0,
         justifyContent: 'flex-end',
       }}
     >
+      {hasInfo && (
+        <button
+          type="button"
+          onClick={() => setInfoOpen((prev) => !prev)}
+          aria-label="Mostra istruzioni"
+          aria-pressed={infoOpen}
+          style={{ ...COMPACT_ACTION_BTN_STYLE, color: '#F6E29C' }}
+        >
+          <HelpCircle size={19} aria-hidden="true" />
+        </button>
+      )}
       {gamepadConnected && (
         <span
           title="Gamepad rilevato"
@@ -354,7 +403,7 @@ export function ArcadeStage({
             display: 'inline-flex',
             alignItems: 'center',
             gap: 4,
-            padding: '5px 9px',
+            padding: '5px 7px',
             borderRadius: 999,
             border: '1px solid rgba(0, 230, 255, 0.5)',
             background:
@@ -368,7 +417,6 @@ export function ArcadeStage({
           }}
         >
           <Gamepad2 size={13} aria-hidden="true" />
-          <span>PAD</span>
         </span>
       )}
 
@@ -386,11 +434,10 @@ export function ArcadeStage({
           }}
         >
           {paused ? (
-            <Play size={13} aria-hidden="true" />
+            <Play size={19} aria-hidden="true" />
           ) : (
-            <Pause size={13} aria-hidden="true" />
+            <Pause size={19} aria-hidden="true" />
           )}
-          <span>{paused ? 'Riprendi' : 'Pausa'}</span>
         </button>
       )}
 
@@ -401,8 +448,7 @@ export function ArcadeStage({
           aria-label="Riavvia partita"
           style={COMPACT_ACTION_BTN_STYLE}
         >
-          <RotateCcw size={13} aria-hidden="true" />
-          <span>Riavvia</span>
+          <RotateCcw size={19} aria-hidden="true" />
         </button>
       )}
 
@@ -419,51 +465,48 @@ export function ArcadeStage({
         }}
       >
         {fullscreenMode ? (
-          <>
-            <Minimize2 size={13} aria-hidden="true" />
-            <span>Esci</span>
-          </>
+          <Minimize2 size={19} aria-hidden="true" />
         ) : (
-          <>
-            <Maximize2 size={13} aria-hidden="true" />
-            <span>Schermo Intero</span>
-          </>
+          <Maximize2 size={19} aria-hidden="true" />
         )}
       </button>
     </div>
   );
 
-  const tutorialPill = showTutorialPill ? (
+  const infoOverlay = infoOpen && hasInfo ? (
     <button
       type="button"
-      onClick={() => setHintDismissed(true)}
-      aria-label="Chiudi suggerimento comandi"
+      onClick={() => setInfoOpen(false)}
+      aria-label="Chiudi istruzioni"
       style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 7,
-        maxWidth: 'min(92vw, 520px)',
-        padding: '6px 13px',
-        borderRadius: 999,
+        position: 'absolute',
+        left: 8,
+        right: 8,
+        top: 8,
+        zIndex: 15,
+        display: 'flex',
+        alignItems: 'flex-start',
+        gap: 8,
+        padding: '8px 10px',
+        borderRadius: 12,
         border: '1px solid rgba(0, 230, 255, 0.46)',
-        background:
-          'linear-gradient(180deg, rgba(20, 34, 54, 0.9) 0%, rgba(9, 16, 29, 0.94) 100%)',
+        background: 'linear-gradient(180deg, rgba(20, 34, 54, 0.94) 0%, rgba(9, 16, 29, 0.96) 100%)',
         color: '#E2E8F0',
         fontSize: '0.75rem',
         fontWeight: 600,
-        lineHeight: 1.25,
-        boxShadow:
-          '0 10px 28px rgba(2, 6, 14, 0.62), 0 0 16px rgba(0, 230, 255, 0.14), inset 0 1px 0 rgba(226, 250, 255, 0.2)',
-        backdropFilter: 'blur(14px)',
-        WebkitBackdropFilter: 'blur(14px)',
+        lineHeight: 1.3,
+        boxShadow: '0 10px 28px rgba(2, 6, 14, 0.62), 0 0 16px rgba(0, 230, 255, 0.14)',
         cursor: 'pointer',
         pointerEvents: 'auto',
         textAlign: 'left',
       }}
     >
-      <Sparkles size={13} color="#00E6FF" style={{ flexShrink: 0 }} aria-hidden="true" />
-      <span>{tutorialHint}</span>
-      <X size={13} color="#94A3B8" style={{ flexShrink: 0 }} aria-hidden="true" />
+      <Sparkles size={14} color="#00E6FF" style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
+      <span style={{ flex: 1, minWidth: 0, maxHeight: '5.3em', overflowY: 'auto' }}>
+        {subtitle && <span style={{ display: 'block', color: '#F6E29C' }}>{subtitle}</span>}
+        {tutorialHint && <span style={{ display: 'block' }}>{tutorialHint}</span>}
+      </span>
+      <X size={14} color="#94A3B8" style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
     </button>
   ) : null;
 
@@ -563,8 +606,9 @@ export function ArcadeStage({
             </div>
           </div>
 
-          {tutorialPill}
         </div>
+
+        {infoOverlay}
 
         {/* Floating Bottom Overlay Controls (non-blocking container, interactive controls) */}
         {overlayControls && (
@@ -602,88 +646,39 @@ export function ArcadeStage({
 
   return (
     <div ref={stageRef} className="arcade-stage" style={fullscreenContainerStyle}>
-      {/* Engraved Collector-Card Header Bar */}
+      {/* Toolbar: one row, HUD left, icon buttons right */}
       <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexWrap: 'wrap',
-          padding: '2px 2px 0',
-        }}
+        className="arcade-toolbar"
+        style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: 0 }}
       >
-        <div style={{ minWidth: 0, flex: '1 1 200px' }}>
-          <div
-            style={{
-              fontFamily: SERIF_DISPLAY_FONT,
-              fontSize: '1.05rem',
-              fontWeight: 800,
-              color: '#F6E29C',
-              letterSpacing: '0.11em',
-              textTransform: 'uppercase',
-              lineHeight: 1.18,
-              textShadow:
-                '0 1px 0 rgba(2, 6, 14, 0.92), 0 0 14px rgba(212, 175, 55, 0.26)',
-            }}
-          >
-            {title}
-          </div>
-          {subtitle && (
-            <div
-              style={{
-                fontSize: '0.77rem',
-                color: '#CBD5E1',
-                opacity: 0.82,
-                letterSpacing: '0.015em',
-                marginTop: 3,
-              }}
-            >
-              {subtitle}
-            </div>
-          )}
-        </div>
-
+        <div style={{ flex: '1 1 0', minWidth: 0 }}>{hudTop}</div>
         {renderActionButtons(false)}
       </div>
 
-      {/* Metallic Champagne-Gold & Chrome Hairline Divider */}
+      {/* Canvas slot: takes all the remaining height */}
       <div
-        aria-hidden="true"
-        style={{
-          width: '100%',
-          height: 1,
-          background:
-            'linear-gradient(90deg, transparent 0%, rgba(212, 175, 55, 0.56) 20%, rgba(226, 232, 240, 0.45) 50%, rgba(0, 230, 255, 0.46) 80%, transparent 100%)',
-          boxShadow: '0 1px 0 rgba(2, 6, 14, 0.65)',
-        }}
-      />
-
-      {hudTop && <div style={{ width: '100%' }}>{hudTop}</div>}
-
-      {tutorialPill && (
-        <div style={{ display: 'flex', justifyContent: 'center' }}>{tutorialPill}</div>
-      )}
-
-      {/* Game Canvas/WebGL Viewport */}
-      <div
+        className="arcade-canvas-slot"
         style={{
           position: 'relative',
           width: '100%',
           flex: '1 1 auto',
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
           overflow: 'hidden',
-          borderRadius: 14,
+          borderRadius: 12,
           boxShadow:
             '0 10px 26px rgba(2, 6, 14, 0.56), inset 0 0 0 1px rgba(203, 213, 225, 0.12)',
           ...STAGE_GUARD_STYLE,
         }}
       >
         {children}
+        {infoOverlay}
       </div>
 
-      {/* Inline / Ergonomic Controls Slot */}
+      {/* Controls slot (bottom, natural height) */}
       {overlayControls && (
-        <div style={{ width: '100%', pointerEvents: 'auto' }}>{overlayControls}</div>
+        <div style={{ width: '100%', flexShrink: 0, pointerEvents: 'auto' }}>{overlayControls}</div>
       )}
     </div>
   );

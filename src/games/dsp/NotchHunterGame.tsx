@@ -355,8 +355,8 @@ export function NotchHunterGame() {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const width = Math.max(260, Math.floor(el.clientWidth));
-      const height = Math.max(200, Math.floor(el.clientHeight));
+      const width = Math.max(200, Math.floor(el.clientWidth));
+      const height = Math.max(100, Math.floor(el.clientHeight));
       sizeRef.current = { width, height };
     };
     updateSize();
@@ -1362,74 +1362,29 @@ export function NotchHunterGame() {
 
   const headroomTone =
     headroomPct > 55 ? 'var(--level-1)' : headroomPct > 25 ? 'var(--amber-bright)' : 'var(--danger)';
-  const levelProgressPct = clamp((clearedInLevel / levelDef.totalToClear) * 100, 0, 100);
-
   const hudTop = (
     <div
+      className="mono"
       style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
         gap: 8,
-        flexWrap: 'wrap',
-        width: '100%',
-        padding: '6px 10px',
+        height: 40,
+        padding: '0 8px',
         borderRadius: 12,
-        background:
-          'linear-gradient(180deg, rgba(24, 38, 56, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.72rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(24, 38, 56, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
         border: '1px solid rgba(203, 213, 225, 0.34)',
-        boxShadow:
-          '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.2), inset 0 -1px 0 rgba(0, 230, 255, 0.16)',
-        backdropFilter: 'blur(12px)',
       }}
+      title={`LV ${levelNum}/${LEVELS.length} · ${clearedInLevel}/${levelDef.totalToClear} fischi · ${formatHz(notchHz)} · ${activePeakCount} attivi`}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-cyan mono" style={{ fontSize: '0.72rem' }}>
-          LV {levelNum}/{LEVELS.length} · {clearedInLevel}/{levelDef.totalToClear} FISCHI
-        </span>
-        <span className="badge badge-amber mono" style={{ fontSize: '0.72rem' }}>
-          SCORE {score}
-        </span>
-        <span className="badge mono" style={{ fontSize: '0.72rem', color: headroomTone }}>
-          HEADROOM {headroomPct}%
-        </span>
-        <span className="badge badge-cyan mono" style={{ fontSize: '0.72rem' }}>
-          {formatHz(notchHz)} · {activePeakCount} ATTIVI
-        </span>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div
-          style={{
-            width: 52,
-            height: 6,
-            borderRadius: 999,
-            background: 'rgba(15, 23, 42, 0.9)',
-            overflow: 'hidden',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-          }}
-          aria-hidden="true"
-        >
-          <div
-            style={{
-              width: `${levelProgressPct}%`,
-              height: '100%',
-              background: 'linear-gradient(90deg, #00E6FF, #D4AF37)',
-            }}
-          />
-        </div>
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva musica e SFX"
-          style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-        >
-          {audioActive ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          <span>{globalMuted ? 'MUTO' : 'AUDIO'}</span>
-        </button>
-      </div>
+      <span style={{ color: '#A5F3FC' }}>LV{levelNum} {clearedInLevel}/{levelDef.totalToClear}</span>
+      <span style={{ color: '#FCD34D' }}>{score}</span>
+      <span style={{ color: headroomTone }}>HR{headroomPct}%</span>
     </div>
   );
 
@@ -1438,9 +1393,9 @@ export function NotchHunterGame() {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
-        padding: '10px 12px',
-        borderRadius: 14,
+        gap: 4,
+        padding: '6px 8px',
+        borderRadius: 12,
         background:
           'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 1px, transparent 1px, transparent 4px), linear-gradient(180deg, rgba(30, 44, 62, 0.96) 0%, rgba(11, 18, 32, 0.98) 100%)',
         border: '1.5px solid rgba(203, 213, 225, 0.38)',
@@ -1452,9 +1407,9 @@ export function NotchHunterGame() {
         style={{
           display: 'grid',
           gridTemplateColumns: levelDef.roomStorm
-            ? 'auto minmax(0, 1fr) minmax(92px, auto)'
+            ? 'auto minmax(0, 1fr) minmax(76px, auto)'
             : 'auto minmax(0, 1fr)',
-          gap: 10,
+          gap: 8,
           alignItems: 'center',
         }}
       >
@@ -1466,7 +1421,7 @@ export function NotchHunterGame() {
           step={0.5}
           defaultValue={7.5}
           accent="gold"
-          size={62}
+          size={52}
           formatValue={(v) => `Q ${v.toFixed(1)}`}
           onChange={(next) => setQFactor(next)}
         />
@@ -1478,7 +1433,7 @@ export function NotchHunterGame() {
           className="mono"
           style={{
             height: '100%',
-            minHeight: 88,
+            minHeight: 72,
             borderRadius: 12,
             border: '2px solid rgba(212, 175, 55, 0.85)',
             background:
@@ -1513,7 +1468,7 @@ export function NotchHunterGame() {
             className="mono"
             style={{
               height: '100%',
-              minHeight: 88,
+              minHeight: 72,
               padding: '8px 12px',
               borderRadius: 12,
               border:
@@ -1556,7 +1511,19 @@ export function NotchHunterGame() {
         }}
       >
         <ShieldCheck size={14} style={{ flexShrink: 0 }} />
-        <span>{statusMsg}</span>
+        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {statusMsg}
+        </span>
+        <button
+          type="button"
+          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
+          onClick={() => setLocalAudioOn((prev) => !prev)}
+          aria-pressed={audioActive}
+          aria-label="Attiva o disattiva musica e SFX"
+          style={{ minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', flexShrink: 0 }}
+        >
+          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </button>
       </div>
     </div>
   );
@@ -1564,7 +1531,7 @@ export function NotchHunterGame() {
   return (
     <ArcadeStage
       title="Notch Hunter"
-      subtitle={`Analizzatore Spettrale Pro-Q · ${levelDef.subtitle}`}
+      subtitle={`Pro-Q · Noise suppression 200 Hz–8 kHz · ${levelDef.subtitle}`}
       tutorialHint="Tocca o trascina la maniglia oro sullo spettro per centrare i picchi rossi, regola Q-Factor e premi ZAP!"
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
@@ -1576,10 +1543,10 @@ export function NotchHunterGame() {
         style={{
           position: 'relative',
           width: '100%',
-          height: '100%',
-          minHeight: 242,
-          padding: 9,
-          borderRadius: 14,
+          flex: '1 1 0',
+          minHeight: 0,
+          padding: 6,
+          borderRadius: 12,
           background:
             'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0px, rgba(255, 255, 255, 0.02) 1px, transparent 1px, transparent 3px), linear-gradient(150deg, #33465D 0%, #192638 48%, #0A111D 100%)',
           border: '1.5px solid rgba(203, 213, 225, 0.46)',
@@ -1591,42 +1558,12 @@ export function NotchHunterGame() {
         }}
       >
         <div
-          className="mono"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: '0.65rem',
-            fontWeight: 800,
-            letterSpacing: '0.07em',
-            color: '#CBD5E1',
-            padding: '0 6px 5px',
-            borderBottom: '1px solid rgba(0, 230, 255, 0.22)',
-            marginBottom: 6,
-          }}
-        >
-          <span
-            style={{
-              fontFamily: "'Cinzel', 'Didot', Georgia, serif",
-              color: '#E2E8F0',
-              letterSpacing: '0.1em',
-              textShadow: '0 0 10px rgba(0, 230, 255, 0.28)',
-            }}
-          >
-            PRO-Q · NOISE SUPPRESSION
-          </span>
-          <span style={{ color: '#F6E29C' }}>
-            200 Hz – 8 kHz · Q{qFactor.toFixed(1)}
-          </span>
-        </div>
-
-        <div
           ref={containerRef}
           style={{
             position: 'relative',
-            flex: '1 1 auto',
+            flex: '1 1 0',
             width: '100%',
-            minHeight: 208,
+            minHeight: 0,
             borderRadius: 10,
             background: '#050811',
             border: '1.5px solid rgba(0, 230, 255, 0.34)',

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App';
 import './styles/theme.css';
+import './styles/mobile-views.css';
 import { logger } from './utils/logger';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {

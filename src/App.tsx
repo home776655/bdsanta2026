@@ -1,11 +1,13 @@
+import { ArrowLeft } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { NavShell } from './components/NavShell';
+import { PageHeader } from './components/PageHeader';
 import type { AppRoute } from './types';
 import { parseRoute, syncRouteToHistory } from './utils/deepLink';
-import { BrainResetView } from './views/BrainResetView';
+import { BrainResetView, getBrainResetGameTitle } from './views/BrainResetView';
 import { HomeView } from './views/HomeView';
 import { VuMeterView } from './views/VuMeterView';
-import { ZenView } from './views/ZenView';
+import { ZenView, getZenSessionTitle } from './views/ZenView';
 
 const SmorzaUseiView = lazy(() =>
   import('./views/SmorzaUseiView').then((m) => ({ default: m.SmorzaUseiView })),
@@ -82,7 +84,7 @@ export function App() {
             </div>
           }
         >
-          <SmorzaUseiView onBack={() => handleNavigate({ view: 'home' })} />
+          <SmorzaUseiView />
         </Suspense>
       );
     }
@@ -95,15 +97,50 @@ export function App() {
             </div>
           }
         >
-          <TimeEstimatorView onBack={() => handleNavigate({ view: 'home' })} />
+          <TimeEstimatorView />
         </Suspense>
       );
     }
     return <VuMeterView onNavigate={handleNavigate} />;
   };
 
+  const pageTitle = (): string => {
+    switch (route.view) {
+      case 'zen':
+        return getZenSessionTitle(route.session) ?? 'Zen';
+      case 'reset':
+        return getBrainResetGameTitle(route.game) ?? 'Brain Reset';
+      case 'smorza':
+        return 'Smorza Usei Compressor™';
+      case 'estimator':
+        return 'BdSound Time Estimator™';
+      default:
+        return 'VU Meter';
+    }
+  };
+
+  const headerRight =
+    route.view === 'reset' && getBrainResetGameTitle(route.game) ? (
+      <button
+        type="button"
+        className="page-header-games"
+        onClick={() => handleGameChange(undefined)}
+        aria-label="Torna all'elenco dei giochi"
+      >
+        <ArrowLeft size={16} aria-hidden="true" />
+        <span>Giochi</span>
+      </button>
+    ) : undefined;
+
   return (
-    <NavShell activeView={route.view} onNavigate={handleNavigate}>
+    <NavShell onNavigate={handleNavigate}>
+      {route.view !== 'home' && (
+        <PageHeader
+          title={pageTitle()}
+          onHome={() => handleNavigate({ view: 'home' })}
+          right={headerRight}
+        />
+      )}
       {renderActiveView()}
     </NavShell>
   );

@@ -1,0 +1,203 @@
+/* Mobile-first compact layout for the single-screen views (loaded after theme.css). */
+
+/* ---- Home ---- */
+.home-hero-title-compact { font-size: 1.1rem; margin-top: 1px; }
+.home-hero-sub-compact { font-size: 0.78rem; }
+@media (max-width: 767px) {
+  .home-stack { gap: 8px !important; }
+  .home-hero-content-compact { padding: 8px 12px 8px; gap: 3px; }
+  .home-hero-eyebrow { font-size: 0.56rem; letter-spacing: 0.1em; }
+  .home-hero-wave-compact { display: none; }
+  .home-hero-sub-compact { font-size: 0.74rem; line-height: 1.25; }
+  .home-tiles-grid { gap: 8px; }
+  .home-tile-card { aspect-ratio: 7 / 5; border-radius: 13px; padding: 2px; }
+  .home-tile-content { padding: 7px 8px; }
+  .home-tile-icon { width: 24px; height: 24px; border-radius: 8px; }
+  .home-tile-title-row svg { display: none; }
+  .home-tile-title { font-size: 0.74rem; letter-spacing: 0.03em; white-space: normal; line-height: 1.12; }
+  .home-tile-sub { font-size: 0.62rem; }
+  .home-tile-bottom .collector-divider { display: none; }
+  .home-footnote { display: none; }
+}
+
+/* Height of header + page header + main paddings; single-screen views use the rest. */
+:root { --chrome-h: 123px; }
+.vu-info-mobile { display: none; }
+
+/* ---- VU Meter (one screen) ---- */
+@media (max-width: 640px) {
+  .vu-mobile { gap: 0; }
+  .vu-mobile .vu-section {
+    height: calc(100dvh - var(--chrome-h));
+    padding: 8px;
+    gap: 6px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .vu-mobile .vu-section > * { flex: 0 0 auto; }
+  .vu-mobile .vu-head-text { display: none; }
+  .vu-mobile .vu-head { justify-content: space-between; }
+  .vu-mobile .vu-head .btn { min-height: 34px !important; padding: 4px 12px !important; }
+  .vu-mobile .vu-head > .row { width: 100%; justify-content: space-between; }
+  .vu-mobile .vu-section > .vu-canvas-fill { flex: 1 1 0; min-height: 150px; padding: 4px; }
+  .vu-canvas-fill { position: relative; }
+  .vu-canvas-fill .vu-canvas { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); }
+  .vu-mobile .vu-pro-telemetry { grid-template-columns: 1fr 1fr; padding: 4px 10px; gap: 6px; }
+  .vu-mobile .vu-pro-tel-cell { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
+  .vu-mobile .vu-pro-tel-val { font-size: 1.05rem; }
+  .vu-mobile .vu-pro-tel-state, .vu-mobile .vu-pro-tel-unit, .vu-mobile .vu-fs-label, .vu-mobile .vu-int-kicker, .vu-mobile .vu-acc-long { display: none; }
+  .vu-mobile .vu-esc-head { display: none; }
+  .vu-mobile .vu-pro-esc-seg { padding: 3px 2px; gap: 2px; }
+  .vu-mobile .vu-pro-esc-led { width: 70%; height: 3px; }
+  .vu-mobile .vu-pro-esc-name { display: none; }
+  .vu-mobile .vu-pro-intervention { padding: 6px 10px; gap: 4px !important; }
+  .vu-mobile .vu-pro-intervention p {
+    font-size: 0.8rem !important; line-height: 1.3 !important;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .vu-mobile .vu-actions-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+  .vu-mobile .vu-actions-grid .btn { min-height: 38px; padding: 4px 2px; font-size: 0.72rem; gap: 3px; }
+  .vu-mobile .accordion-btn { padding: 6px 10px; min-height: 36px; font-size: 0.76rem; }
+  .vu-mobile .vu-disclaimer > span { display: none; }
+  .vu-mobile .vu-disclaimer { padding-top: 0 !important; }
+  .vu-mobile .vu-info-mobile { display: block; font-size: 0.7rem; color: #94A3B8; }
+  .vu-mobile .vu-info-mobile summary { cursor: pointer; padding: 2px 0; }
+  .vu-mobile .vu-info-mobile p { margin: 4px 0 0; line-height: 1.35; }
+}
+
+/* ---- Lists: Zen selection + Brain Reset hub (compact 2-column cards) ---- */
+@media (max-width: 640px) {
+  .zen-select { padding: 8px; gap: 8px !important; }
+  .zen-select-sub, .zen-select .panel-header > div { display: none !important; }
+  .zen-select .panel-header { justify-content: flex-end; }
+  .zen-mode-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .zen-mode-grid .media-card-thumb { aspect-ratio: 9 / 4; }
+  .zen-mode-grid .media-card-body { padding: 6px 8px 8px; gap: 3px; }
+  .zen-mode-grid .media-card-body .collector-title { font-size: 0.76rem !important; white-space: normal !important; line-height: 1.15; }
+  .zen-mode-grid .media-card-thumb > div > span:first-child {
+    max-width: calc(100% - 44px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 0.54rem !important; padding: 2px 6px !important;
+  }
+  .zen-mode-grid .media-card-thumb > div { top: 6px !important; left: 6px !important; right: 6px !important; }
+  .zen-mode-grid .collector-divider,
+  .zen-mode-grid .collector-tagline,
+  .zen-mode-grid .zen-card-chips,
+  .zen-mode-grid .collector-footer { display: none; }
+  .zen-mode-grid .zen-card-sub {
+    font-size: 0.68rem !important; line-height: 1.25 !important;
+    display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden;
+  }
+
+  .reset-hub > .panel { padding: 8px; gap: 8px; }
+  .reset-hub-sub { display: none; }
+  .reset-hub .panel-header { justify-content: flex-end; }
+  .reset-hub .game-flagship-card .flagship-inner { display: flex; flex-direction: row; align-items: stretch; }
+  .reset-hub .game-flagship-card .list-cover { width: 44%; flex: 0 0 44%; aspect-ratio: auto !important; border-bottom: 0 !important; min-height: 84px; }
+  .reset-hub .flagship-text { padding: 8px 10px !important; justify-content: center; flex: 1; min-width: 0; }
+  .reset-hub .flagship-text .collector-title { font-size: 0.82rem !important; }
+  .reset-hub .flagship-text .collector-divider,
+  .reset-hub .flagship-text .collector-footer { display: none; }
+  .reset-hub .flagship-text .collector-tagline {
+    font-size: 0.68rem !important; margin: 0;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .reset-hub .game-grid-2 { gap: 8px; }
+  .reset-hub .game-card { min-height: 0; padding: 6px; }
+  .reset-hub .game-card .list-cover { aspect-ratio: 2 / 1 !important; }
+  .reset-hub .game-card .collector-divider,
+  .reset-hub .game-card .collector-footer { display: none; }
+  .reset-hub .game-card .collector-tagline { -webkit-line-clamp: 1 !important; font-size: 0.66rem !important; }
+  .reset-hub .row[role='tablist'] { gap: 5px; flex-wrap: nowrap; overflow-x: auto; }
+  .reset-hub .row[role='tablist'] .chip { min-height: 34px !important; padding: 4px 10px !important; flex-shrink: 0; }
+}
+@media (max-width: 640px) {
+  .reset-hub .game-card .list-cover { aspect-ratio: 5 / 2 !important; }
+  .reset-hub .game-card .collector-title { font-size: 0.72rem !important; letter-spacing: 0.03em; }
+  .reset-hub .game-card .list-cover > span { font-size: 0.5rem !important; padding: 1px 5px !important; }
+  .reset-hub .game-card .media-card-body, .reset-hub .game-card .card-frame-inner > div:last-child { padding: 5px 8px 6px !important; gap: 3px !important; }
+  .reset-hub .game-flagship-card .list-cover .cat-legendary { font-size: 0.5rem; padding: 2px 5px; }
+  .reset-hub .game-flagship-card .list-cover .row-between svg:last-child { display: none; }
+}
+
+/* ---- Zen session player (one screen) ---- */
+@media (max-width: 640px) {
+  .zen-session {
+    height: calc(100dvh - var(--chrome-h)) !important;
+    min-height: 0 !important;
+    padding: 4px 8px 8px !important;
+    gap: 4px !important;
+    justify-content: flex-start !important;
+  }
+  .zen-session > * { flex: 0 0 auto; }
+  .zen-session .zen-session-top { padding-bottom: 2px !important; }
+  .zen-session .zen-session-top button { min-height: 36px !important; }
+  .zen-session .zen-inner-title { display: none; }
+  .zen-session .zen-session-top { justify-content: space-between; }
+  .zen-session > .zen-stage { flex: 1 1 0; min-height: 0; overflow: hidden; padding: 0 !important; }
+  .zen-session .zen-whisper { min-height: 40px !important; padding: 0 4px !important; }
+  .zen-session .zen-whisper p { font-size: 0.8rem !important; line-height: 1.3 !important; }
+}
+
+/* ---- Smorza Usei (one screen) ---- */
+.page-header-slot { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.smorza-act-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: 10px; cursor: pointer; flex-shrink: 0;
+}
+@media (max-width: 640px) {
+  .smorza-root:not(.smorza-expanded) {
+    height: calc(100dvh - var(--chrome-h));
+    padding: 0 !important;
+    gap: 6px !important;
+  }
+  .smorza-root:not(.smorza-expanded) > .smorza-stage { flex: 1 1 0; height: auto !important; min-height: 0; }
+  .smorza-root:not(.smorza-expanded) > .smorza-controls {
+    flex: 0 0 auto; grid-template-columns: minmax(0, 0.6fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr) !important; gap: 6px !important;
+  }
+  .smorza-root:not(.smorza-expanded) .smorza-controls button { padding: 6px 4px !important; font-size: 0.8rem !important; min-width: 0; }
+  .smorza-root:not(.smorza-expanded) .smorza-controls button { min-height: 48px !important; }
+  .smorza-root:not(.smorza-expanded) .smorza-footer { display: none !important; }
+  .page-header-slot .smorza-act-btn { width: 34px; height: 34px; }
+  .page-header-title { font-size: 0.9rem; }
+}
+
+/* ---- Time Estimator (one screen) ---- */
+.page-header-slot .te-icon-btn { min-width: 34px; min-height: 34px; padding: 0 8px; }
+@media (max-width: 640px) {
+  .page-header-slot .te-icon-btn span { display: none; }
+  .app-main .te-page {
+    height: calc(100dvh - var(--chrome-h)); min-height: 0; padding: 0; display: flex; flex-direction: column;
+    border-radius: 14px; overflow: hidden;
+  }
+  .app-main .te-page .te-shell { flex: 1 1 0; min-height: 0; width: 100%; gap: 0; }
+  .te-page .te-chassis { flex: 1 1 0; min-height: 0; padding: 8px; gap: 6px; overflow-y: auto; border-radius: 14px; }
+  .te-page .te-screw, .te-page .te-bezel-header { display: none; }
+  .te-page .te-chassis > * { flex: 0 0 auto; }
+  .te-page .te-mode-pill { padding: 6px 4px; font-size: 0.72rem; min-height: 36px; }
+  .te-page .te-mode-pill svg { display: none; }
+  .te-page .te-mode-bar { padding: 3px; }
+
+  .te-page .te-task-section { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; }
+  .te-page .te-task-section > .te-section-head { display: contents; }
+  .te-page .te-task-section .te-section-label { display: none; }
+  .te-page .te-task-section .te-section-head > button { grid-column: 2; grid-row: 1; min-height: 40px; padding: 0 10px; }
+  .te-page .te-rand-label, .te-page .te-mic-label { display: none; }
+  .te-page .te-task-section .te-input-row { grid-column: 1; grid-row: 1; }
+  .te-page .te-task-section .te-input { min-height: 40px; padding: 6px 10px; font-size: 0.9rem; }
+  .te-page .te-mic-btn { min-height: 40px; min-width: 40px; padding: 0 10px; }
+  .te-page .te-task-section > .te-speech-error { grid-column: 1 / -1; }
+  .te-page .te-chips-row { grid-column: 1 / -1; flex-wrap: nowrap; overflow-x: auto; gap: 5px; padding-bottom: 2px; }
+  .te-page .te-chip { flex-shrink: 0; padding: 4px 9px; font-size: 0.74rem; white-space: nowrap; }
+  .te-page .te-task-section .te-select { grid-column: 1 / -1; min-height: 34px; padding: 4px 8px; font-size: 0.8rem; }
+
+  .te-page .te-stage-section { flex: 1 1 0 !important; min-height: 150px; gap: 4px; }
+  .te-page .te-stage-section .te-section-label { display: none; }
+  .te-page .te-stage-section .te-section-head { justify-content: center; }
+  .te-page .te-stage-frame, .te-page .te-stage-frame--wheel { flex: 1 1 0; height: auto; min-height: 100px; }
+  .te-page .te-stage-section .te-roll-btn { min-height: 42px; padding: 6px 12px; font-size: 0.9rem; }
+  .te-page .te-oled { padding: 8px 12px; gap: 4px; border-radius: 12px; }
+  .te-page .te-idle-hint { display: none; }
+  .te-page .te-idle-segments { font-size: 1.2rem; }
+  .te-page .te-oled-idle { padding: 0; gap: 0; }
+}

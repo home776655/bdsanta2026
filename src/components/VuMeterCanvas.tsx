@@ -10,6 +10,8 @@ export interface VuMeterCanvasProps {
   isSimulation: boolean;
   historyDb?: readonly number[];
   compact?: boolean;
+  /** Fill the parent height (flex child) instead of using a width based height. */
+  fill?: boolean;
 }
 
 const DB_MIN = DB_FLOOR;
@@ -83,7 +85,43 @@ function dbToDialAngle(db: number): number {
   return MIN_DIAL_ANGLE + norm * (MAX_DIAL_ANGLE - MIN_DIAL_ANGLE);
 }
 
-function computeCanvasHeight(width: number, compact: boolean): number {
+interface CanvasLayout {
+  dialH: number;
+  gapAfterDial: number;
+  ledH: number;
+  ledScaleH: number;
+  gapBeforeSpark: number;
+  sparkH: number;
+  total: number;
+}
+
+/** In fill mode the whole canvas height is given and the dial takes what the other parts leave. */
+function computeLayout(
+  width: number,
+  compact: boolean,
+  fillHeight: number | null,
+): CanvasLayout {
+  if (fillHeight !== null) {
+    const gapAfterDial = 6;
+    const ledH = 16;
+    const ledScaleH = 14;
+    const gapBeforeSpark = 4;
+    const sparkH = Math.max(24, Math.round(fillHeight * 0.11));
+    const bottomPad = 2;
+    const dialH = Math.max(
+      90,
+      fillHeight - (gapAfterDial + ledH + ledScaleH + gapBeforeSpark + sparkH + bottomPad),
+    );
+    return {
+      dialH,
+      gapAfterDial,
+      ledH,
+      ledScaleH,
+      gapBeforeSpark,
+      sparkH,
+      total: dialH + gapAfterDial + ledH + ledScaleH + gapBeforeSpark + sparkH + bottomPad,
+    };
+  }
   const dialH = compact
     ? Math.round(Math.max(162, Math.min(242, width * 0.44)))
     : Math.round(Math.max(198, Math.min(316, width * 0.52)));
@@ -93,7 +131,15 @@ function computeCanvasHeight(width: number, compact: boolean): number {
   const gapBeforeSpark = compact ? 8 : 10;
   const sparkH = compact ? 44 : 56;
   const bottomPad = 6;
-  return dialH + gapAfterDial + ledH + ledScaleH + gapBeforeSpark + sparkH + bottomPad;
+  return {
+    dialH,
+    gapAfterDial,
+    ledH,
+    ledScaleH,
+    gapBeforeSpark,
+    sparkH,
+    total: dialH + gapAfterDial + ledH + ledScaleH + gapBeforeSpark + sparkH + bottomPad,
+  };
 }
 
 function getLedBandColors(segMidDb: number): { active: string; dim: string; glow: string } {
@@ -201,13 +247,14 @@ export function VuMeterCanvas({
   isSimulation,
   historyDb,
   compact = false,
+  fill = false,
 }: VuMeterCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [size, setSize] = useState<{ width: number; height: number }>(() => ({
     width: 600,
-    height: computeCanvasHeight(600, compact),
+    height: computeLayout(600, compact, null).total,
   }));
 
   const latestPropsRef = useRef<{
@@ -219,6 +266,7 @@ export function VuMeterCanvas({
     isSimulation: boolean;
     historyDb?: readonly number[];
     compact: boolean;
+    fill: boolean;
   }>({
     smoothedDb,
     peakHoldDb,
@@ -228,6 +276,7 @@ export function VuMeterCanvas({
     isSimulation,
     historyDb,
     compact,
+    fill,
   });
 
   latestPropsRef.current = {
@@ -239,6 +288,7 @@ export function VuMeterCanvas({
     isSimulation,
     historyDb,
     compact,
+    fill,
   };
 
   const sizeRef = useRef(size);
@@ -263,7 +313,9 @@ export function VuMeterCanvas({
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       const nextWidth = Math.max(260, Math.floor(rect.width - 16));
-      const nextHeight = computeCanvasHeight(nextWidth, compact);
+      const nextHeight = fill
+        ? Math.max(120, Math.floor(rect.height - 16))
+        : computeLayout(nextWidth, compact, null).total;
       setSize((prev) =>
         prev.width === nextWidth && prev.height === nextHeight
           ? prev
@@ -287,7 +339,7 @@ export function VuMeterCanvas({
     return () => {
       observer.disconnect();
     };
-  }, [compact]);
+  }, [compact, fill]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -350,15 +402,8 @@ export function VuMeterCanvas({
 
       ctx.clearRect(0, 0, width, height);
 
-      const isCompact = props.compact;
-      const dialH = isCompact
-        ? Math.round(Math.max(162, Math.min(242, width * 0.44)))
-        : Math.round(Math.max(198, Math.min(316, width * 0.52)));
-      const gapAfterDial = isCompact ? 10 : 12;
-      const ledH = isCompact ? 24 : 30;
-      const ledScaleH = 18;
-      const gapBeforeSpark = isCompact ? 8 : 10;
-      const sparkH = isCompact ? 44 : 56;
+      const { dialH, gapAfterDial, ledH, ledScaleH, gapBeforeSpark, sparkH } =
+        computeLayout(width, props.compact, props.fill ? height : null);
 
       // =========================================================================
       // PART 1: Analog VU Instrument (Brushed Metal Bezel + Warm Illuminated Dial)
@@ -892,7 +937,7 @@ export function VuMeterCanvas({
   }, []);
 
   return (
-    <div ref={containerRef} className="vu-canvas-wrap">
+    <div ref={containerRef} className={fill ? 'vu-canvas-wrap vu-canvas-fill' : 'vu-canvas-wrap'}>
       <canvas
         ref={canvasRef}
         className="vu-canvas"

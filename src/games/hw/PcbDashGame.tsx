@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import {
-  CheckCircle2,
-  Cpu,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
   Music,
-  RotateCcw,
   Shield,
   Timer,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { VirtualJoypad } from '../../components/VirtualJoypad';
-import type { DPadDirection, JoypadState } from '../../components/VirtualJoypad';
+import type { DPadDirection } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
 
@@ -557,20 +558,6 @@ export function PcbDashGame() {
       s.dirQueue.push(dir);
     }
   }, []);
-
-  const handleJoypadChange = useCallback(
-    (state: JoypadState) => {
-      boostHeldRef.current = state.actionA;
-      const s = simRef.current;
-      if (!pausedRef.current && s.status === 'playing' && s.waitingStart) {
-        if (state.up) handleDirectionTap('up');
-        else if (state.down) handleDirectionTap('down');
-        else if (state.right) handleDirectionTap('right');
-        else if (state.left) handleDirectionTap('left');
-      }
-    },
-    [handleDirectionTap],
-  );
 
   const handlePressBoost = useCallback(() => {
     if (pausedRef.current) return;
@@ -1625,101 +1612,91 @@ export function PcbDashGame() {
   const activeBoard = BOARDS[hud.level - 1];
 
   const hudTop = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
-      <div className="row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-          <span
-            className="badge mono"
-            style={{
-              borderColor: activeBoard.theme.accentBadge,
-              color: activeBoard.theme.accentBadge,
-              background: 'rgba(11, 18, 32, 0.78)',
-            }}
-          >
-            <Cpu size={13} />
-            <span>
-              PCB {hud.level}/{MAX_LEVELS}
-            </span>
-          </span>
-          {hud.clkOutOpen ? (
-            <span className="badge badge-amber mono">CLK_OUT!</span>
-          ) : (
-            <span className="badge badge-cyan mono">
-              {hud.nextKind} ({hud.collected}/{TARGET_COMPONENTS})
-            </span>
-          )}
-          <span className="badge mono" style={{ color: '#F6E29C', background: 'rgba(11,18,32,0.75)' }}>
-            SCORE {hud.score}
-          </span>
-          {hud.slowLeft > 0 && (
-            <span className="badge badge-amber mono">
-              <Timer size={12} />
-              <span>SLOW {hud.slowLeft}s</span>
-            </span>
-          )}
-          {hud.hasShield && (
-            <span className="badge badge-cyan mono">
-              <Shield size={12} />
-              <span>SHIELD</span>
-            </span>
-          )}
-        </div>
+    <div
+      className="mono"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 7,
+        height: 40,
+        padding: '0 8px',
+        borderRadius: 12,
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.7rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'rgba(11, 18, 32, 0.85)',
+        border: `1px solid ${activeBoard.theme.accentBadge}`,
+      }}
+      title={`PCB ${hud.level}/${MAX_LEVELS} · ${hud.clkOutOpen ? 'CLK_OUT' : `${hud.nextKind} ${hud.collected}/${TARGET_COMPONENTS}`} · SCORE ${hud.score}`}
+    >
+      <span style={{ color: activeBoard.theme.accentBadge }}>P{hud.level}</span>
+      {hud.clkOutOpen ? (
+        <span style={{ color: '#FCD34D' }}>OUT!</span>
+      ) : (
+        <span style={{ color: '#A5F3FC' }}>
+          {hud.collected}/{TARGET_COMPONENTS}
+        </span>
+      )}
+      <span style={{ color: '#F6E29C' }}>{hud.score}</span>
+      {hud.slowLeft > 0 && <Timer size={12} color="#FCD34D" aria-label="Slow attivo" />}
+      {hud.hasShield && <Shield size={12} color="#67E8F9" aria-label="Shield attivo" />}
+    </div>
+  );
 
-        <div className="row" style={{ gap: 5 }}>
+  const ctlBtn: CSSProperties = {
+    minHeight: 44,
+    padding: 0,
+    justifyContent: 'center',
+    fontWeight: 800,
+    touchAction: 'none',
+  };
+
+  const overlayControls = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, padding: '4px 0 0' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr) 1.6fr', gap: 5 }}>
+        {(
+          [
+            ['left', ArrowLeft, 'Sinistra'],
+            ['up', ArrowUp, 'Su'],
+            ['down', ArrowDown, 'Giu'],
+            ['right', ArrowRight, 'Destra'],
+          ] as const
+        ).map(([dir, Icon, label]) => (
           <button
+            key={dir}
             type="button"
-            className={`btn mono ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={toggleMusic}
-            aria-pressed={musicOn}
-            style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.68rem', fontWeight: 800 }}
+            className="btn btn-secondary"
+            aria-label={label}
+            style={ctlBtn}
+            onPointerDown={() => handleDirectionTap(dir)}
           >
-            <Music size={12} />
-            <span>{musicOn ? 'ON' : 'OFF'}</span>
+            <Icon size={20} />
           </button>
-          <button
-            type="button"
-            className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-            onClick={() => setSfxOn((p) => !p)}
-            aria-pressed={sfxOn}
-            aria-label="Attiva o disattiva SFX"
-            style={{ minHeight: 30, padding: '3px 7px' }}
-          >
-            {sfxOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-          </button>
-          {hud.status === 'won' ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-              onClick={() =>
-                initBoard(hud.level >= MAX_LEVELS ? 1 : hud.level + 1, hud.level < MAX_LEVELS)
-              }
-            >
-              <CheckCircle2 size={13} />
-              <span>{hud.level >= MAX_LEVELS ? 'Rev.1' : `Scheda ${hud.level + 1}`}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.72rem' }}
-              onClick={() => initBoard(hud.level, false)}
-            >
-              <RotateCcw size={12} />
-              <span>Reset</span>
-            </button>
-          )}
-        </div>
+        ))}
+        <button
+          type="button"
+          className="btn btn-primary mono"
+          style={{ ...ctlBtn, fontSize: '0.78rem' }}
+          onPointerDown={() => {
+            boostHeldRef.current = true;
+            handlePressBoost();
+          }}
+          onPointerUp={() => {
+            boostHeldRef.current = false;
+          }}
+          onPointerLeave={() => {
+            boostHeldRef.current = false;
+          }}
+          onPointerCancel={() => {
+            boostHeldRef.current = false;
+          }}
+        >
+          BOOST
+        </button>
       </div>
-
-      {/* 5-Board Chromatic PCB Selector */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
-          gap: 4,
-        }}
-      >
+      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
         {BOARDS.map((b) => {
           const active = hud.level === b.level;
           return (
@@ -1729,20 +1706,44 @@ export function PcbDashGame() {
               onClick={() => initBoard(b.level, false)}
               className="mono"
               style={{
-                padding: '4px 2px',
+                flex: 1,
+                minWidth: 0,
+                height: 30,
+                padding: 0,
                 borderRadius: 7,
                 fontSize: '0.66rem',
                 fontWeight: 800,
+                whiteSpace: 'nowrap',
                 border: `1.5px solid ${active ? b.theme.accentBadge : 'rgba(148,163,184,0.22)'}`,
                 background: active ? 'rgba(15, 23, 42, 0.9)' : 'rgba(11, 18, 32, 0.65)',
                 color: active ? b.theme.accentBadge : '#94A3B8',
                 cursor: 'pointer',
               }}
             >
-              PCB.{b.level}
+              {b.level}
             </button>
           );
         })}
+        <button
+          type="button"
+          className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={toggleMusic}
+          aria-pressed={musicOn}
+          aria-label="Attiva o disattiva musica"
+          style={{ minHeight: 30, minWidth: 34, padding: 0, justifyContent: 'center' }}
+        >
+          <Music size={14} />
+        </button>
+        <button
+          type="button"
+          className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+          onClick={() => setSfxOn((p) => !p)}
+          aria-pressed={sfxOn}
+          aria-label="Attiva o disattiva SFX"
+          style={{ minHeight: 30, minWidth: 34, padding: 0, justifyContent: 'center' }}
+        >
+          {sfxOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+        </button>
       </div>
     </div>
   );
@@ -1750,37 +1751,24 @@ export function PcbDashGame() {
   return (
     <ArcadeStage
       title="PCB Dash · High-Speed Router"
-      subtitle={activeBoard.title}
+      subtitle={`${activeBoard.title} · PCB ${hud.level}/${MAX_LEVELS} · ${hud.nextKind} ${hud.collected}/${TARGET_COMPONENTS}`}
       tutorialHint="Swipe sul PCB, frecce o PAD per instradare il segnale · Raccogli 6 SMD poi raggiungi OUT"
       paused={paused}
       onTogglePause={handleTogglePause}
       onRestart={() => initBoard(hud.level, false)}
       preferLandscape
       hudTop={hudTop}
-      overlayControls={
-        <VirtualJoypad
-          mode="4way"
-          labelA="BOOST"
-          toneA="amber"
-          labelB="RESET"
-          toneB="cyan"
-          onChange={handleJoypadChange}
-          onDirectionTap={handleDirectionTap}
-          onPressA={handlePressBoost}
-          onPressB={handlePressReset}
-        />
-      }
+      overlayControls={overlayControls}
     >
       <div
         style={{
+          position: 'relative',
           width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          flex: '1 1 0',
+          minHeight: 0,
+          overflow: 'hidden',
           background: '#05080F',
-          padding: 4,
-          boxSizing: 'border-box',
+          borderRadius: 10,
         }}
       >
         <canvas
@@ -1788,13 +1776,12 @@ export function PcbDashGame() {
           width={CANVAS_W * DPR}
           height={CANVAS_H * DPR}
           style={{
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
             display: 'block',
-            borderRadius: 10,
             touchAction: 'none',
           }}
           onPointerDown={(e) => {

@@ -229,6 +229,10 @@ function drawSessionCues(session: ZenSession): DrawnCue[] {
   return drawn.sort((a, b) => a.atSec - b.atSec);
 }
 
+export function getZenSessionTitle(id?: string): string | null {
+  return ZEN_SESSIONS.find((s) => s.id === id)?.title ?? null;
+}
+
 function resolveSessionById(id?: string): ZenSession | null {
   if (!id) {
     return null;
@@ -945,7 +949,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     return (
       <div className="stack">
         {abortModal}
-        <section className="panel stack" style={{ gap: 14 }}>
+        <section className="panel stack zen-select" style={{ gap: 14 }}>
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
               <span
@@ -967,8 +971,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
                 <Wind size={18} strokeWidth={1.9} />
               </span>
               <div style={{ minWidth: 0 }}>
-                <h2 className="panel-title">Zen · Breath &amp; Reset</h2>
-                <p className="panel-subtitle">
+                <p className="panel-subtitle zen-select-sub">
                   Scegli una modalità prima di iniziare la sessione
                 </p>
               </div>
@@ -1119,6 +1122,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
                       <hr className="collector-divider" />
 
                       <p
+                        className="zen-card-sub"
                         style={{
                           margin: 0,
                           fontSize: '0.8rem',
@@ -1143,7 +1147,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
                         «{cardMeta.microCaption}»
                       </p>
 
-                      <div className="row" style={{ gap: 6, marginTop: 2 }}>
+                      <div className="row zen-card-chips" style={{ gap: 6, marginTop: 2 }}>
                         <span
                           className="mono"
                           style={{
@@ -1408,6 +1412,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
   // STEP 2B: Pre-Start / Paused / Completed View
   return (
     <section
+      className="zen-session"
       aria-label={`Sessione Zen: ${activeSession.title}`}
       style={{
         position: 'relative',
@@ -1429,6 +1434,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     >
       {/* Thin Top Bar: <- Modalità · Session Title · Schema Badge + MM:SS */}
       <header
+        className="zen-session-top"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -1469,6 +1475,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
         </button>
 
         <div
+          className="zen-inner-title"
           style={{
             flex: 1,
             minWidth: 0,
@@ -1540,6 +1547,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
 
       {/* Center Volumetric Breathing Stage */}
       <div
+        className="zen-stage"
         style={{
           flex: '1 1 auto',
           display: 'flex',
@@ -1550,6 +1558,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
         }}
       >
         <BreathingOrb
+          fill
           pattern={effectivePattern}
           running={running}
           elapsedSec={elapsedSec}
@@ -1560,6 +1569,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
 
       {/* Whisper Guidance Cue Below the Orb */}
       <div
+        className="zen-whisper"
         style={{
           minHeight: 44,
           display: 'flex',

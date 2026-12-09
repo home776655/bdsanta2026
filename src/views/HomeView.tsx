@@ -101,7 +101,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badgeClass: 'cat-legendary',
     frameClass: 'card-frame-legendary',
     isLegendary: true,
-    subtitle: 'Runner anti-hype · CEO Bypass',
+    subtitle: 'Runner anti-hype',
     route: { view: 'smorza' },
     accentHex: '#F6E29C',
     borderRgba: 'rgba(212, 175, 55, 0.5)',
@@ -117,7 +117,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badgeClass: 'cat-legendary',
     frameClass: 'card-frame-legendary',
     isLegendary: true,
-    subtitle: 'Dadi 3D · sempre 2 settimane',
+    subtitle: 'Dadi 3D · 2 settimane',
     route: { view: 'estimator' },
     accentHex: '#F6E29C',
     borderRgba: 'rgba(212, 175, 55, 0.5)',
@@ -138,7 +138,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
   };
 
   return (
-    <div className="stack" style={{ gap: 12 }}>
+    <div className="stack home-stack" style={{ gap: 12 }}>
       {/* Compact Hero Header (No top CTA buttons) */}
       <section className="home-hero home-hero-compact">
         <div className="home-hero-bg" aria-hidden="true">
@@ -155,21 +155,21 @@ export function HomeView({ onNavigate }: HomeViewProps) {
         <div className="home-hero-scrim" aria-hidden="true" />
 
         <div className="home-hero-content home-hero-content-compact">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <BrandLogo size={38} />
+          <div className="home-hero-row" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span className="home-hero-logo"><BrandLogo size={38} /></span>
             <div style={{ textAlign: 'left' }}>
               <div className="home-hero-eyebrow">Digital Serenity Processor · BdSanta 2026</div>
-              <h1 className="home-hero-title" style={{ fontSize: '1.26rem', marginTop: 1 }}>
+              <h1 className="home-hero-title home-hero-title-compact">
                 Bentornato, Andrea
               </h1>
             </div>
           </div>
 
-          <p className="home-hero-subtitle" style={{ fontSize: '0.8rem' }}>
+          <p className="home-hero-subtitle home-hero-sub-compact">
             Un passo alla volta, un decibel alla volta.
           </p>
 
-          <div className="home-hero-wave" style={{ height: 24, margin: '0' }} aria-hidden="true">
+          <div className="home-hero-wave home-hero-wave-compact" style={{ height: 24, margin: '0' }} aria-hidden="true">
             {WAVE_BARS.map((heightPct, i) => (
               <span
                 key={i}
@@ -276,7 +276,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
       </section>
 
       <p
-        className="mono"
+        className="mono home-footnote"
         style={{
           margin: '2px 0 4px',
           textAlign: 'center',

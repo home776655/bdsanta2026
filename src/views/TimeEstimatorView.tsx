@@ -5,11 +5,10 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import {
-  ArrowLeft,
   CheckCircle2,
-  Cpu,
   Dices,
   Disc3,
   Mic,
@@ -47,9 +46,6 @@ import {
   toggleGlobalAudioMuted,
 } from '../utils/audioSettings';
 
-export interface TimeEstimatorViewProps {
-  onBack: () => void;
-}
 
 type EstimatorMode = 'dice' | 'wheel' | 'slot';
 
@@ -1369,11 +1365,8 @@ function ThreeDiceStage({
       ) : (
         <div ref={hostRef} className="te-three-host" />
       )}
-      <span className="te-stage-watermark">
-        BdSound 3D PBR STUDIO DICE // 2D6 → 2 SETTIMANE
-      </span>
       <span className="te-stage-hint">
-        {isRolling ? 'Lancio 3D in corso...' : 'Clicca il tavolo per lanciare'}
+        {isRolling ? 'Lancio 3D in corso...' : (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches ? 'Tocca' : 'Clicca') + ' il tavolo per lanciare'}
       </span>
     </div>
   );
@@ -1895,8 +1888,12 @@ function SlotMachineStage({
 /* -------------------------------------------------------------------------- */
 /*  MAIN VIEW: BdSound Time Estimator™                                        */
 /* -------------------------------------------------------------------------- */
-export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
+export function TimeEstimatorView() {
   const sfx = useEstimatorAudioSfx();
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setHeaderSlot(document.getElementById('page-header-slot'));
+  }, []);
 
   // Shared 3-way task input state
   const [taskText, setTaskText] = useState<string>(PREDEFINED_TASKS[0].title);
@@ -2327,33 +2324,10 @@ export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
       <style>{TIME_ESTIMATOR_CSS}</style>
 
       <div className="te-shell">
-        {/* Top Console Bar */}
-        <header className="te-topbar">
-          <div className="te-topbar-left">
-            <button
-              type="button"
-              className="te-nav-btn"
-              onClick={() => {
-                sfx.playKeyClick(440);
-                onBack();
-              }}
-            >
-              <ArrowLeft size={16} />
-              <span>Home</span>
-            </button>
-
-            <div className="te-brand">
-              <div className="te-brand-row">
-                <Cpu size={16} className="te-brand-icon" />
-                <h1 className="te-title">BdSound Time Estimator™</h1>
-              </div>
-              <p className="te-subtitle">
-                Universal Engineering Estimation Console · 3 Macchine, 1 Verdetto
-              </p>
-            </div>
-          </div>
-
-          <div className="te-topbar-actions">
+        {/* Top Console Bar (moved into the page header when the slot exists) */}
+        {(() => {
+          const actions = (
+            <>
             <button
               type="button"
               className={`te-icon-btn ${muted ? 'is-muted' : ''}`}
@@ -2373,8 +2347,16 @@ export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
               <RotateCcw size={15} />
               <span>Reset</span>
             </button>
-          </div>
-        </header>
+            </>
+          );
+          return headerSlot ? (
+            createPortal(actions, headerSlot)
+          ) : (
+            <header className="te-topbar">
+              <div className="te-topbar-actions">{actions}</div>
+            </header>
+          );
+        })()}
 
         {/* PRIMARY STUDIO HARDWARE CHASSIS */}
         <section
@@ -2435,7 +2417,7 @@ export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
           </div>
 
           {/* 1. COMPACT 3-WAY TASK INPUT DECK */}
-          <div className="te-section">
+          <div className="te-section te-task-section">
             <div className="te-section-head">
               <label htmlFor="te-task-input" className="te-section-label">
                 01 // TASK DA STIMARE
@@ -2447,7 +2429,7 @@ export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
                 disabled={isBusy}
               >
                 <Dices size={14} />
-                <span>Task Casuale</span>
+                <span className="te-rand-label">Task Casuale</span>
               </button>
             </div>
 
@@ -2544,7 +2526,7 @@ export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
           </div>
 
           {/* 2. ACTIVE ESTIMATION MACHINE STAGE */}
-          <div className="te-section">
+          <div className="te-section te-stage-section">
             <div className="te-section-head">
               <span className="te-section-label">
                 {mode === 'dice'
@@ -2887,6 +2869,7 @@ const TIME_ESTIMATOR_CSS = `
 }
 
 .te-topbar-actions {
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 8px;

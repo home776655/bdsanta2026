@@ -8,6 +8,8 @@ export interface BreathingOrbProps {
   elapsedSec: number;
   theme?: string;
   onToggleRun: () => void;
+  /** Fill the parent height (flex child) instead of clamp(320px, 54dvh, 430px). */
+  fill?: boolean;
 }
 
 type OrbThemeId =
@@ -1825,6 +1827,7 @@ export function BreathingOrb({
   elapsedSec,
   theme,
   onToggleRun,
+  fill = false,
 }: BreathingOrbProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1860,7 +1863,7 @@ export function BreathingOrb({
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         const width = Math.max(240, Math.min(420, Math.floor(rect.width)));
-        const height = Math.max(300, Math.min(440, Math.floor(rect.height)));
+        const height = Math.max(fill ? 120 : 300, Math.min(440, Math.floor(rect.height)));
         setStageDims((prev) =>
           prev.width === width && prev.height === height ? prev : { width, height },
         );
@@ -1883,7 +1886,7 @@ export function BreathingOrb({
     return () => {
       observer.disconnect();
     };
-  }, []);
+  }, [fill]);
 
   // Configure HiDPI canvas backing store
   useEffect(() => {
@@ -2132,6 +2135,7 @@ export function BreathingOrb({
         alignItems: 'center',
         justifyContent: 'center',
         width: '100%',
+        height: fill ? '100%' : undefined,
       }}
     >
       <div
@@ -2139,7 +2143,7 @@ export function BreathingOrb({
         style={{
           position: 'relative',
           width: 'min(100%, 420px)',
-          height: 'clamp(320px, 54dvh, 430px)',
+          height: fill ? '100%' : 'clamp(320px, 54dvh, 430px)',
           display: 'grid',
           placeItems: 'center',
           margin: '0 auto',

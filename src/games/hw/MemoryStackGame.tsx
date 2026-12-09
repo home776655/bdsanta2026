@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { HardDrive, Music, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { ArrowDown, ArrowLeft, ArrowRight, Music, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { VirtualJoypad } from '../../components/VirtualJoypad';
 import type { DPadDirection, JoypadState } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
@@ -233,7 +233,9 @@ export function MemoryStackGame() {
     lastStepX: number;
     moved: boolean;
     dropped: boolean;
+    overAtStart: boolean;
   } | null>(null);
+  const overAtRef = useRef<number>(0);
 
   const simRef = useRef({
     grid: createEmptyGrid(),
@@ -299,6 +301,7 @@ export function MemoryStackGame() {
     s.lines = 0;
     s.level = 1;
     s.gameOver = false;
+    overAtRef.current = 0;
     s.fallAccum = 0;
     s.dasDir = 0;
     s.dasTimer = 0;
@@ -1165,6 +1168,7 @@ export function MemoryStackGame() {
           ctx.fillText('Premi P o Riprendi', GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 + 16);
           ctx.textAlign = 'left';
         } else if (s.gameOver) {
+          if (!overAtRef.current) overAtRef.current = performance.now();
           ctx.fillStyle = 'rgba(8, 12, 20, 0.86)';
           ctx.fillRect(GRID_X, GRID_Y, GRID_W, GRID_H);
           ctx.textAlign = 'center';
@@ -1196,95 +1200,150 @@ export function MemoryStackGame() {
   }, [handleDirectionTap, hardDrop, lockCurrentPiece, tryMove, tryRotate]);
 
   const hudTop = (
-    <div className="row-between" style={{ gap: 6, flexWrap: 'wrap', width: '100%' }}>
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-cyan mono">
-          <HardDrive size={13} />
-          <span>CLK Lv.{hud.level}</span>
-        </span>
-        <span className="badge mono" style={{ color: '#F6E29C', background: 'rgba(11,18,32,0.78)' }}>
-          SCORE {hud.score}
-        </span>
-        <span className="badge badge-success mono">FREE {hud.lines}</span>
-        <span
-          className="badge mono"
-          style={{
-            color: BLOCK_DEFS[hud.nextId].color,
-            borderColor: BLOCK_DEFS[hud.nextId].color,
-            background: 'rgba(11,18,32,0.78)',
-          }}
-        >
-          NEXT {hud.nextId}
-        </span>
-      </div>
+    <div
+      className="mono"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 7,
+        height: 40,
+        padding: '0 8px',
+        borderRadius: 12,
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.7rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'rgba(11, 18, 32, 0.85)',
+        border: '1px solid rgba(0, 230, 255, 0.34)',
+      }}
+      title={`CLK Lv.${hud.level} · SCORE ${hud.score} · FREE ${hud.lines} · NEXT ${hud.nextId}`}
+    >
+      <span style={{ color: '#A5F3FC' }}>L{hud.level}</span>
+      <span style={{ color: '#F6E29C' }}>{hud.score}</span>
+      <span style={{ color: '#6EE7B7' }}>F{hud.lines}</span>
+    </div>
+  );
 
-      <div className="row" style={{ gap: 5 }}>
-        <button
-          type="button"
-          className={`btn mono ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={toggleMusic}
-          aria-pressed={musicOn}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.68rem', fontWeight: 800 }}
-        >
-          <Music size={12} />
-          <span>{musicOn ? 'ON' : 'OFF'}</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-          onClick={() => setSfxOn((p) => !p)}
-          aria-pressed={sfxOn}
-          aria-label="Attiva o disattiva SFX"
-          style={{ minHeight: 30, padding: '3px 7px' }}
-        >
-          {sfxOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-        </button>
-        <button
-          type="button"
-          className={`btn ${hud.gameOver ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={resetGame}
-          style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-        >
-          <RotateCcw size={12} />
-          <span>{hud.gameOver ? 'Riprova' : 'Reset'}</span>
-        </button>
-      </div>
+  const holdDir = (dir: 'left' | 'right', down: boolean) => {
+    const cur = joypadRef.current;
+    const next: JoypadState = {
+      ...cur,
+      left: dir === 'left' ? down : cur.left,
+      right: dir === 'right' ? down : cur.right,
+    };
+    next.x = (next.right ? 1 : 0) - (next.left ? 1 : 0);
+    handleJoypadChange(next);
+    if (down) handleDirectionTap(dir);
+  };
+
+  const ctlBtn: CSSProperties = {
+    minHeight: 46,
+    padding: 0,
+    justifyContent: 'center',
+    fontWeight: 800,
+    touchAction: 'none',
+  };
+  const holdProps = (dir: 'left' | 'right') => ({
+    onPointerDown: () => holdDir(dir, true),
+    onPointerUp: () => holdDir(dir, false),
+    onPointerLeave: () => holdDir(dir, false),
+    onPointerCancel: () => holdDir(dir, false),
+  });
+  const softProps = {
+    onPointerDown: () => {
+      simRef.current.softDropHeld = true;
+    },
+    onPointerUp: () => {
+      simRef.current.softDropHeld = false;
+    },
+    onPointerLeave: () => {
+      simRef.current.softDropHeld = false;
+    },
+    onPointerCancel: () => {
+      simRef.current.softDropHeld = false;
+    },
+  };
+
+  const overlayControls = (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '1fr 1fr 1fr 1.3fr 1.3fr 0.8fr 0.8fr',
+        gap: 4,
+        padding: '4px 0 0',
+      }}
+    >
+      <button type="button" className="btn btn-secondary" aria-label="Sinistra" style={ctlBtn} {...holdProps('left')}>
+        <ArrowLeft size={20} />
+      </button>
+      <button type="button" className="btn btn-secondary" aria-label="Soft drop" style={ctlBtn} {...softProps}>
+        <ArrowDown size={20} />
+      </button>
+      <button type="button" className="btn btn-secondary" aria-label="Destra" style={ctlBtn} {...holdProps('right')}>
+        <ArrowRight size={20} />
+      </button>
+      <button
+        type="button"
+        className="btn btn-secondary mono"
+        aria-label="Ruota"
+        style={{ ...ctlBtn, fontSize: '0.72rem' }}
+        onPointerDown={() => tryRotate()}
+      >
+        <RotateCw size={16} />
+        <span>ROT</span>
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary mono"
+        style={{ ...ctlBtn, fontSize: '0.72rem' }}
+        onPointerDown={() => hardDrop()}
+      >
+        DROP
+      </button>
+      <button
+        type="button"
+        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
+        onClick={toggleMusic}
+        aria-pressed={musicOn}
+        aria-label="Attiva o disattiva musica"
+        style={ctlBtn}
+      >
+        <Music size={15} />
+      </button>
+      <button
+        type="button"
+        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+        onClick={() => setSfxOn((p) => !p)}
+        aria-pressed={sfxOn}
+        aria-label="Attiva o disattiva SFX"
+        style={ctlBtn}
+      >
+        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+      </button>
     </div>
   );
 
   return (
     <ArcadeStage
       title="Memory Stack · CPU Die Allocator"
-      subtitle={`Alloca moduli RAM · Attivo: ${hud.currentId}`}
+      subtitle={`Alloca moduli RAM · Attivo: ${hud.currentId} · Next: ${hud.nextId}`}
       tutorialHint="Tap per ruotare · Swipe ← → per muovere, swipe ↓ o DROP per allocare!"
       paused={paused}
       onTogglePause={handleTogglePause}
       onRestart={resetGame}
       hudTop={hudTop}
-      overlayControls={
-        <VirtualJoypad
-          mode="2way"
-          labelA="ROT"
-          toneA="cyan"
-          labelB="DROP"
-          toneB="amber"
-          onChange={handleJoypadChange}
-          onDirectionTap={handleDirectionTap}
-          onPressA={tryRotate}
-          onPressB={hardDrop}
-        />
-      }
+      overlayControls={overlayControls}
     >
       <div
         style={{
+          position: 'relative',
           width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          flex: '1 1 0',
+          minHeight: 0,
+          overflow: 'hidden',
           background: '#050914',
-          padding: 4,
-          boxSizing: 'border-box',
+          borderRadius: 10,
         }}
       >
         <canvas
@@ -1292,13 +1351,12 @@ export function MemoryStackGame() {
           width={CANVAS_W * DPR}
           height={CANVAS_H * DPR}
           style={{
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
             display: 'block',
-            borderRadius: 10,
             touchAction: 'none',
           }}
           onPointerDown={(e) => {
@@ -1309,6 +1367,8 @@ export function MemoryStackGame() {
               lastStepX: e.clientX,
               moved: false,
               dropped: false,
+              overAtStart:
+                simRef.current.gameOver && overAtRef.current > 0 && performance.now() - overAtRef.current > 700,
             };
           }}
           onPointerMove={(e) => {
@@ -1332,7 +1392,7 @@ export function MemoryStackGame() {
             gestureRef.current = null;
             if (!g) return;
             if (simRef.current.gameOver) {
-              resetGame();
+              if (g.overAtStart) resetGame();
               return;
             }
             if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 12) {

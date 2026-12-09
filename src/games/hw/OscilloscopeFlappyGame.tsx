@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Music, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { Music, Volume2, VolumeX } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { VirtualJoypad } from '../../components/VirtualJoypad';
-import type { JoypadState } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { isGlobalAudioMuted } from '../../utils/audioSettings';
 import { ChiptuneSynth } from '../../utils/chiptune';
@@ -521,13 +520,11 @@ export function OscilloscopeFlappyGame() {
     syncHud();
   }, [syncHud]);
 
-  const handleJoypadChange = useCallback(
-    (state: JoypadState) => {
-      const wasHeld = dampHeldRef.current;
-      dampHeldRef.current = state.actionB;
-      if (wasHeld !== state.actionB) {
-        syncHud();
-      }
+  const handleDampHold = useCallback(
+    (held: boolean) => {
+      if (dampHeldRef.current === held) return;
+      dampHeldRef.current = held;
+      syncHud();
     },
     [syncHud],
   );
@@ -1146,95 +1143,115 @@ export function OscilloscopeFlappyGame() {
   const activeStage = getStageForScore(hud.score);
 
   const hudTop = (
-    <div className="row-between" style={{ gap: 6, flexWrap: 'wrap', width: '100%' }}>
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <span
-          className="badge mono"
-          style={{
-            background: activeStage.bgTint,
-            borderColor: activeStage.phosphor,
-            color: activeStage.phosphor,
-          }}
-        >
-          <Activity size={13} />
-          <span>{activeStage.gainDb}</span>
-        </span>
-        <span className="badge mono" style={{ color: '#F8FAFC', background: 'rgba(11,18,32,0.78)' }}>
-          SCORE <strong style={{ color: activeStage.phosphor, marginLeft: 4 }}>{hud.score}</strong>
-        </span>
-        <span className="badge mono" style={{ color: '#F6E29C', background: 'rgba(11,18,32,0.78)' }}>
-          BEST {hud.bestScore}
-        </span>
-        {hud.damping && <span className="badge badge-amber mono">DAMP</span>}
-      </div>
+    <div
+      className="mono"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 7,
+        height: 40,
+        padding: '0 8px',
+        borderRadius: 12,
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.7rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: activeStage.bgTint,
+        border: `1px solid ${activeStage.phosphor}`,
+      }}
+      title={`${activeStage.gainDb} · SCORE ${hud.score} · BEST ${hud.bestScore}`}
+    >
+      <span style={{ color: activeStage.phosphor }}>{hud.score}</span>
+      <span style={{ color: '#F6E29C' }}>B{hud.bestScore}</span>
+      {hud.damping && <span style={{ color: '#FCD34D' }}>DMP</span>}
+    </div>
+  );
 
-      <div className="row" style={{ gap: 5 }}>
-        <button
-          type="button"
-          className={`btn mono ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={toggleMusic}
-          aria-pressed={musicOn}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.68rem', fontWeight: 800 }}
-        >
-          <Music size={12} />
-          <span>{musicOn ? 'ON' : 'OFF'}</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-          onClick={() => setSfxOn((p) => !p)}
-          aria-pressed={sfxOn}
-          aria-label="Attiva o disattiva SFX"
-          style={{ minHeight: 30, padding: '3px 7px' }}
-        >
-          {sfxOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-        </button>
-        <button
-          type="button"
-          className={`btn ${hud.phase === 'clipped' ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={resetScope}
-          style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-        >
-          <RotateCcw size={12} />
-          <span>{hud.phase === 'clipped' ? 'Riprova' : 'Reset'}</span>
-        </button>
-      </div>
+  const ctlBtn: CSSProperties = {
+    minHeight: 46,
+    padding: 0,
+    justifyContent: 'center',
+    fontWeight: 800,
+    fontSize: '0.78rem',
+    touchAction: 'none',
+  };
+
+  const overlayControls = (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '1.5fr 1.5fr 0.6fr 0.6fr',
+        gap: 4,
+        padding: '4px 0 0',
+      }}
+    >
+      <button
+        type="button"
+        className="btn btn-secondary mono"
+        style={ctlBtn}
+        onPointerDown={() => triggerPulse()}
+      >
+        PULSE
+      </button>
+      <button
+        type="button"
+        className="btn btn-primary mono"
+        style={ctlBtn}
+        onPointerDown={() => {
+          triggerDamp();
+          handleDampHold(true);
+        }}
+        onPointerUp={() => handleDampHold(false)}
+        onPointerLeave={() => handleDampHold(false)}
+        onPointerCancel={() => handleDampHold(false)}
+      >
+        DAMP
+      </button>
+      <button
+        type="button"
+        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
+        onClick={toggleMusic}
+        aria-pressed={musicOn}
+        aria-label="Attiva o disattiva musica"
+        style={ctlBtn}
+      >
+        <Music size={15} />
+      </button>
+      <button
+        type="button"
+        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+        onClick={() => setSfxOn((p) => !p)}
+        aria-pressed={sfxOn}
+        aria-label="Attiva o disattiva SFX"
+        style={ctlBtn}
+      >
+        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+      </button>
     </div>
   );
 
   return (
     <ArcadeStage
       title="Oscilloscope Flappy · Analog CRT"
-      subtitle={activeStage.label}
+      subtitle={`${activeStage.label} · ${activeStage.gainDb}`}
       tutorialHint="Tap o PULSE per spinta verso l'alto · Tieni DAMP per planare tra resistori e condensatori"
       paused={paused}
       onTogglePause={handleTogglePause}
       onRestart={resetScope}
       preferLandscape
       hudTop={hudTop}
-      overlayControls={
-        <VirtualJoypad
-          mode="2way"
-          labelA="PULSE"
-          toneA="cyan"
-          labelB="DAMP"
-          toneB="amber"
-          onChange={handleJoypadChange}
-          onPressA={triggerPulse}
-          onPressB={triggerDamp}
-        />
-      }
+      overlayControls={overlayControls}
     >
       <div
         style={{
+          position: 'relative',
           width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          flex: '1 1 0',
+          minHeight: 0,
+          overflow: 'hidden',
           background: '#03070C',
-          padding: 4,
-          boxSizing: 'border-box',
+          borderRadius: 12,
         }}
       >
         <canvas
@@ -1242,13 +1259,12 @@ export function OscilloscopeFlappyGame() {
           width={CANVAS_W * DPR}
           height={CANVAS_H * DPR}
           style={{
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'contain',
             display: 'block',
-            borderRadius: 16,
             cursor: 'pointer',
             touchAction: 'none',
           }}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Music, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { Music, Volume2, VolumeX } from 'lucide-react';
+import { useFitBox } from './useFitBox';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { VirtualJoypad } from '../../components/VirtualJoypad';
 import type { JoypadState } from '../../components/VirtualJoypad';
@@ -1522,63 +1524,66 @@ export function PromptArkanoidGame() {
     };
   }, [handleLaser, handleLaunch, resetGame]);
 
+  const { boxRef, size: fit } = useFitBox(CANVAS_W / CANVAS_H);
+
+  const hudStyle: CSSProperties = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 8,
+    height: 40,
+    padding: '0 8px',
+    borderRadius: 12,
+    whiteSpace: 'nowrap',
+    overflow: 'hidden',
+    fontSize: '0.72rem',
+    fontWeight: 800,
+    color: '#E2E8F0',
+    background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+    border: '1px solid rgba(0, 230, 255, 0.34)',
+  };
+
   const hudTop = (
-    <div className="row-between" style={{ gap: 6, flexWrap: 'wrap', width: '100%' }}>
-      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-cyan mono">
-          <Sparkles size={13} />
-          <span>Lv.{hud.level}/5</span>
-        </span>
-        <span className="badge mono" style={{ color: '#F6E29C', background: 'rgba(11,18,32,0.78)' }}>
-          SCORE {hud.score}
-        </span>
-        <span
-          className="badge mono"
-          style={{
-            color: hud.lives > 1 ? '#4ADE80' : '#F43F5E',
-            background: 'rgba(11,18,32,0.78)',
-          }}
-        >
-          {'♥'.repeat(hud.lives) || '0'}
-        </span>
+    <div className="mono" style={hudStyle} title={`Lv.${hud.level}/5 · ${LEVEL_NAMES[hud.level]}`}>
+      <span style={{ color: '#A5F3FC' }}>LV{hud.level}/5</span>
+      <span style={{ color: '#F6E29C' }}>{hud.score}</span>
+      <span style={{ color: hud.lives > 1 ? '#4ADE80' : '#F43F5E' }}>{'♥'.repeat(hud.lives) || '0'}</span>
+    </div>
+  );
+
+  const audioButtons = (
+    <>
+      <div
+        className="mono"
+        style={{ position: 'absolute', top: 6, left: 6, display: 'flex', gap: 4, zIndex: 2, pointerEvents: 'none', fontSize: '0.66rem', fontWeight: 800 }}
+      >
         {hud.ragActive && <span className="badge badge-cyan mono">RAG</span>}
         {hud.tempLaserActive && <span className="badge badge-amber mono">TEMP 0.1</span>}
         {hud.fineTuneActive && <span className="badge badge-amber mono">FINE-TUNE</span>}
         {hud.ballCount > 1 && <span className="badge badge-success mono">x{hud.ballCount}</span>}
       </div>
-
-      <div className="row" style={{ gap: 5 }}>
-        <button
-          type="button"
-          className={`btn mono ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-          onClick={toggleMusic}
-          aria-pressed={musicOn}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.68rem', fontWeight: 800 }}
-        >
-          <Music size={12} />
-          <span>{musicOn ? 'ON' : 'OFF'}</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-          onClick={() => setSfxOn((v) => !v)}
-          aria-pressed={sfxOn}
-          aria-label="Attiva o disattiva SFX"
-          style={{ minHeight: 30, padding: '3px 7px' }}
-        >
-          {sfxOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-        </button>
-        <button
-          type="button"
-          className="btn btn-secondary"
-          onClick={resetGame}
-          style={{ minHeight: 30, padding: '3px 8px', fontSize: '0.72rem' }}
-        >
-          <RotateCcw size={12} />
-          <span>Reset</span>
-        </button>
-      </div>
+    <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 6, zIndex: 2 }}>
+      <button
+        type="button"
+        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
+        onClick={toggleMusic}
+        aria-pressed={musicOn}
+        aria-label="Attiva o disattiva musica"
+        style={{ minHeight: 36, minWidth: 36, padding: 0, justifyContent: 'center', opacity: 0.88 }}
+      >
+        <Music size={15} />
+      </button>
+      <button
+        type="button"
+        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+        onClick={() => setSfxOn((v) => !v)}
+        aria-pressed={sfxOn}
+        aria-label="Attiva o disattiva SFX"
+        style={{ minHeight: 36, minWidth: 36, padding: 0, justifyContent: 'center', opacity: 0.88 }}
+      >
+        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+      </button>
     </div>
+    </>
   );
 
   return (
@@ -1609,27 +1614,24 @@ export function PromptArkanoidGame() {
       }
     >
       <div
+        ref={boxRef}
         style={{
+          position: 'relative',
+          flex: '1 1 0',
+          minHeight: 0,
           width: '100%',
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          overflow: 'hidden',
           background: '#050914',
-          padding: 4,
-          boxSizing: 'border-box',
         }}
       >
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <canvas
           ref={canvasRef}
           width={CANVAS_W * DPR}
           height={CANVAS_H * DPR}
           style={{
-            width: 'auto',
-            height: 'auto',
-            maxWidth: '100%',
-            maxHeight: '100%',
-            aspectRatio: `${CANVAS_W} / ${CANVAS_H}`,
+            width: fit.w || undefined,
+            height: fit.h || undefined,
             display: 'block',
             borderRadius: 10,
             touchAction: 'none',
@@ -1653,6 +1655,8 @@ export function PromptArkanoidGame() {
             draggingRef.current = false;
           }}
         />
+        </div>
+        {audioButtons}
       </div>
     </ArcadeStage>
   );

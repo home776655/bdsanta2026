@@ -1,13 +1,11 @@
+import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
-  Binary,
   CheckCircle2,
-  Flame,
+  Lightbulb,
   Lock,
   Music,
-  RotateCcw,
-  Star,
   Undo2,
   Volume2,
   VolumeX,
@@ -343,8 +341,8 @@ function SevenSegmentDigit({
   return (
     <svg
       viewBox="0 0 24 35"
-      width={20}
-      height={30}
+      width={16}
+      height={24}
       aria-hidden="true"
       style={{ display: 'block', overflow: 'visible' }}
     >
@@ -390,8 +388,8 @@ function SevenSegmentHexDisplay({
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
-        gap: 4,
-        padding: '7px 11px',
+        gap: 2,
+        padding: '4px 7px',
         borderRadius: 10,
         background:
           'linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 36%), linear-gradient(180deg, #02050B 0%, #070D19 100%)',
@@ -431,42 +429,6 @@ function SevenSegmentHexDisplay({
   );
 }
 
-function HexCornerScrew({
-  pos,
-}: {
-  pos: { top?: number; bottom?: number; left?: number; right?: number };
-}) {
-  return (
-    <span
-      aria-hidden="true"
-      style={{
-        position: 'absolute',
-        ...pos,
-        width: 11,
-        height: 11,
-        borderRadius: '50%',
-        background:
-          'radial-gradient(circle at 35% 32%, #F8FAFC 0%, #94A3B8 45%, #334155 85%, #0F172A 100%)',
-        border: '1px solid rgba(15, 23, 42, 0.85)',
-        boxShadow: '0 1px 2px rgba(0, 0, 0, 0.8), inset 0 1px 1px rgba(255, 255, 255, 0.55)',
-        display: 'grid',
-        placeItems: 'center',
-        pointerEvents: 'none',
-      }}
-    >
-      <span
-        style={{
-          width: 7,
-          height: 1.5,
-          background: '#1E293B',
-          transform: 'rotate(-32deg)',
-          borderRadius: 1,
-        }}
-      />
-    </span>
-  );
-}
-
 function formatHex(value: number): string {
   return `0x${(value & 0xff).toString(16).toUpperCase().padStart(2, '0')}`;
 }
@@ -498,11 +460,11 @@ const OP_TONE_COLOR: Record<BitOp['tone'], string> = {
 
 export function HexCalmGame() {
   const [levelIdx, setLevelIdx] = useState<number>(0);
+  const [hintStage, setHintStage] = useState<number>(0);
   const level = HEX_LEVELS[levelIdx];
   const world = WORLDS[level.world];
 
   const [history, setHistory] = useState<number[]>([level.initial]);
-  const [showHint, setShowHint] = useState<boolean>(false);
   const [paused, setPaused] = useState<boolean>(false);
   const [musicOn, setMusicOn] = useState<boolean>(true);
   const [sfxOn, setSfxOn] = useState<boolean>(true);
@@ -543,6 +505,7 @@ export function HexCalmGame() {
   }, [musicOn, paused, world.track]);
 
   const current = history[history.length - 1] ?? level.initial;
+  const hintSteps = level.hint.replace(/^[^:]*:\s*/, '').split(' -> ');
   const moves = history.length - 1;
   const isMatched = current === level.target;
 
@@ -601,8 +564,8 @@ export function HexCalmGame() {
   const selectLevel = (idx: number) => {
     const next = HEX_LEVELS[idx];
     setLevelIdx(idx);
+    setHintStage(0);
     setHistory([next.initial]);
-    setShowHint(false);
     setLockNotice(null);
     setShiftAnim(null);
     if (sfxOn && !paused) {
@@ -678,7 +641,6 @@ export function HexCalmGame() {
   const handleReset = useCallback(() => {
     setPaused(false);
     setHistory([level.initial]);
-    setShowHint(false);
     setLockNotice(null);
     setShiftAnim(null);
     if (sfxOn) {
@@ -691,264 +653,195 @@ export function HexCalmGame() {
     selectLevel(nextIdx);
   };
 
-  const progressPct = Math.round(((levelIdx + 1) / HEX_LEVELS.length) * 100);
   const currentEarnedStars = isMatched ? computeStars(moves, level.parMoves) : 0;
 
   const hudTop = (
     <div
+      className="mono"
       style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
         gap: 8,
-        flexWrap: 'wrap',
-        width: '100%',
-        padding: '6px 10px',
+        height: 40,
+        padding: '0 8px',
         borderRadius: 12,
-        background:
-          'linear-gradient(180deg, rgba(30, 27, 54, 0.9) 0%, rgba(11, 17, 30, 0.95) 100%)',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.72rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(30, 27, 54, 0.9) 0%, rgba(11, 17, 30, 0.95) 100%)',
         border: `1px solid ${world.border}`,
-        boxShadow:
-          '0 6px 18px rgba(2, 6, 14, 0.48), inset 0 1px 0 rgba(221, 214, 254, 0.18), inset 0 -1px 0 rgba(212, 175, 55, 0.18)',
-        backdropFilter: 'blur(12px)',
       }}
+      title={`${totalStars}/${HEX_LEVELS.length * 3} stelle · LV ${level.lvNum}/${HEX_LEVELS.length} · ${solvedCount}/12 risolti · ${moves} mosse (PAR ${level.parMoves})`}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-amber mono" style={{ fontSize: '0.72rem' }}>
-          <Star size={12} />
-          <span>
-            {totalStars}/{HEX_LEVELS.length * 3} ★
-          </span>
-        </span>
-        <span className="badge badge-success mono" style={{ fontSize: '0.72rem' }}>
-          <Flame size={12} />
-          <span>
-            LV {level.lvNum}/{HEX_LEVELS.length} · {solvedCount}/12
-          </span>
-        </span>
-        <span
-          className={isMatched ? 'badge badge-success mono' : 'badge badge-cyan mono'}
-          style={{ fontSize: '0.72rem' }}
-        >
-          <Binary size={12} />
-          <span>
-            {moves} / PAR {level.parMoves} ★
-          </span>
-        </span>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-        <button
-          type="button"
-          className={`btn mono ${musicOn ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={toggleMusic}
-          aria-pressed={musicOn}
-          style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.7rem', fontWeight: 800 }}
-        >
-          <Music size={13} />
-          <span>{musicOn ? world.trackLabel : 'MUSIC OFF'}</span>
-        </button>
-        <button
-          type="button"
-          className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-          onClick={() => setSfxOn((prev) => !prev)}
-          aria-pressed={sfxOn}
-          aria-label="Attiva o disattiva SFX 8-bit"
-          style={{ minHeight: 30, padding: '3px 8px' }}
-        >
-          {sfxOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
-        </button>
-      </div>
+      <span style={{ color: '#FCD34D' }}>★{totalStars}</span>
+      <span style={{ color: '#6EE7B7' }}>L{level.lvNum}</span>
+      <span style={{ color: isMatched ? '#6EE7B7' : '#A5F3FC' }}>
+        {moves}/{level.parMoves}
+      </span>
     </div>
   );
+
+  const iconBtn = (): CSSProperties => ({
+    minHeight: 28,
+    minWidth: 32,
+    padding: 0,
+    justifyContent: 'center',
+    flexShrink: 0,
+  });
 
   return (
     <ArcadeStage
       title="HexCalm 8-Bit"
       subtitle={`Workbench Hardware · ${level.label} — ${level.subtitle}`}
-      tutorialHint="Aziona gli interruttori a levetta sotto gli 8 LED o usa gli operatori bitwise (XOR, << 1, >> 1, ROL, ~NOT) per allineare CURRENT a TARGET."
+      tutorialHint={`Aziona gli interruttori a levetta sotto gli 8 LED o usa gli operatori bitwise (XOR, << 1, >> 1, ROL, ~NOT) per allineare CURRENT a TARGET.`}
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
       onRestart={handleReset}
       hudTop={hudTop}
     >
-      {/* Brushed Titanium-Violet & Champagne-Gold 8-Bit System Control Workbench */}
       <div
         style={{
           position: 'relative',
           width: '100%',
-          height: '100%',
-          overflowY: 'auto',
-          borderRadius: 14,
-          padding: '14px 14px 12px',
+          flex: '1 1 0',
+          minHeight: 0,
+          overflow: 'hidden',
+          borderRadius: 12,
+          padding: 6,
           boxSizing: 'border-box',
           border: `1.5px solid ${isMatched ? '#10B981' : 'rgba(167, 139, 250, 0.52)'}`,
           background:
-            'repeating-linear-gradient(90deg, rgba(255,255,255,0.022) 0px, rgba(255,255,255,0.022) 1px, transparent 1px, transparent 3px), repeating-linear-gradient(0deg, rgba(0,0,0,0.06) 0px, rgba(0,0,0,0.06) 1px, transparent 1px, transparent 4px), radial-gradient(circle at 18% 0%, rgba(167, 139, 250, 0.16) 0%, transparent 48%), radial-gradient(circle at 86% 12%, rgba(212, 175, 55, 0.12) 0%, transparent 45%), linear-gradient(155deg, #2B2D47 0%, #1B2438 46%, #0C1220 100%)',
+            'radial-gradient(circle at 18% 0%, rgba(167, 139, 250, 0.16) 0%, transparent 48%), linear-gradient(155deg, #2B2D47 0%, #1B2438 46%, #0C1220 100%)',
           boxShadow: isMatched
-            ? '0 0 30px rgba(16, 185, 129, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 2px rgba(212, 175, 55, 0.28)'
-            : '0 16px 36px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(221, 214, 254, 0.24), inset 0 0 0 2px rgba(212, 175, 55, 0.22)',
+            ? '0 0 24px rgba(16, 185, 129, 0.36), inset 0 0 0 2px rgba(212, 175, 55, 0.28)'
+            : 'inset 0 0 0 2px rgba(212, 175, 55, 0.22)',
           display: 'flex',
           flexDirection: 'column',
-          gap: 10,
+          gap: 5,
         }}
       >
-        {/* 4 Machined Corner Hex Screws */}
-        <HexCornerScrew pos={{ top: 6, left: 6 }} />
-        <HexCornerScrew pos={{ top: 6, right: 6 }} />
-        <HexCornerScrew pos={{ bottom: 6, left: 6 }} />
-        <HexCornerScrew pos={{ bottom: 6, right: 6 }} />
+        {/* World tabs + audio toggles */}
+        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+          {([1, 2, 3] as const).map((wId) => {
+            const wt = WORLDS[wId];
+            const active = level.world === wId;
+            const worldSolved = HEX_LEVELS.filter(
+              (lv) => lv.world === wId && starsByLevel[lv.id] !== undefined,
+            ).length;
+            return (
+              <button
+                key={wId}
+                type="button"
+                onClick={() => selectWorld(wId)}
+                className="mono"
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  height: 28,
+                  padding: '0 4px',
+                  borderRadius: 8,
+                  fontSize: '0.68rem',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                  border: `1.5px solid ${active ? wt.border : 'rgba(148, 163, 184, 0.24)'}`,
+                  background: active ? wt.primarySoft : 'rgba(15, 23, 34, 0.84)',
+                  color: active ? wt.badgeText : '#94A3B8',
+                  boxShadow: active ? `0 0 12px ${wt.glow}` : 'none',
+                }}
+              >
+                W{wId} · {worldSolved}/4
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            className={`btn mono ${musicOn ? 'btn-primary' : 'btn-ghost'}`}
+            onClick={toggleMusic}
+            aria-pressed={musicOn}
+            aria-label={musicOn ? `Musica ${world.trackLabel} attiva` : 'Musica spenta'}
+            title={musicOn ? world.trackLabel : 'MUSIC OFF'}
+            style={iconBtn()}
+          >
+            <Music size={14} />
+          </button>
+          <button
+            type="button"
+            className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+            onClick={() => setSfxOn((prev) => !prev)}
+            aria-pressed={sfxOn}
+            aria-label="Attiva o disattiva SFX 8-bit"
+            style={iconBtn()}
+          >
+            {sfxOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </button>
+        </div>
 
-        {/* Engraved Metal Nameplate + World Progress Bar */}
+        {/* 4 level chips of the current world */}
         <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 8,
-            padding: '2px 14px 4px',
-            borderBottom: '1px solid rgba(212, 175, 55, 0.28)',
-          }}
+          role="tablist"
+          aria-label="Livelli registro esadecimale"
+          style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}
         >
-          <span
-            style={{
-              fontFamily: "'Cinzel', 'Didot', Georgia, serif",
-              fontSize: '0.72rem',
-              fontWeight: 800,
-              letterSpacing: '0.1em',
-              textTransform: 'uppercase',
-              color: world.badgeText,
-              textShadow: `0 1px 0 rgba(2, 6, 14, 0.9), 0 0 10px ${world.glow}`,
-            }}
-          >
-            {world.name} · {level.label}
-          </span>
-          <div
-            aria-label={`Avanzamento livello ${level.lvNum} su ${HEX_LEVELS.length}`}
-            style={{
-              width: 84,
-              height: 6,
-              borderRadius: 999,
-              background: '#090E17',
-              border: '1px solid rgba(148, 163, 184, 0.28)',
-              overflow: 'hidden',
-              flexShrink: 0,
-            }}
-          >
-            <div
-              style={{
-                width: `${progressPct}%`,
-                height: '100%',
-                background: `linear-gradient(90deg, ${world.primary}, #FFFFFFAA)`,
-                transition: 'width 200ms ease',
-              }}
-            />
-          </div>
+          {worldLevels.map((lv) => {
+            const idx = HEX_LEVELS.findIndex((item) => item.id === lv.id);
+            const stars = starsByLevel[lv.id] ?? 0;
+            const active = idx === levelIdx;
+            return (
+              <button
+                key={lv.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => selectLevel(idx)}
+                className="mono"
+                style={{
+                  height: 28,
+                  padding: '0 2px',
+                  borderRadius: 8,
+                  fontSize: '0.66rem',
+                  fontWeight: 800,
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  cursor: 'pointer',
+                  border: `1.5px solid ${
+                    active
+                      ? world.primary
+                      : stars > 0
+                        ? 'rgba(34, 197, 94, 0.5)'
+                        : 'rgba(148, 163, 184, 0.24)'
+                  }`,
+                  background: active ? world.primarySoft : 'rgba(10, 16, 25, 0.9)',
+                  color: active ? '#F8FAFC' : stars > 0 ? '#86EFAC' : '#94A3B8',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 3,
+                }}
+              >
+                <span>{formatHex(lv.target)}</span>
+                <span style={{ fontSize: '0.56rem', color: stars > 0 ? '#FBBF24' : '#64748B' }}>
+                  {stars > 0 ? '★'.repeat(stars) : ''}
+                </span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* 3 World Tabs + 4 Level Chips per World */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-              gap: 6,
-            }}
-          >
-            {([1, 2, 3] as const).map((wId) => {
-              const wt = WORLDS[wId];
-              const active = level.world === wId;
-              const worldSolved = HEX_LEVELS.filter(
-                (lv) => lv.world === wId && starsByLevel[lv.id] !== undefined,
-              ).length;
-              return (
-                <button
-                  key={wId}
-                  type="button"
-                  onClick={() => selectWorld(wId)}
-                  className="mono"
-                  style={{
-                    padding: '5px 6px',
-                    borderRadius: 8,
-                    fontSize: '0.7rem',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    border: `1.5px solid ${active ? wt.border : 'rgba(148, 163, 184, 0.24)'}`,
-                    background: active ? wt.primarySoft : 'rgba(15, 23, 34, 0.84)',
-                    color: active ? wt.badgeText : '#94A3B8',
-                    boxShadow: active ? `0 0 12px ${wt.glow}` : 'none',
-                  }}
-                >
-                  W{wId} · {worldSolved}/4
-                </button>
-              );
-            })}
-          </div>
-
-          <div
-            role="tablist"
-            aria-label="Livelli registro esadecimale"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-              gap: 6,
-            }}
-          >
-            {worldLevels.map((lv) => {
-              const idx = HEX_LEVELS.findIndex((item) => item.id === lv.id);
-              const stars = starsByLevel[lv.id] ?? 0;
-              const active = idx === levelIdx;
-              return (
-                <button
-                  key={lv.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => selectLevel(idx)}
-                  className="mono"
-                  style={{
-                    padding: '5px 4px',
-                    borderRadius: 8,
-                    fontSize: '0.7rem',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    border: `1.5px solid ${
-                      active
-                        ? world.primary
-                        : stars > 0
-                          ? 'rgba(34, 197, 94, 0.5)'
-                          : 'rgba(148, 163, 184, 0.24)'
-                    }`,
-                    background: active ? world.primarySoft : 'rgba(10, 16, 25, 0.9)',
-                    color: active ? '#F8FAFC' : stars > 0 ? '#86EFAC' : '#94A3B8',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 1,
-                  }}
-                >
-                  <span>{formatHex(lv.target)}</span>
-                  <span style={{ fontSize: '0.6rem', color: stars > 0 ? '#FBBF24' : '#64748B' }}>
-                    {stars > 0 ? '★'.repeat(stars) : `Lv.${lv.lvNum}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Luminous 7-Segment Hex Displays (CURRENT & TARGET) + Binary / Streak Telemetry */}
+        {/* 7-segment displays + binary telemetry */}
         <div
           style={{
             display: 'grid',
             gridTemplateColumns: 'auto auto minmax(0, 1fr)',
-            gap: 8,
+            gap: 6,
             alignItems: 'center',
-            padding: '8px 10px',
-            borderRadius: 12,
+            padding: '5px 6px',
+            borderRadius: 10,
             background: 'linear-gradient(180deg, #0D1420 0%, #060A11 100%)',
             border: `1.5px solid ${world.border}`,
-            boxShadow: `inset 0 2px 14px rgba(0, 0, 0, 0.85), 0 0 14px ${world.glow}`,
+            boxShadow: `inset 0 2px 10px rgba(0, 0, 0, 0.85), 0 0 10px ${world.glow}`,
           }}
         >
           <SevenSegmentHexDisplay
@@ -968,87 +861,50 @@ export function HexCalmGame() {
             style={{
               display: 'flex',
               flexDirection: 'column',
-              gap: 3,
-              paddingLeft: 4,
+              gap: 2,
               minWidth: 0,
+              whiteSpace: 'nowrap',
+              fontSize: '0.62rem',
+              color: '#94A3B8',
             }}
           >
-            <div style={{ fontSize: '0.68rem', color: '#94A3B8' }}>
+            <div>
               BIN <strong style={{ color: '#E2E8F0' }}>{formatBin(current)}</strong>
             </div>
-            <div style={{ fontSize: '0.68rem', color: '#94A3B8' }}>
+            <div>
               TGT <strong style={{ color: '#FDE68A' }}>{formatBin(level.target)}</strong>
             </div>
-            <div style={{ fontSize: '0.68rem', color: '#94A3B8' }}>
-              STREAK <strong style={{ color: '#FBBF24' }}>{streak}🔥</strong> · DEC{' '}
-              <strong style={{ color: '#E2E8F0' }}>{current}</strong> ·{' '}
+            <div>
+              <strong style={{ color: '#FBBF24' }}>{streak}🔥</strong> D
+              <strong style={{ color: '#E2E8F0' }}>{current}</strong>{' '}
               <span style={{ color: diffCount === 0 ? '#4ADE80' : '#CBD5E1' }}>
-                {diffCount} diff
+                Δ{diffCount}
               </span>
             </div>
           </div>
         </div>
 
-        {/* 8-Bit Engraved Metallic Switch Plate: Domed Glass LEDs + 3D Mechanical Toggle Switches */}
+        {/* 8-bit LED + toggle bank: fills the remaining height */}
         <div
           style={{
             position: 'relative',
+            flex: '1 1 0',
+            minHeight: 0,
+            overflow: 'hidden',
             background:
-              'repeating-linear-gradient(90deg, rgba(255,255,255,0.022) 0px, rgba(255,255,255,0.022) 1px, transparent 1px, transparent 3px), radial-gradient(circle at 50% 0%, rgba(167, 139, 250, 0.14) 0%, transparent 56%), linear-gradient(180deg, #252B42 0%, #161F31 55%, #0D1424 100%)',
+              'radial-gradient(circle at 50% 0%, rgba(167, 139, 250, 0.14) 0%, transparent 56%), linear-gradient(180deg, #252B42 0%, #161F31 55%, #0D1424 100%)',
             border: `1.5px solid ${isMatched ? 'rgba(16, 185, 129, 0.9)' : 'rgba(212, 175, 55, 0.65)'}`,
-            boxShadow: isMatched
-              ? '0 0 22px rgba(16, 185, 129, 0.3), inset 0 1px 0 rgba(255,255,255,0.22), inset 0 0 0 2px rgba(16, 185, 129, 0.18)'
-              : 'inset 0 2px 14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(246, 226, 156, 0.28), inset 0 0 0 2px rgba(167, 139, 250, 0.16)',
-            borderRadius: 12,
-            padding: '10px 8px',
+            borderRadius: 10,
+            padding: 4,
+            boxSizing: 'border-box',
           }}
         >
-          <div
-            className="row-between"
-            style={{
-              marginBottom: 8,
-              gap: 6,
-              padding: '0 4px 5px',
-              borderBottom: '1px solid rgba(212, 175, 55, 0.2)',
-            }}
-          >
-            <span
-              style={{
-                fontFamily: "'Cinzel', 'Didot', Georgia, serif",
-                fontSize: '0.67rem',
-                letterSpacing: '0.1em',
-                color: '#F6E29C',
-                fontWeight: 800,
-                textShadow: '0 1px 0 rgba(2, 6, 14, 0.9)',
-              }}
-            >
-              8-BIT LED &amp; TOGGLE BANK{' '}
-              {level.lockedBit !== undefined ? `(b${level.lockedBit} LOCKED)` : '(SYSTEM CONTROL)'}
-            </span>
-            {shiftAnim && (
-              <span
-                className="mono"
-                style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 800,
-                  color: '#00E6FF',
-                  textShadow: '0 0 8px rgba(0, 230, 255, 0.65)',
-                }}
-              >
-                {shiftAnim.dir === 'left'
-                  ? '◀◀ SHIFT << 1'
-                  : shiftAnim.dir === 'right'
-                    ? 'SHIFT >> 1 ▶▶'
-                    : '⟲ ROTATE LEFT (ROL)'}
-              </span>
-            )}
-          </div>
-
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
-              gap: 4,
+              gap: 3,
+              height: '100%',
             }}
           >
             {BIT_INDICES.map((bit) => {
@@ -1073,8 +929,9 @@ export function HexCalmGame() {
                   onClick={() => handleToggleBit(bit)}
                   aria-label={`Interruttore bit ${bit}, valore ${isOn ? 1 : 0}${isLocked ? ', protetto in scrittura' : ''}`}
                   style={{
-                    minHeight: 102,
-                    padding: '6px 2px',
+                    minHeight: 0,
+                    height: '100%',
+                    padding: '3px 1px',
                     borderRadius: 8,
                     cursor: isLocked ? 'not-allowed' : 'pointer',
                     border: `1.5px solid ${
@@ -1098,7 +955,7 @@ export function HexCalmGame() {
                     flexDirection: 'column',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    gap: 4,
+                    gap: 2,
                     position: 'relative',
                     overflow: 'hidden',
                   }}
@@ -1119,10 +976,10 @@ export function HexCalmGame() {
                   <span
                     style={{
                       position: 'relative',
-                      width: 22,
-                      height: 22,
+                      width: 20,
+                      height: 20,
                       borderRadius: '50%',
-                      padding: 2.5,
+                      padding: 2,
                       background:
                         'linear-gradient(145deg, #FFF2B8 0%, #D4AF37 48%, #5B420D 100%)',
                       boxShadow:
@@ -1139,8 +996,8 @@ export function HexCalmGame() {
                     <span
                       style={{
                         position: 'relative',
-                        width: 16,
-                        height: 16,
+                        width: 14,
+                        height: 14,
                         borderRadius: '50%',
                         background: isOn
                           ? isMatched
@@ -1192,8 +1049,8 @@ export function HexCalmGame() {
                     aria-hidden="true"
                     style={{
                       position: 'relative',
-                      width: 24,
-                      height: 34,
+                      width: 22,
+                      height: 30,
                       borderRadius: 6,
                       background: 'linear-gradient(180deg, #090E17 0%, #1E293B 100%)',
                       border: '1px solid rgba(148, 163, 184, 0.35)',
@@ -1232,7 +1089,7 @@ export function HexCalmGame() {
                       style={{
                         position: 'absolute',
                         width: 7,
-                        height: 18,
+                        height: 16,
                         borderRadius: 999,
                         background: isLocked
                           ? 'linear-gradient(90deg, #92400E, #F59E0B, #78350F)'
@@ -1245,8 +1102,8 @@ export function HexCalmGame() {
                           : '0 3px 5px rgba(0, 0, 0, 0.75)',
                         transformOrigin: '50% 50%',
                         transform: isOn
-                          ? 'translateY(-7px) scaleY(1.04)'
-                          : 'translateY(7px) scaleY(0.96)',
+                          ? 'translateY(-6px) scaleY(1.04)'
+                          : 'translateY(6px) scaleY(0.96)',
                         transition: 'transform 115ms cubic-bezier(0.22, 1, 0.36, 1)',
                       }}
                     >
@@ -1300,133 +1157,149 @@ export function HexCalmGame() {
             })}
           </div>
 
+          {shiftAnim && (
+            <span
+              className="mono"
+              style={{
+                position: 'absolute',
+                top: 4,
+                left: 0,
+                right: 0,
+                textAlign: 'center',
+                fontSize: '0.64rem',
+                fontWeight: 800,
+                color: '#00E6FF',
+                textShadow: '0 0 8px rgba(0, 230, 255, 0.65)',
+                pointerEvents: 'none',
+              }}
+            >
+              {shiftAnim.dir === 'left'
+                ? '◀◀ SHIFT << 1'
+                : shiftAnim.dir === 'right'
+                  ? 'SHIFT >> 1 ▶▶'
+                  : '⟲ ROTATE LEFT (ROL)'}
+            </span>
+          )}
+
           {lockNotice && (
             <div
               className="mono"
               style={{
-                marginTop: 7,
-                padding: '5px 8px',
+                position: 'absolute',
+                left: 6,
+                right: 6,
+                top: 6,
+                padding: '4px 8px',
                 borderRadius: 7,
-                background: 'rgba(245, 158, 11, 0.14)',
+                background: 'rgba(60, 40, 8, 0.94)',
                 border: '1px solid rgba(245, 158, 11, 0.45)',
                 color: '#FDE68A',
-                fontSize: '0.72rem',
+                fontSize: '0.68rem',
                 textAlign: 'center',
               }}
             >
               {lockNotice}
             </div>
           )}
+
+          {isMatched && (
+            <div
+              className="badge-success row-between"
+              style={{
+                position: 'absolute',
+                left: 6,
+                right: 6,
+                bottom: 6,
+                padding: '5px 8px',
+                borderRadius: 10,
+                fontWeight: 700,
+                border: '1.5px solid rgba(34, 197, 94, 0.78)',
+                background: 'rgba(6, 40, 26, 0.96)',
+                gap: 6,
+              }}
+            >
+              <span className="row" style={{ gap: 5, fontSize: '0.74rem', minWidth: 0 }}>
+                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                <span style={{ whiteSpace: 'nowrap' }}>
+                  {formatHex(level.target)} · {moves} mosse · {'★'.repeat(currentEarnedStars)}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="btn btn-primary mono"
+                onClick={handleNextLevel}
+                style={{ padding: '0 10px', minHeight: 32, fontSize: '0.72rem', flexShrink: 0 }}
+              >
+                <span>{levelIdx === HEX_LEVELS.length - 1 ? 'Lv.1' : `Lv.${level.lvNum + 1}`}</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Register Match Celebration Banner */}
-        {isMatched && (
-          <div
-            className="badge-success row-between"
-            style={{
-              padding: '9px 12px',
-              borderRadius: 10,
-              fontWeight: 700,
-              border: '1.5px solid rgba(34, 197, 94, 0.78)',
-              gap: 8,
-            }}
-          >
-            <span className="row" style={{ gap: 7, fontSize: '0.82rem' }}>
-              <CheckCircle2 size={18} />
-              <span>
-                MATCH {formatHex(level.target)} · {moves} mosse ·{' '}
-                {'★'.repeat(currentEarnedStars)}
-              </span>
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary mono"
-              onClick={handleNextLevel}
-              style={{ padding: '6px 10px', minHeight: 34, fontSize: '0.75rem' }}
-            >
-              <span>{levelIdx === HEX_LEVELS.length - 1 ? 'Lv.1' : `Lv.${level.lvNum + 1}`}</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-        )}
-
-        {/* Tactile Bitwise ALU Operator Keys */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(92px, 1fr))',
-            gap: 6,
-          }}
-        >
+        {/* ALU operator keys + undo (reset is in the toolbar) */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
           {BIT_OPS.map((op) => (
             <button
               key={op.id}
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-secondary mono"
+              title={op.detail}
               style={{
-                flexDirection: 'column',
-                gap: 2,
-                padding: '7px 6px',
-                minHeight: 48,
+                padding: '0 2px',
+                minHeight: 36,
+                justifyContent: 'center',
+                whiteSpace: 'nowrap',
+                fontSize: '0.68rem',
+                fontWeight: 800,
+                color: OP_TONE_COLOR[op.tone],
                 border: `1.5px solid ${OP_TONE_BORDER[op.tone]}`,
                 background:
                   'linear-gradient(180deg, rgba(22, 34, 50, 0.96), rgba(11, 17, 26, 0.98))',
-                boxShadow: '0 3px 0 rgba(0, 0, 0, 0.58)',
               }}
               onClick={() => applyValue(op.apply(current), op.tone !== 'amber', op.shiftDir)}
             >
-              <span
-                className="mono"
-                style={{ fontSize: '0.82rem', fontWeight: 800, color: OP_TONE_COLOR[op.tone] }}
-              >
-                {op.label}
-              </span>
-              <span className="muted" style={{ fontSize: '0.65rem', fontWeight: 500 }}>
-                {op.detail}
-              </span>
+              {op.label}
             </button>
           ))}
-        </div>
-
-        {/* Utility Controls */}
-        <div className="row-between" style={{ gap: 8 }}>
-          <div className="row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={handleUndo}
-              disabled={history.length <= 1 || paused}
-              style={{ padding: '6px 11px', minHeight: 36, fontSize: '0.78rem' }}
-            >
-              <Undo2 size={15} />
-              <span>Undo</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={handleReset}
-              style={{ padding: '6px 11px', minHeight: 36, fontSize: '0.78rem' }}
-            >
-              <RotateCcw size={15} />
-              <span>Reset</span>
-            </button>
-          </div>
-
           <button
             type="button"
             className="btn btn-ghost"
-            onClick={() => setShowHint((prev) => !prev)}
-            style={{ padding: '6px 10px', minHeight: 36, fontSize: '0.76rem' }}
+            onClick={handleUndo}
+            disabled={history.length <= 1 || paused}
+            aria-label="Annulla ultima mossa"
+            style={{ padding: 0, minHeight: 36, justifyContent: 'center', fontSize: '0.68rem' }}
           >
-            <span>{showHint ? 'Nascondi hint' : 'Hint 8-bit'}</span>
+            <Undo2 size={15} />
+            <span>Undo</span>
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost mono"
+            onClick={() => setHintStage((h) => Math.min(h + 1, 2))}
+            disabled={paused || isMatched}
+            aria-label="Suggerimento"
+            title="Suggerimento"
+            style={{
+              gridColumn: '1 / -1',
+              padding: '0 6px',
+              minHeight: 40,
+              justifyContent: 'center',
+              whiteSpace: 'nowrap',
+              fontSize: '0.66rem',
+              color: hintStage > 0 ? '#FDE68A' : '#94A3B8',
+            }}
+          >
+            <Lightbulb size={18} style={{ flexShrink: 0 }} />
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {hintStage === 0
+                ? 'Hint'
+                : hintStage === 1
+                  ? `1° passo: ${hintSteps[0]}`
+                  : hintSteps.join(' → ')}
+            </span>
           </button>
         </div>
-
-        {showHint && (
-          <div className="action-hint-box mono" style={{ marginTop: 0, fontSize: '0.75rem' }}>
-            {level.hint}
-          </div>
-        )}
 
         {paused && (
           <div
@@ -1434,7 +1307,7 @@ export function HexCalmGame() {
               position: 'absolute',
               inset: 0,
               zIndex: 15,
-              borderRadius: 14,
+              borderRadius: 12,
               background: 'rgba(5, 8, 17, 0.78)',
               backdropFilter: 'blur(4px)',
               display: 'flex',

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
-  Radio,
   RotateCcw,
   ShieldAlert,
   Sparkles,
@@ -577,8 +576,8 @@ export function BeamformerDefenderGame() {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const width = Math.max(280, Math.floor(el.clientWidth));
-      const height = Math.max(240, Math.floor(el.clientHeight));
+      const width = Math.max(200, Math.floor(el.clientWidth));
+      const height = Math.max(100, Math.floor(el.clientHeight));
       sizeRef.current = { width, height };
     };
     updateSize();
@@ -1561,108 +1560,39 @@ export function BeamformerDefenderGame() {
   }, [completeCurrentLevel, handlePressNull, handlePressWide, spawnCancelExplosion]);
 
   const currentLvl = LEVELS[hud.levelIdx];
-  const progressPct = currentLvl.isBoss
-    ? clamp(((BOSS_MAX_HP - hud.bossHp) / BOSS_MAX_HP) * 100, 0, 100)
-    : clamp((hud.levelProgress / currentLvl.targetResolved) * 100, 0, 100);
-
   const hudTop = (
     <div
+      className="mono"
       style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
         gap: 8,
-        flexWrap: 'wrap',
-        width: '100%',
-        padding: '6px 10px',
+        height: 40,
+        padding: '0 8px',
         borderRadius: 12,
-        background:
-          'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
-        border: '1px solid rgba(0, 230, 255, 0.38)',
-        boxShadow:
-          '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.2), inset 0 -1px 0 rgba(212, 175, 55, 0.16)',
-        backdropFilter: 'blur(12px)',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.72rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        border: '1px solid rgba(0, 230, 255, 0.36)',
       }}
+      title={`LV ${currentLvl.level}/${LEVELS.length} · ${hud.angleDeg}° · ${hud.wideMode ? 'WIDE' : 'NARROW'}`}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-cyan mono" style={{ fontSize: '0.72rem' }}>
-          <Radio size={12} />
-          <span>
-            LV {currentLvl.level}/{LEVELS.length} ·{' '}
-            {currentLvl.isBoss
-              ? `BOSS ${hud.bossHp}/${BOSS_MAX_HP}`
-              : `${hud.levelProgress}/${currentLvl.targetResolved}`}
-          </span>
-        </span>
-        <span className="badge badge-amber mono" style={{ fontSize: '0.72rem' }}>
-          SCORE {hud.score}
-        </span>
-        <span className="badge badge-cyan mono" style={{ fontSize: '0.72rem' }}>
-          {hud.angleDeg}° · {hud.wideMode ? 'WIDE' : 'NARROW'}
-        </span>
-        <span
-          className={`badge mono ${hud.integrity > 2 ? 'badge-success' : 'badge-danger'}`}
-          style={{ fontSize: '0.72rem' }}
-        >
-          {'●'.repeat(hud.integrity)}
-          {'○'.repeat(5 - hud.integrity)}
-        </span>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div
-          style={{
-            width: 50,
-            height: 6,
-            borderRadius: 999,
-            background: 'rgba(15, 23, 42, 0.9)',
-            overflow: 'hidden',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-          }}
-          aria-hidden="true"
-        >
-          <div
-            style={{
-              width: `${currentLvl.isBoss ? (hud.bossHp / BOSS_MAX_HP) * 100 : progressPct}%`,
-              height: '100%',
-              background: currentLvl.isBoss
-                ? 'linear-gradient(90deg, #EF4444, #F43F5E)'
-                : 'linear-gradient(90deg, #00E6FF, #10B981)',
-            }}
-          />
-        </div>
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva audio"
-          style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-        >
-          {audioActive ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          <span>{globalMuted ? 'MUTO' : 'AUDIO'}</span>
-        </button>
-      </div>
+      <span style={{ color: '#A5F3FC' }}>
+        LV{currentLvl.level} {currentLvl.isBoss ? `B${hud.bossHp}/${BOSS_MAX_HP}` : `${hud.levelProgress}/${currentLvl.targetResolved}`}
+      </span>
+      <span style={{ color: '#FCD34D' }}>{hud.score}</span>
+      <span style={{ color: hud.integrity > 2 ? '#6EE7B7' : '#FCA5A5', letterSpacing: '-0.05em' }}>
+        {'●'.repeat(hud.integrity)}
+        {'○'.repeat(5 - hud.integrity)}
+      </span>
     </div>
   );
 
   const overlayControls = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <div
-        className="mono"
-        style={{
-          padding: '5px 10px',
-          borderRadius: 10,
-          background: 'rgba(11, 18, 32, 0.86)',
-          border: '1px solid rgba(0, 230, 255, 0.3)',
-          fontSize: '0.72rem',
-          color: '#CBD5E1',
-          textAlign: 'center',
-        }}
-      >
-        Trascina sul radar per puntare il lobo · Tap o premi <strong style={{ color: '#F6E29C' }}>NULL</strong> per cancellare EMI/SIREN!
-      </div>
-
+    <div>
       <VirtualJoypad
         mode="2way"
         labelA="NULL"
@@ -1692,8 +1622,8 @@ export function BeamformerDefenderGame() {
         style={{
           position: 'relative',
           width: '100%',
-          height: '100%',
-          minHeight: 260,
+          flex: '1 1 0',
+          minHeight: 0,
           borderRadius: 14,
           border: '1.5px solid rgba(0, 230, 255, 0.46)',
           background: '#03060D',
@@ -1702,6 +1632,16 @@ export function BeamformerDefenderGame() {
             'inset 0 0 30px rgba(0, 0, 0, 0.88), inset 0 0 0 2px rgba(212, 175, 55, 0.24), 0 12px 30px rgba(2, 6, 14, 0.62)',
         }}
       >
+        <button
+          type="button"
+          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
+          onClick={() => setLocalAudioOn((prev) => !prev)}
+          aria-pressed={audioActive}
+          aria-label="Attiva o disattiva audio"
+          style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', opacity: 0.85 }}
+        >
+          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </button>
         <canvas
           ref={canvasRef}
           style={{

@@ -513,8 +513,8 @@ export function PhaseLockGame() {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const width = Math.max(260, Math.floor(el.clientWidth));
-      const height = Math.max(200, Math.floor(el.clientHeight));
+      const width = Math.max(200, Math.floor(el.clientWidth));
+      const height = Math.max(100, Math.floor(el.clientHeight));
       sizeRef.current = { width, height };
     };
     updateSize();
@@ -1172,74 +1172,30 @@ export function PhaseLockGame() {
   }, [levelModal, loadLevel]);
 
   const isReadyToLock = correlationPct >= LOCK_THRESHOLD_PCT;
-  const levelProgressPct = (stage.target.level / LEVELS.length) * 100;
 
   const hudTop = (
     <div
+      className="mono"
       style={{
         display: 'flex',
         alignItems: 'center',
-        justifyContent: 'space-between',
         gap: 8,
-        flexWrap: 'wrap',
-        width: '100%',
-        padding: '6px 10px',
+        height: 40,
+        padding: '0 8px',
         borderRadius: 12,
-        background:
-          'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        whiteSpace: 'nowrap',
+        overflow: 'hidden',
+        fontSize: '0.72rem',
+        fontWeight: 800,
+        color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
         border: '1px solid rgba(0, 230, 255, 0.34)',
-        boxShadow:
-          '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.16), inset 0 -1px 0 rgba(212, 175, 55, 0.14)',
-        backdropFilter: 'blur(12px)',
       }}
+      title={`LV ${stage.target.level}/${LEVELS.length} · ${levelDef.title}`}
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-        <span className="badge badge-cyan mono" style={{ fontSize: '0.72rem' }}>
-          LV {stage.target.level}/{LEVELS.length} · {levelDef.title}
-        </span>
-        <span className="badge badge-amber mono" style={{ fontSize: '0.72rem' }}>
-          SCORE {score} · x{combo}
-        </span>
-        <span
-          className={`badge mono ${isReadyToLock ? 'badge-success' : 'badge-amber'}`}
-          style={{ fontSize: '0.74rem', fontWeight: 800 }}
-        >
-          CORR {correlationPct.toFixed(1)}%
-        </span>
-      </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div
-          style={{
-            width: 56,
-            height: 6,
-            borderRadius: 999,
-            background: 'rgba(15, 23, 42, 0.9)',
-            overflow: 'hidden',
-            border: '1px solid rgba(148, 163, 184, 0.25)',
-          }}
-          aria-hidden="true"
-        >
-          <div
-            style={{
-              width: `${levelProgressPct}%`,
-              height: '100%',
-              background: 'linear-gradient(90deg, #D4AF37, #00E6FF, #10B981)',
-            }}
-          />
-        </div>
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva audio armonico"
-          style={{ minHeight: 30, padding: '3px 9px', fontSize: '0.72rem' }}
-        >
-          {audioActive ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          <span>{globalMuted ? 'MUTO' : 'TONE'}</span>
-        </button>
-      </div>
+      <span style={{ color: '#A5F3FC' }}>LV{stage.target.level}/{LEVELS.length}</span>
+      <span style={{ color: '#FCD34D' }}>{score}·x{combo}</span>
+      <span style={{ color: isReadyToLock ? '#6EE7B7' : '#FCD34D' }}>{correlationPct.toFixed(0)}%</span>
     </div>
   );
 
@@ -1248,9 +1204,9 @@ export function PhaseLockGame() {
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: 8,
-        padding: '10px 12px',
-        borderRadius: 14,
+        gap: 4,
+        padding: '6px 8px',
+        borderRadius: 12,
         background:
           'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0px, rgba(255, 255, 255, 0.014) 1px, transparent 1px, transparent 4px), linear-gradient(180deg, rgba(31, 45, 66, 0.95) 0%, rgba(14, 22, 36, 0.98) 100%)',
         border: '1.5px solid rgba(212, 175, 55, 0.44)',
@@ -1274,7 +1230,7 @@ export function PhaseLockGame() {
           step={0.01}
           defaultValue={stage.initialUser.amp}
           accent="cyan"
-          size={62}
+          size={56}
           formatValue={(v) => `${Math.round(v * 100)}%`}
           onChange={(next) => {
             if (lockFrozenRef.current || paused) return;
@@ -1289,7 +1245,7 @@ export function PhaseLockGame() {
           step={0.01}
           defaultValue={stage.initialUser.freq}
           accent="gold"
-          size={62}
+          size={56}
           formatValue={(v) => `${v.toFixed(2)}×`}
           onChange={(next) => {
             if (lockFrozenRef.current || paused) return;
@@ -1305,7 +1261,7 @@ export function PhaseLockGame() {
           unit="°"
           defaultValue={stage.initialUser.phaseDeg}
           accent="cyan"
-          size={62}
+          size={56}
           formatValue={(v) => `${Math.round(v) > 0 ? `+${Math.round(v)}` : Math.round(v)}`}
           onChange={(next) => {
             if (lockFrozenRef.current || paused) return;
@@ -1320,7 +1276,7 @@ export function PhaseLockGame() {
           step={0.01}
           defaultValue={stage.initialUser.harmonic}
           accent="gold"
-          size={62}
+          size={56}
           formatValue={(v) => `${Math.round(v * 100)}%`}
           onChange={(next) => {
             if (lockFrozenRef.current || paused) return;
@@ -1335,7 +1291,7 @@ export function PhaseLockGame() {
           className="mono"
           style={{
             height: '100%',
-            minHeight: 92,
+            minHeight: 80,
             borderRadius: 12,
             border: isReadyToLock
               ? '2px solid #10B981'
@@ -1372,7 +1328,7 @@ export function PhaseLockGame() {
         </button>
       </div>
 
-      {/* Compact Oscilloscope Status Strip */}
+      {/* Status strip + audio toggle */}
       <div
         className="mono"
         style={{
@@ -1380,36 +1336,45 @@ export function PhaseLockGame() {
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
-          fontSize: '0.72rem',
+          fontSize: '0.7rem',
           color:
             bannerState === 'locked' || isReadyToLock
               ? '#6EE7B7'
               : bannerState === 'miss'
                 ? '#FCA5A5'
                 : '#CBD5E1',
-          padding: '2px 4px',
         }}
       >
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           {bannerState === 'locked' ? (
             <>
               <Sparkles size={13} />
-              <span>PHASE LOCKED ✓ — Onda stazionaria agganciata!</span>
+              <span>PHASE LOCKED ✓</span>
             </>
           ) : bannerState === 'miss' ? (
             <>
               <Zap size={13} />
-              <span>Serve ≥ {LOCK_THRESHOLD_PCT}% di correlazione per il LOCK</span>
+              <span>Serve ≥ {LOCK_THRESHOLD_PCT}% per il LOCK</span>
             </>
           ) : isReadyToLock ? (
             <>
               <Sparkles size={13} />
-              <span>In fase! Premi LOCK per sincronizzare!</span>
+              <span>In fase! Premi LOCK</span>
             </>
           ) : (
-            <span>Trascina sullo schermo (↔ Fase, ↕ Amp) o ruota le 4 manopole (Shift = fine)</span>
+            <span>{levelDef.title} · {isDraggingWave ? 'DRAG' : 'TRIG AUTO'}</span>
           )}
         </span>
+        <button
+          type="button"
+          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
+          onClick={() => setLocalAudioOn((prev) => !prev)}
+          aria-pressed={audioActive}
+          aria-label="Attiva o disattiva audio armonico"
+          style={{ minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', flexShrink: 0 }}
+        >
+          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </button>
       </div>
     </div>
   );
@@ -1430,10 +1395,10 @@ export function PhaseLockGame() {
         style={{
           position: 'relative',
           width: '100%',
-          height: '100%',
-          minHeight: 238,
-          padding: 10,
-          borderRadius: 14,
+          flex: '1 1 0',
+          minHeight: 0,
+          padding: 6,
+          borderRadius: 12,
           background:
             'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0px, rgba(255, 255, 255, 0.018) 1px, transparent 1px, transparent 3px), linear-gradient(155deg, #33465E 0%, #1B2A3E 44%, #0C1524 100%)',
           border: '1.5px solid rgba(203, 213, 225, 0.42)',
@@ -1444,44 +1409,13 @@ export function PhaseLockGame() {
           boxSizing: 'border-box',
         }}
       >
-        {/* Top Bezel Instrument Markings */}
-        <div
-          className="mono"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            fontSize: '0.66rem',
-            fontWeight: 800,
-            letterSpacing: '0.07em',
-            color: '#CBD5E1',
-            padding: '0 6px 6px',
-            borderBottom: '1px solid rgba(212, 175, 55, 0.22)',
-            marginBottom: 6,
-          }}
-        >
-          <span
-            style={{
-              fontFamily: "'Cinzel', 'Didot', Georgia, serif",
-              color: '#F6E29C',
-              letterSpacing: '0.1em',
-              textShadow: '0 0 10px rgba(212, 175, 55, 0.28)',
-            }}
-          >
-            BDS-2500 · PHASE ALIGNMENT
-          </span>
-          <span style={{ color: '#A5F3FC' }}>
-            100 MHz · 1 GS/s · {isDraggingWave ? 'DIRECT DRAG' : 'TRIG: AUTO'}
-          </span>
-        </div>
-
         {/* Recessed Phosphor CRT Viewport */}
         <div
           ref={containerRef}
           style={{
             position: 'relative',
-            flex: '1 1 auto',
-            minHeight: 204,
+            flex: '1 1 0',
+            minHeight: 0,
             borderRadius: 10,
             overflow: 'hidden',
             background: '#02060C',
