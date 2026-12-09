@@ -1,6 +1,7 @@
 import type { PlaybackRequest, PlaybackSource } from '../types';
 import { logger } from './logger';
 import { setMusicDucked } from './musicPlayer';
+import { attachPlaybackElement, detachPlaybackElement } from './playbackTap';
 
 type AudioState = {
   playing: boolean;
@@ -87,6 +88,7 @@ async function checkAudioFileExists(url: string): Promise<boolean> {
 }
 
 function stopActiveElements(): void {
+  detachPlaybackElement();
   if (currentAudio) {
     try {
       currentAudio.onended = null;
@@ -211,16 +213,19 @@ export async function playCue(
       try {
         const audio = new Audio(url);
         currentAudio = audio;
+        attachPlaybackElement(audio);
 
         audio.onended = () => {
           if (playbackGeneration === generation) {
             currentAudio = null;
+            detachPlaybackElement();
             setAudioState({ playing: false, source: null });
           }
         };
         audio.onerror = () => {
           if (playbackGeneration === generation) {
             currentAudio = null;
+            detachPlaybackElement();
             setAudioState({ playing: false, source: null });
           }
         };
