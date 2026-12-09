@@ -46,139 +46,168 @@ function glossy(g: Ctx, x: number, y: number, rx: number, ry: number, c0: string
   g.fill();
 }
 
-function eye(g: Ctx, x: number, y: number, r: number, color: string) {
-  const gr = g.createRadialGradient(x, y, 0, x, y, r * 2.2);
-  gr.addColorStop(0, '#FFFFFF');
-  gr.addColorStop(0.3, color);
-  gr.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = gr;
-  g.beginPath();
-  g.arc(x, y, r * 2.2, 0, Math.PI * 2);
-  g.fill();
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+function txt(g: Ctx, s: string, x: number, y: number, size: number, color: string, align: CanvasTextAlign = 'center', bold = true) {
+  g.font = `${bold ? '700 ' : ''}${size}px ${MONO}`;
+  g.textAlign = align;
+  g.textBaseline = 'middle';
+  g.fillStyle = color;
+  g.fillText(s, x, y);
 }
 
-/** Articulated leg: hip -> knee -> foot, dark chitin with a light edge. */
-function leg(g: Ctx, hx: number, hy: number, kx: number, ky: number, fx: number, fy: number, col: string) {
-  g.lineCap = 'round';
-  g.lineJoin = 'round';
-  g.strokeStyle = '#05080F';
-  g.lineWidth = 1.7;
-  g.beginPath();
-  g.moveTo(hx, hy);
-  g.lineTo(kx, ky);
-  g.lineTo(fx, fy);
-  g.stroke();
-  g.strokeStyle = col;
-  g.lineWidth = 0.8;
-  g.stroke();
-}
+export const BUG_FRAMES = 4;
 
-function wing(g: Ctx, x: number, y: number, len: number, wid: number, rot: number, tint: string) {
-  g.save();
-  g.translate(x, y);
-  g.rotate(rot);
-  const gr = g.createLinearGradient(0, 0, len, 0);
-  gr.addColorStop(0, tint);
-  gr.addColorStop(0.5, 'rgba(255,255,255,0.22)');
-  gr.addColorStop(1, 'rgba(180,240,255,0.06)');
-  g.fillStyle = gr;
-  g.beginPath();
-  g.ellipse(len / 2, 0, len / 2, wid / 2, 0, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.35)';
-  g.lineWidth = 0.4;
-  g.stroke();
-  g.beginPath();
-  g.moveTo(1, 0);
-  g.lineTo(len * 0.9, 0);
-  g.stroke();
+/** NullPtr: a pointer arrow diving into a cracked 0x0 void ring. */
+function drawNullPtr(g: Ctx, f: number) {
+  const cy = 3, R = 11.5;
+  const rg = g.createRadialGradient(0, cy, 0, 0, cy, R);
+  rg.addColorStop(0, '#000000'); rg.addColorStop(0.68, '#03101B'); rg.addColorStop(0.86, '#0C7E9C'); rg.addColorStop(0.95, '#7FEFFF'); rg.addColorStop(1, '#E6FCFF');
+  g.fillStyle = rg;
+  g.beginPath(); g.arc(0, cy, R, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(0,230,255,0.75)'; g.lineWidth = 1; g.setLineDash([3, 2.2]); g.lineDashOffset = f * 1.6;
+  g.beginPath(); g.arc(0, cy, R - 3, 0, Math.PI * 2); g.stroke(); g.setLineDash([]);
+  g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 0.8;
+  g.beginPath(); g.arc(0, cy, R - 1.2, Math.PI * 1.1, Math.PI * 1.5); g.stroke();
+  txt(g, '0x0', 0, cy + 0.5, 6.2, f % 2 ? '#7FEFFF' : '#00E6FF');
+  // cracks
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = '#FF4D6D'; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(7, cy - 10); g.lineTo(4.5, cy - 6); g.lineTo(6.5, cy - 3); g.lineTo(3.5, cy + 1); g.stroke();
+  g.beginPath(); g.moveTo(-8, cy + 10); g.lineTo(-5, cy + 6); g.lineTo(-7, cy + 3); g.stroke();
+  g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 0.35;
+  g.beginPath(); g.moveTo(7, cy - 10); g.lineTo(4.5, cy - 6); g.lineTo(6.5, cy - 3); g.stroke();
+  // arrow pointing into the void
+  const pul = Math.sin(f * Math.PI / 2) * 1.1;
+  g.save(); g.translate(-12 + pul * 0.7, -10 + pul * 0.7); g.rotate(Math.PI / 4);
+  g.strokeStyle = '#03101B'; g.lineWidth = 3.8; g.beginPath(); g.moveTo(-6, 0); g.lineTo(8, 0); g.stroke();
+  g.beginPath(); g.moveTo(5, -4.6); g.lineTo(11.5, 0); g.lineTo(5, 4.6); g.closePath(); g.fillStyle = '#03101B'; g.fill(); g.stroke();
+  const ag = g.createLinearGradient(-6, -2, 8, 2); ag.addColorStop(0, '#2BC8E8'); ag.addColorStop(1, '#F2FEFF');
+  g.strokeStyle = ag; g.lineWidth = 2; g.beginPath(); g.moveTo(-6, 0); g.lineTo(8, 0); g.stroke();
+  g.fillStyle = '#E6FCFF'; g.beginPath(); g.moveTo(5.2, -3.6); g.lineTo(10.4, 0); g.lineTo(5.2, 3.6); g.closePath(); g.fill();
   g.restore();
 }
 
-function drawBug(g: Ctx, kind: BugKind, f: number) {
-  const s = f === 0 ? 1 : -1;
-  const col = BUG_COLORS[kind];
-  if (kind === 'NullPtr') {
-    for (const side of [-1, 1]) for (let i = 0; i < 3; i += 1) {
-      const y = -2 + i * 5;
-      leg(g, side * 6, y, side * (11 + s * 1.2), y + (i - 1) * 2 - 1, side * (14 + s * 1.5), y + (i - 1) * 3 + 3 * s, col);
-    }
-    glossy(g, 0, -9, 5, 4.2, '#E8FBFF', '#2BC8E8', '#06323F');
-    // mandibles
-    g.strokeStyle = '#BDEBF5';
-    g.lineWidth = 1;
-    g.beginPath();
-    g.moveTo(-2, -13); g.lineTo(-3.5, -17); g.moveTo(2, -13); g.lineTo(3.5, -17);
-    g.stroke();
-    glossy(g, 0, 3, 11, 12, '#BFF6FF', '#0FA9CC', '#04202B');
-    g.strokeStyle = 'rgba(2,20,28,0.9)';
-    g.lineWidth = 0.8;
-    g.beginPath(); g.moveTo(0, -8); g.lineTo(0, 14); g.stroke();
-    g.fillStyle = 'rgba(2,20,28,0.55)';
-    g.beginPath(); g.ellipse(0, -3, 7, 2, 0, Math.PI, 0); g.fill();
-    eye(g, -2.4, -9.5, 1.1, '#FF4D6D'); eye(g, 2.4, -9.5, 1.1, '#FF4D6D');
-  } else if (kind === 'RaceCond') {
-    wing(g, -2, -1, 17, 7, Math.PI - 0.5 - s * 0.35, 'rgba(255,225,140,0.55)');
-    wing(g, 2, -1, 17, 7, 0.5 + s * 0.35, 'rgba(255,225,140,0.55)');
-    wing(g, -2, 1, 12, 5, Math.PI - 0.15 - s * 0.3, 'rgba(255,225,140,0.4)');
-    wing(g, 2, 1, 12, 5, 0.15 + s * 0.3, 'rgba(255,225,140,0.4)');
-    for (const side of [-1, 1]) for (let i = 0; i < 3; i += 1) {
-      leg(g, side * 2, -4 + i * 3, side * (6 + s), -2 + i * 3.5, side * (8 + s), 2 + i * 4 + s, '#F6E29C');
-    }
-    glossy(g, 0, 9, 5.2, 9, '#FFF1B8', '#D4AF37', '#4B3508');
-    g.fillStyle = 'rgba(20,12,0,0.8)';
-    for (const y of [6, 10, 14]) { g.beginPath(); g.ellipse(0, y, 5, 1.1, 0, 0, Math.PI * 2); g.fill(); }
-    g.fillStyle = '#E8E8F0';
-    g.beginPath(); g.moveTo(-0.8, 17.5); g.lineTo(0.8, 17.5); g.lineTo(0, 21); g.fill();
-    glossy(g, 0, -1, 4.6, 4.2, '#FFE9A0', '#C69A22', '#3A2A04');
-    glossy(g, 0, -8, 4.4, 3.8, '#FFF1B8', '#B88A1C', '#33260A');
-    eye(g, -2.4, -8.6, 1.3, '#FF3B30'); eye(g, 2.4, -8.6, 1.3, '#FF3B30');
-    g.strokeStyle = '#F6E29C'; g.lineWidth = 0.6;
-    g.beginPath(); g.moveTo(-1.5, -11); g.quadraticCurveTo(-5, -15, -7, -14); g.moveTo(1.5, -11); g.quadraticCurveTo(5, -15, 7, -14); g.stroke();
-  } else if (kind === 'MemLeak') {
-    for (const side of [-1, 1]) for (let i = 0; i < 4; i += 1) {
-      const y = -6 + i * 5;
-      leg(g, side * 9, y, side * (14 + s), y + (i < 2 ? -3 : 3), side * (16.5 + s * 0.8), y + (i < 2 ? -1 : 6) + s, '#D8B4FE');
-    }
-    glossy(g, 0, 2, 13.5, 13, '#F1DCFF', '#9B3FE0', '#2A0B45');
-    // swollen abdomen plates
-    g.strokeStyle = 'rgba(30,6,50,0.6)'; g.lineWidth = 0.7;
-    for (const r of [4, 8, 11.5]) { g.beginPath(); g.ellipse(0, 2, r, r * 0.95, 0, Math.PI * 0.12, Math.PI * 0.88); g.stroke(); }
-    g.fillStyle = 'rgba(190,255,120,0.55)';
-    for (const [x, y, r] of [[-5, 7, 1.6], [4, 9, 1.2], [6, 3, 1]] as const) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
-    glossy(g, 0, -12, 4.6, 3.6, '#F1DCFF', '#8B33D0', '#2A0B45');
-    eye(g, -2.3, -12.6, 1.1, '#B6FF3B'); eye(g, 2.3, -12.6, 1.1, '#B6FF3B');
-  } else {
-    // Heisenbug: moth with big iridescent wings
-    const wv = 1 + s * 0.08;
-    for (const side of [-1, 1]) {
-      g.save();
-      g.scale(side, 1);
-      const gr = g.createLinearGradient(2, 0, 17, 4);
-      gr.addColorStop(0, 'rgba(120,255,200,0.75)');
-      gr.addColorStop(0.55, 'rgba(16,185,129,0.45)');
-      gr.addColorStop(1, 'rgba(0,230,255,0.15)');
-      g.fillStyle = gr;
-      g.beginPath();
-      g.moveTo(2, -3);
-      g.quadraticCurveTo(14 * wv, -16, 17 * wv, -5);
-      g.quadraticCurveTo(16 * wv, 3, 8, 6);
-      g.quadraticCurveTo(15 * wv, 12, 9, 15);
-      g.quadraticCurveTo(3, 11, 2, 4);
-      g.closePath();
-      g.fill();
-      g.strokeStyle = 'rgba(210,255,240,0.5)'; g.lineWidth = 0.5; g.stroke();
-      g.beginPath(); g.moveTo(3, -2); g.lineTo(14, -8); g.moveTo(3, 1); g.lineTo(13, 2); g.moveTo(3, 4); g.lineTo(9, 11); g.stroke();
-      g.fillStyle = 'rgba(240,255,250,0.45)';
-      g.beginPath(); g.arc(11, -4, 2.1, 0, Math.PI * 2); g.fill();
-      g.restore();
-    }
-    glossy(g, 0, 3, 3.4, 10, '#C8FFE9', '#12A06E', '#052A1C');
-    glossy(g, 0, -8, 3.6, 3.2, '#C8FFE9', '#0E8A5E', '#052A1C');
-    eye(g, -1.7, -8.6, 1, '#00E6FF'); eye(g, 1.7, -8.6, 1, '#00E6FF');
-    g.strokeStyle = '#7CF7C4'; g.lineWidth = 0.6;
-    g.beginPath(); g.moveTo(-1, -11); g.quadraticCurveTo(-4, -16, -8, -15); g.moveTo(1, -11); g.quadraticCurveTo(4, -16, 8, -15); g.stroke();
+/** NullPtr hit: the ring shatters into the word "null". */
+function drawNullHit(g: Ctx, f: number) {
+  const cy = 3;
+  g.lineCap = 'round';
+  for (let i = 0; i < 5; i += 1) {
+    const a0 = i * 1.2566 + 0.2, d = 2 + f * 0.8;
+    g.save(); g.translate(Math.cos(a0 + 0.6) * d, cy + Math.sin(a0 + 0.6) * d);
+    g.strokeStyle = i % 2 ? '#7FEFFF' : '#00E6FF'; g.lineWidth = 2;
+    g.beginPath(); g.arc(0, 0, 11, a0, a0 + 0.9); g.stroke();
+    g.restore();
   }
+  g.fillStyle = 'rgba(0,0,0,0.78)'; g.beginPath(); g.roundRect(-13, cy - 5.5, 26, 11, 2); g.fill();
+  txt(g, 'null', f % 2 ? 0.8 : 0, cy + 0.4, 9.5, '#FF4D6D');
+  txt(g, 'null', f % 2 ? -0.8 : 0.9, cy + 0.4, 9.5, 'rgba(0,230,255,0.6)');
+}
+
+function clockIcon(g: Ctx, x: number, y: number, f: number) {
+  g.strokeStyle = '#F6E29C'; g.lineWidth = 1.1;
+  g.beginPath(); g.arc(x, y, 4.2, 0, Math.PI * 2); g.stroke();
+  g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - 3); g.moveTo(x, y); const a = f * 1.1; g.lineTo(x + Math.cos(a) * 2.4, y + Math.sin(a) * 2.4); g.stroke();
+}
+function lockIcon(g: Ctx, x: number, y: number) {
+  g.strokeStyle = '#00E6FF'; g.lineWidth = 1.1;
+  g.beginPath(); g.arc(x, y - 1.2, 2.2, Math.PI, 0); g.lineTo(x + 2.2, y + 0.4); g.moveTo(x - 2.2, y - 1.2); g.lineTo(x - 2.2, y + 0.4); g.stroke();
+  g.fillStyle = '#00E6FF'; g.beginPath(); g.roundRect(x - 3.4, y + 0.2, 6.8, 4.6, 0.9); g.fill();
+  g.fillStyle = '#03101B'; g.fillRect(x - 0.5, y + 1.5, 1, 2);
+}
+
+/** RaceCond: two braided thread strands with a clock / lock flickering between them. */
+function drawRaceCond(g: Ctx, f: number) {
+  const ph = f * 0.9;
+  const col = ['#F6C94A', '#00E6FF'];
+  const pt = (t: number, s: number) => ({ x: (s ? -1 : 1) * 7 * Math.sin(t / 4.1 + ph), y: t });
+  g.lineCap = 'round';
+  for (let pass = 0; pass < 2; pass += 1) {
+    for (let t = -15; t < 15; t += 1) {
+      const front0 = Math.cos((t + 0.5) / 4.1 + ph) > 0;
+      for (let s = 0; s < 2; s += 1) {
+        const isFront = (s === 0) === front0;
+        if (isFront !== (pass === 1)) continue;
+        const a = pt(t, s), b = pt(t + 1.2, s);
+        g.strokeStyle = '#03101B'; g.lineWidth = 4; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.stroke();
+        g.strokeStyle = col[s]; g.lineWidth = 2.3; g.stroke();
+        g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 0.6; g.beginPath(); g.moveTo(a.x - 0.5, a.y); g.lineTo(b.x - 0.5, b.y); g.stroke();
+      }
+    }
+  }
+  for (const s of [0, 1]) for (const t of [-15, 15]) { const p = pt(t, s); g.fillStyle = col[s]; g.beginPath(); g.arc(p.x, p.y, 1.7, 0, Math.PI * 2); g.fill(); }
+  g.globalAlpha = f === 1 || f === 2 ? 1 : 0.55;
+  const bg = g.createRadialGradient(-1.5, -1.5, 0.5, 0, 0, 7.5);
+  bg.addColorStop(0, '#2A3C66'); bg.addColorStop(1, '#070D1A');
+  g.fillStyle = bg; g.beginPath(); g.arc(0, 0, 7, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#D4AF37'; g.lineWidth = 0.9; g.stroke();
+  if (f % 2 === 0) clockIcon(g, 0, 0, f); else lockIcon(g, 0, 0);
+  g.globalAlpha = 1;
+}
+
+/** MemLeak: a RAM module with a 0xDEAD tag, dripping glowing bytes. */
+function drawMemLeak(g: Ctx, f: number) {
+  const tg = g.createLinearGradient(0, -13, 0, 4);
+  tg.addColorStop(0, '#D8A6FF'); tg.addColorStop(0.35, '#8B33D0'); tg.addColorStop(1, '#2A0B45');
+  g.fillStyle = tg; g.beginPath(); g.roundRect(-15, -13, 30, 17, 2.5); g.fill();
+  g.strokeStyle = 'rgba(240,220,255,0.7)'; g.lineWidth = 0.7; g.stroke();
+  g.fillStyle = '#D4AF37';
+  for (let i = 0; i < 8; i += 1) g.fillRect(-13.5 + i * 3.8, 4, 2.4, 2.8);
+  g.fillStyle = '#2A0B45'; g.fillRect(-1.6, 4, 3.2, 3);
+  for (const x of [-12, -3.5, 5]) {
+    g.fillStyle = '#0B0414'; g.fillRect(x, -11, 7.5, 5.5);
+    g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(x, -11, 7.5, 0.8);
+    g.fillStyle = '#7A3EC0'; g.fillRect(x + 1.2, -9, 1.2, 1.2); g.fillRect(x + 3, -9, 1.2, 1.2);
+  }
+  txt(g, '0xDEAD', 0, -2.2, 5.4, f % 2 ? '#B6FF3B' : '#E5FFA0');
+  g.fillStyle = 'rgba(255,255,255,0.4)'; g.beginPath(); g.ellipse(-8, -12, 5, 0.9, 0, 0, Math.PI * 2); g.fill();
+  // leaking bytes
+  for (const [x, o, glyph] of [[-9.5, 0, '1'], [0, 5, '0'], [9, 10, '1']] as const) {
+    const t = ((f * 4 + o) % 16) / 16;
+    const y = 7.5 + t * 8;
+    const a = 1 - t * 0.65;
+    g.fillStyle = `rgba(182,255,59,${0.35 * a})`; g.fillRect(x - 0.45, 7, 0.9, Math.max(0, y - 7));
+    const dg = g.createRadialGradient(x, y, 0, x, y, 3);
+    dg.addColorStop(0, `rgba(255,255,255,${a})`); dg.addColorStop(0.35, `rgba(182,255,59,${a * 0.9})`); dg.addColorStop(1, 'rgba(182,255,59,0)');
+    g.fillStyle = dg; g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill();
+    if (t > 0.45) txt(g, glyph, x + 3.8, y + 0.5, 4.6, `rgba(190,255,90,${a})`);
+  }
+}
+
+/** Heisenbug: glitching translucent block, chromatic aberration and scanlines. */
+function drawHeisenbug(g: Ctx, f: number) {
+  const ox = [-2.6, 1.6, 2.8, -1.2][f];
+  const block = (dx: number, fill: string) => { g.fillStyle = fill; g.beginPath(); g.roundRect(-11 + dx, -10, 22, 20, 3); g.fill(); };
+  g.globalCompositeOperation = 'lighter';
+  block(ox, 'rgba(255,40,90,0.5)');
+  block(-ox, 'rgba(0,230,255,0.5)');
+  block(0, 'rgba(16,185,129,0.55)');
+  g.strokeStyle = 'rgba(190,255,230,0.65)'; g.lineWidth = 0.8;
+  g.beginPath(); g.roundRect(-11, -10, 22, 20, 3); g.stroke();
+  g.strokeStyle = 'rgba(255,70,110,0.55)'; g.beginPath(); g.roundRect(-11 + ox, -10, 22, 20, 3); g.stroke();
+  txt(g, '?', ox * 0.5, 0.5, 15, 'rgba(255,255,255,0.9)');
+  txt(g, '?', -ox, 0.5, 15, 'rgba(0,230,255,0.5)');
+  // glitch slices
+  const sl = [[-6, 2.2], [3, 1.6]];
+  g.fillStyle = 'rgba(160,255,240,0.65)';
+  for (const [y, h] of sl) g.fillRect(-13 + ((f * 5 + y * 3) % 7) - 3, y + (f % 2) * 2, 26, h);
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = 'rgba(0,0,0,0.42)';
+  for (let y = -12 + (f % 2); y < 12; y += 3) g.fillRect(-14, y, 28, 1);
+  g.globalCompositeOperation = 'source-over';
+}
+
+function drawBug(g: Ctx, kind: BugKind, f: number) {
+  if (kind === 'NullPtr') drawNullPtr(g, f);
+  else if (kind === 'RaceCond') drawRaceCond(g, f);
+  else if (kind === 'MemLeak') drawMemLeak(g, f);
+  else drawHeisenbug(g, f);
+}
+
+function drawBugHit(g: Ctx, kind: BugKind, f: number): boolean {
+  if (kind !== 'NullPtr') return false;
+  drawNullHit(g, f);
+  return true;
 }
 
 function flashed(src: HTMLCanvasElement): HTMLCanvasElement {
@@ -244,49 +273,68 @@ function drawShip(g: Ctx) {
   g.fillRect(1.1, 19.5, 3.2, 0.7);
 }
 
+function crack(g: Ctx, pts: number[][], col: string) {
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  g.strokeStyle = '#05080F'; g.lineWidth = 2.2;
+  g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.stroke();
+  g.strokeStyle = col; g.lineWidth = 0.9; g.stroke();
+}
+
 function drawBoss(g: Ctx, omega: boolean) {
-  const hi = omega ? '#7A3A2A' : '#4A5F86';
-  const mid = omega ? '#33161A' : '#1B2A47';
-  const lo = omega ? '#120508' : '#070D1A';
-  const accent = omega ? '#FF4D4D' : '#00E6FF';
-  // cables
-  g.strokeStyle = '#05080F'; g.lineWidth = 2.4; g.lineCap = 'round';
-  for (const x of [-52, -26, 0, 26, 52]) {
-    g.beginPath(); g.moveTo(x, 20); g.quadraticCurveTo(x + (x % 2 ? 9 : -9), 30, x * 1.1, 34); g.stroke();
-  }
-  g.strokeStyle = accent; g.lineWidth = 0.6;
-  for (const x of [-52, -26, 0, 26, 52]) {
-    g.beginPath(); g.moveTo(x, 20); g.quadraticCurveTo(x + (x % 2 ? 9 : -9), 30, x * 1.1, 34); g.stroke();
-  }
-  const bg = g.createLinearGradient(0, -28, 0, 24);
-  bg.addColorStop(0, hi); bg.addColorStop(0.18, mid); bg.addColorStop(1, lo);
-  g.fillStyle = bg;
-  g.beginPath(); g.roundRect(-72, -28, 144, 50, 7); g.fill();
-  g.strokeStyle = '#D4AF37'; g.lineWidth = 1.3; g.stroke();
-  g.strokeStyle = 'rgba(255,255,255,0.25)'; g.lineWidth = 0.6;
-  g.beginPath(); g.moveTo(-68, -26.5); g.lineTo(68, -26.5); g.stroke();
-  // panel seams + rivets
-  g.strokeStyle = 'rgba(0,0,0,0.55)'; g.lineWidth = 0.8;
-  for (const x of [-36, 0, 36]) { g.beginPath(); g.moveTo(x, -26); g.lineTo(x, 20); g.stroke(); }
-  g.fillStyle = '#9FB0CF';
-  for (const x of [-68, 68]) for (const y of [-24, 18]) { g.beginPath(); g.arc(x, y, 1.1, 0, Math.PI * 2); g.fill(); }
-  // vents with glow
-  for (const x of [-54, -18, 18, 54]) {
-    const vg = g.createLinearGradient(0, -14, 0, 4);
-    vg.addColorStop(0, '#05080F'); vg.addColorStop(1, omega ? '#7F1D1D' : '#064E5C');
-    g.fillStyle = vg;
-    g.fillRect(x - 11, -14, 22, 18);
-    g.strokeStyle = accent; g.lineWidth = 0.5;
-    for (let i = 0; i < 4; i += 1) { g.beginPath(); g.moveTo(x - 10, -12 + i * 4.5); g.lineTo(x + 10, -12 + i * 4.5); g.stroke(); }
-  }
-  // central eye
-  eye(g, 0, -4, 7, omega ? '#FF2D2D' : '#00E6FF');
-  g.fillStyle = '#05080F'; g.beginPath(); g.ellipse(0, -4, 2, 5.5, 0, 0, Math.PI * 2); g.fill();
-  g.fillStyle = omega ? '#FFD0D0' : '#E6FCFF'; g.beginPath(); g.ellipse(-0.6, -5.5, 0.7, 2, 0, 0, Math.PI * 2); g.fill();
-  // gun pods
-  for (const x of [-64, 64]) {
-    g.fillStyle = '#0B1220'; g.fillRect(x - 3, 20, 6, 10);
-    g.fillStyle = accent; g.fillRect(x - 1.5, 28, 3, 2);
+  if (omega) {
+    // spiky glitch silhouette
+    g.fillStyle = '#1A0509';
+    g.beginPath(); g.moveTo(-74, -10);
+    for (let i = 0; i <= 14; i += 1) g.lineTo(-74 + i * 10.6, i % 2 ? -34 : -26);
+    g.lineTo(74, 18);
+    for (let i = 14; i >= 0; i -= 1) g.lineTo(-74 + i * 10.6, i % 2 ? 29 : 23);
+    g.closePath(); g.fill();
+    const bg = g.createLinearGradient(0, -28, 0, 24);
+    bg.addColorStop(0, '#7A1F2B'); bg.addColorStop(0.3, '#3A0B14'); bg.addColorStop(1, '#12040A');
+    g.fillStyle = bg; g.beginPath(); g.roundRect(-70, -27, 140, 50, 4); g.fill();
+    g.strokeStyle = '#FF4D4D'; g.lineWidth = 1.3; g.stroke();
+    // scanlines
+    g.fillStyle = 'rgba(255,90,90,0.10)';
+    for (let y = -26; y < 22; y += 3) g.fillRect(-69, y, 138, 1);
+    // error glyphs
+    const gl: [string, number, number, number][] = [['0xDEAD', -50, -19, 6], ['kernel panic', 44, -21, 5], ['SIGSEGV', -52, 4, 5.5], ['0x0', 50, 3, 7], ['!', -64, -8, 10], ['!', 64, -8, 10]];
+    for (const [s, x, y, sz] of gl) txt(g, s, x, y, sz, 'rgba(255,120,120,0.8)');
+    // core
+    const cg = g.createRadialGradient(0, -6, 1, 0, -6, 21);
+    cg.addColorStop(0, '#FFFFFF'); cg.addColorStop(0.22, '#FF7A7A'); cg.addColorStop(0.6, '#D91A2A'); cg.addColorStop(1, 'rgba(120,0,10,0)');
+    g.fillStyle = cg; g.beginPath(); g.arc(0, -6, 21, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#FFD0D0'; g.lineWidth = 1; g.beginPath(); g.arc(0, -6, 12, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = '#4A0008'; g.beginPath(); g.moveTo(0, -14); g.lineTo(9, 3); g.lineTo(-9, 3); g.closePath(); g.fill();
+    txt(g, '!', 0, -3.5, 13, '#FFFFFF');
+    // banner
+    g.fillStyle = 'rgba(0,0,0,0.78)'; g.fillRect(-52, 9, 104, 11);
+    g.strokeStyle = '#FF4D4D'; g.lineWidth = 0.6; g.strokeRect(-52, 9, 104, 11);
+    txt(g, 'Segmentation fault', 0, 14.7, 7.4, '#FF6B6B');
+    txt(g, 'Segmentation fault', 0.7, 14.7, 7.4, 'rgba(0,230,255,0.45)');
+    crack(g, [[-40, -27], [-36, -18], [-42, -10]], '#FFB0B0');
+    crack(g, [[34, 23], [38, 16], [33, 11]], '#FFB0B0');
+  } else {
+    // spaghetti cables behind
+    g.lineCap = 'round';
+    const loops: number[][] = [[-60, 22, -74, 38, -40, 33], [-30, 22, -22, 40, 8, 33], [20, 22, 46, 40, 58, 30], [58, 22, 80, 36, 66, 33], [-68, -12, -80, -30, -56, -33], [68, -10, 82, -26, 56, -33]];
+    for (const [x0, y0, cx, cy, x1, y1] of loops) {
+      g.strokeStyle = '#05080F'; g.lineWidth = 3; g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(cx, cy, x1, y1); g.stroke();
+      g.strokeStyle = x0 % 3 ? '#8E97AB' : '#D4AF37'; g.lineWidth = 1.2; g.stroke();
+    }
+    const bg = g.createLinearGradient(-70, 0, 70, 0);
+    bg.addColorStop(0, '#1C212C'); bg.addColorStop(0.35, '#4A5367'); bg.addColorStop(0.55, '#343C4E'); bg.addColorStop(1, '#171B25');
+    g.fillStyle = bg; g.beginPath(); g.roundRect(-68, -30, 136, 54, 3); g.fill();
+    g.strokeStyle = '#D4AF37'; g.lineWidth = 1.2; g.stroke();
+    g.fillStyle = 'rgba(255,255,255,0.18)'; g.fillRect(-67, -29, 134, 1.5);
+    // stack trace text
+    const lines: [string, string][] = [
+      ['Exception in thread "main"', '#FF7A7A'], ['  at Legacy.run(Legacy.java:9001)', '#EEF2FA'], ['  at Util.doStuff(Util.java:42)', '#DCE3F2'],
+      ['  at goto_spaghetti(old.c:1998)', '#EEF2FA'], ['// TODO: fix before release', '#7FEFFF'], ['  ... 1337 more', '#9AA3B5'],
+    ];
+    lines.forEach(([s, c], i) => txt(g, s, -63, -24 + i * 7.2, 5.6, c, 'left', true));
+    crack(g, [[-20, -30], [-14, -20], [-22, -10], [-12, 0], [-18, 12], [-10, 24]], '#FF5A5A');
+    crack(g, [[44, -30], [38, -18], [48, -8], [40, 6]], '#FF5A5A');
+    for (const x of [-64, 64]) { g.fillStyle = '#0B1220'; g.fillRect(x - 3, 22, 6, 9); g.fillStyle = '#00E6FF'; g.fillRect(x - 1.5, 29, 3, 2); }
   }
 }
 
@@ -309,14 +357,17 @@ function streak(wWorld: number, hWorld: number, k: number, rgb: string): HTMLCan
   return c;
 }
 
-function orb(r: number, k: number, rgb: string): HTMLCanvasElement {
-  const { c, g } = mk(r * 2, r * 2, k);
-  const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
-  gr.addColorStop(0, 'rgba(255,255,255,1)');
-  gr.addColorStop(0.3, `rgba(${rgb},0.95)`);
-  gr.addColorStop(1, `rgba(${rgb},0)`);
-  g.fillStyle = gr;
-  g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill();
+function token(w: number, h: number, k: number, glyph: string, size: number, shard: boolean): HTMLCanvasElement {
+  const { c, g } = mk(w, h, k);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, Math.max(w, h) / 2);
+  gr.addColorStop(0, 'rgba(255,70,90,0.55)'); gr.addColorStop(1, 'rgba(255,40,60,0)');
+  g.fillStyle = gr; g.fillRect(-w / 2, -h / 2, w, h);
+  if (shard) {
+    g.fillStyle = 'rgba(255,70,90,0.85)';
+    g.beginPath(); g.moveTo(0, -h / 2 + 1); g.lineTo(w / 2 - 2, -1); g.lineTo(2, h / 2 - 1); g.lineTo(-w / 2 + 2, 1); g.closePath(); g.fill();
+    g.strokeStyle = '#FFD0D0'; g.lineWidth = 0.7; g.stroke();
+  }
+  txt(g, glyph, 0, 0.5, size, '#FFE6E6');
   return c;
 }
 
@@ -336,6 +387,7 @@ function capsule(kind: PowerUpKind, k: number): HTMLCanvasElement {
   return c;
 }
 
+export const FRAGS = [';', '{}', '0x', '}', '<>', '/*', '();'];
 const GLYPHS = '01{}<>/;=()[]$#&*+-';
 
 function backgrounds(pw: number, ph: number, k: number) {
@@ -374,6 +426,14 @@ function backgrounds(pw: number, ph: number, k: number) {
       rain.g.fillText(GLYPHS[Math.floor(rnd() * GLYPHS.length)], x, y0 + i * 11 * k);
     }
   }
+  const LINES = ['$ ./run --prod', 'Segmentation fault', 'null is not a function', 'ERROR 0x0000007B', 'git push --force', 'TODO: fix later', 'Traceback (most recent call last)', 'undefined is not an object'];
+  rain.g.textAlign = 'left';
+  rain.g.font = `${Math.round(7.5 * k)}px "JetBrains Mono", monospace`;
+  for (let i = 0; i < 9; i += 1) {
+    const ln = LINES[Math.floor(rnd() * LINES.length)];
+    rain.g.fillStyle = ln.startsWith('Seg') || ln.startsWith('ERR') ? 'rgba(255,90,110,0.16)' : 'rgba(0,230,255,0.13)';
+    rain.g.fillText(ln, rnd() * pw * 0.45, (i + rnd() * 0.8) * (ph / 9));
+  }
   const near = mkTile();
   for (let i = 0; i < 26; i += 1) {
     const s = (0.9 + rnd() * 1.1) * k;
@@ -395,6 +455,8 @@ export interface SpriteSet {
   orb: Record<BugKind | 'boss', HTMLCanvasElement>;
   capsule: Record<PowerUpKind, HTMLCanvasElement>;
   glow: HTMLCanvasElement;
+  /** Code fragment (`;` `{}` `0x`...) for explosion debris, cached per colour. */
+  frag: (color: string, i: number) => HTMLCanvasElement;
   bgFar: HTMLCanvasElement;
   bgRain: HTMLCanvasElement;
   bgNear: HTMLCanvasElement;
@@ -405,8 +467,11 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
   const bug = {} as Record<BugKind, HTMLCanvasElement[]>;
   const bugHit = {} as Record<BugKind, HTMLCanvasElement[]>;
   for (const kind of kinds) {
-    bug[kind] = [0, 1].map((f) => { const { c, g } = mk(BUG_W, BUG_H, k); drawBug(g, kind, f); return c; });
-    bugHit[kind] = bug[kind].map(flashed);
+    bug[kind] = Array.from({ length: BUG_FRAMES }, (_, f) => { const { c, g } = mk(BUG_W, BUG_H, k); drawBug(g, kind, f); return c; });
+    bugHit[kind] = bug[kind].map((src, f) => {
+      const { c, g } = mk(BUG_W, BUG_H, k);
+      return drawBugHit(g, kind, f) ? c : flashed(src);
+    });
   }
   const boss = [false, true].map((om) => { const { c, g } = mk(BOSS_W, BOSS_H, k); drawBoss(g, om); return c; });
   const ship = (() => { const { c, g } = mk(SHIP_W, SHIP_H, k); drawShip(g); return c; })();
@@ -425,9 +490,21 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
     g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 32, 0, Math.PI * 2); g.fill();
     return c;
   })();
+  const fragCache = new Map<string, HTMLCanvasElement>();
+  const frag = (color: string, i: number) => {
+    const key = `${color}|${i % FRAGS.length}`;
+    let c = fragCache.get(key);
+    if (!c) {
+      const m = mk(14, 10, k);
+      txt(m.g, FRAGS[i % FRAGS.length], 0, 0.5, 9, color);
+      c = m.c;
+      fragCache.set(key, c);
+    }
+    return c;
+  };
   const bgs = backgrounds(pw, ph, k);
   return {
-    k, bug, bugHit, boss, bossHit: boss.map(flashed), ship, flame, glow,
+    k, bug, bugHit, boss, bossHit: boss.map(flashed), ship, flame, glow, frag,
     streak: {
       SINGLE: streak(4, 22, k, '246,200,70'),
       DOUBLE: streak(4, 22, k, '0,230,255'),
@@ -435,8 +512,8 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
       BEAM: streak(10, 46, k, '244,114,182'),
     },
     orb: {
-      NullPtr: orb(7, k, '0,230,255'), RaceCond: orb(7, k, '255,190,60'), MemLeak: orb(9, k, '190,90,255'),
-      Heisenbug: orb(7, k, '60,255,170'), boss: orb(9, k, '255,70,70'),
+      NullPtr: token(16, 16, k, '!', 13, false), RaceCond: token(22, 12, k, 'Err', 7.5, false), MemLeak: token(22, 12, k, 'OOM', 7, false),
+      Heisenbug: token(16, 16, k, '??', 8, false), boss: token(20, 20, k, '!!', 9, true),
     },
     capsule: { DOUBLE: capsule('DOUBLE', k), TRIPLE: capsule('TRIPLE', k), BEAM: capsule('BEAM', k), SHIELD: capsule('SHIELD', k) },
     bgFar: bgs.far, bgRain: bgs.rain, bgNear: bgs.near,
@@ -444,8 +521,8 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
 }
 
 /** Small data URLs of the bugs for the level intro card. */
-export function bugIconUrls(): Record<BugKind | 'boss', string> {
-  const out = {} as Record<BugKind | 'boss', string>;
+export function bugIconUrls(): Record<BugKind | 'boss' | 'omega', string> {
+  const out = {} as Record<BugKind | 'boss' | 'omega', string>;
   for (const kind of ['NullPtr', 'RaceCond', 'MemLeak', 'Heisenbug'] as BugKind[]) {
     const { c, g } = mk(BUG_W, BUG_H, 2);
     drawBug(g, kind, 0);
@@ -454,6 +531,9 @@ export function bugIconUrls(): Record<BugKind | 'boss', string> {
   const { c, g } = mk(BOSS_W, BOSS_H, 1);
   drawBoss(g, false);
   out.boss = c.toDataURL();
+  const o = mk(BOSS_W, BOSS_H, 1);
+  drawBoss(o.g, true);
+  out.omega = o.c.toDataURL();
   return out;
 }
 

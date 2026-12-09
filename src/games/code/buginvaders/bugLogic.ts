@@ -30,10 +30,10 @@ export const LEVELS: readonly LevelDef[] = [
 ];
 
 export const BUG_INFO: Record<BugKind, { label: string; value: number; blurb: string }> = {
-  NullPtr: { label: 'NullPtr', value: 10, blurb: 'scarabeo ciano' },
-  RaceCond: { label: 'RaceCond', value: 15, blurb: 'vespa dorata, si tuffa' },
-  MemLeak: { label: 'MemLeak', value: 25, blurb: 'tozzo viola, resistente' },
-  Heisenbug: { label: 'Heisenbug', value: 20, blurb: 'falena verde, sfarfalla' },
+  NullPtr: { label: 'NullPtr', value: 10, blurb: 'puntatore nel vuoto: 0x0 e arrivederci' },
+  RaceCond: { label: 'RaceCond', value: 15, blurb: 'due thread, un lucchetto, zero ordine' },
+  MemLeak: { label: 'MemLeak', value: 25, blurb: 'perde byte ovunque e ingrassa col tempo' },
+  Heisenbug: { label: 'Heisenbug', value: 20, blurb: 'sparisce appena lo guardi' },
 };
 
 export const BOSS_VALUE = 500;

@@ -27,7 +27,7 @@ interface Enemy {
 interface Bolt { x: number; y: number; vx: number; vy: number; w: Weapon; pierce: boolean; hit: Set<number> | null }
 interface EBolt { x: number; y: number; vx: number; vy: number; kind: BugKind | 'boss' }
 interface Cap { x: number; y: number; kind: PowerUpKind; t: number }
-interface Part { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; rot: number; vr: number; color: string; debris: boolean }
+interface Part { gi: number; x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; rot: number; vr: number; color: string; debris: boolean }
 interface Ring { x: number; y: number; life: number; max: number; r: number }
 interface Boss { active: boolean; x: number; y: number; ty: number; hp: number; maxHp: number; dir: 1 | -1; fireT: number; minionT: number; capT: number; hit: number; omega: boolean }
 
@@ -234,11 +234,11 @@ export function BugInvadersGame() {
       const nSpark = Math.round((big ? 26 : 10) * ps), nDeb = Math.round((big ? 14 : 5) * ps);
       for (let i = 0; i < nSpark && s.parts.length < 160; i += 1) {
         const a = Math.random() * Math.PI * 2, v = (big ? 60 : 40) + Math.random() * (big ? 150 : 90);
-        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.35 + Math.random() * 0.3, max: 0.65, size: 1, rot: 0, vr: 0, color: Math.random() < 0.4 ? '#FFE9A0' : color, debris: false });
+        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.35 + Math.random() * 0.3, max: 0.65, size: 1, rot: 0, vr: 0, color: Math.random() < 0.4 ? '#FFE9A0' : color, debris: false, gi: 0 });
       }
       for (let i = 0; i < nDeb && s.parts.length < 160; i += 1) {
         const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 100;
-        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, life: 0.7 + Math.random() * 0.5, max: 1.2, size: (big ? 2.5 : 1.6) + Math.random() * 1.6, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, color, debris: true });
+        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, life: 0.7 + Math.random() * 0.5, max: 1.2, size: (big ? 2.5 : 1.6) + Math.random() * 1.6, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, color, debris: true, gi: Math.floor(Math.random() * 7) });
       }
       s.rings.push({ x, y, life: 0.4, max: 0.4, r: big ? 56 : 24 });
       s.flashes.push({ x, y, life: 0.25, max: 0.25, r: big ? 70 : 34 });
@@ -514,15 +514,22 @@ export function BugInvadersGame() {
         ctx.drawImage((bs.hit > 0 ? sp.bossHit : sp.boss)[bs.omega ? 1 : 0], bs.x - BOSS_W / 2, bs.y - BOSS_H / 2, BOSS_W, BOSS_H);
       }
       // enemies
-      const frame = Math.floor(s.time * 7) % 2;
+      const frame = Math.floor(s.time * 8);
       for (const e of s.enemies) {
         const set = e.hit > 0 ? sp.bugHit : sp.bug;
-        if (e.kind === 'Heisenbug') ctx.globalAlpha = 0.62 + 0.38 * Math.pow(Math.sin(s.time * 8 + e.phase), 2);
-        const img = set[e.kind][(frame + (e.id & 1)) % 2];
+        const frames = set[e.kind];
+        let jx = 0;
+        if (e.kind === 'Heisenbug') {
+          // observer effect: nearly invisible while the ship is right below
+          const seen = Math.abs(e.x - s.px) < 20 && e.y < s.py;
+          const fl = Math.pow(Math.sin(s.time * 8 + e.phase), 2);
+          ctx.globalAlpha = seen ? 0.12 + 0.12 * fl : 0.55 + 0.4 * fl;
+        } else if (e.kind === 'RaceCond') jx = Math.sin(s.time * 41 + e.phase * 7) * 1.1 * (Math.sin(s.time * 3 + e.phase) > 0.2 ? 1 : 0.3);
+        const img = frames[(frame + e.id) % frames.length];
         const bank = e.mode === 'dive' ? clamp(e.vx / 120, -0.5, 0.5) : 0;
         if (bank) {
-          ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(bank); ctx.drawImage(img, -BUG_W / 2, -BUG_H / 2, BUG_W, BUG_H); ctx.restore();
-        } else ctx.drawImage(img, e.x - BUG_W / 2, e.y - BUG_H / 2, BUG_W, BUG_H);
+          ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(bank); ctx.drawImage(img, -BUG_W / 2 + jx, -BUG_H / 2, BUG_W, BUG_H); ctx.restore();
+        } else ctx.drawImage(img, e.x - BUG_W / 2 + jx, e.y - BUG_H / 2, BUG_W, BUG_H);
         ctx.globalAlpha = 1;
       }
       // light streaks
@@ -534,8 +541,8 @@ export function BugInvadersGame() {
       }
       for (const eb of s.ebolts) {
         const img = sp.orb[eb.kind];
-        const w = img.width / k;
-        ctx.drawImage(img, eb.x - w / 2, eb.y - w / 2, w, w);
+        const w = img.width / k, h = img.height / k;
+        ctx.drawImage(img, eb.x - w / 2, eb.y - h / 2, w, h);
       }
       ctx.globalCompositeOperation = 'source-over';
       // power-up capsules
@@ -587,9 +594,10 @@ export function BugInvadersGame() {
       for (const p of s.parts) {
         if (!p.debris) continue;
         ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.max * 1.6));
-        ctx.fillStyle = p.color;
-        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
-        ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+        const fr = sp.frag(p.color, p.gi);
+        const fs = 0.55 + p.size / 5;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot * 0.25);
+        ctx.drawImage(fr, -7 * fs, -5 * fs, 14 * fs, 10 * fs);
         ctx.restore();
       }
       ctx.globalAlpha = 1;
@@ -729,7 +737,7 @@ export function BugInvadersGame() {
                 ))}
                 {def.boss && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left' }}>
-                    <img src={icons.boss} alt="" width={60} height={27} />
+                    <img src={def.boss.omega ? icons.omega : icons.boss} alt="" width={60} height={27} />
                     <span className="mono" style={{ fontSize: '0.72rem', color: '#FCA5A5' }}><b>BOSS</b> +1 vita</span>
                   </div>
                 )}
