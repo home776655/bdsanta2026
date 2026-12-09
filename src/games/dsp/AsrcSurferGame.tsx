@@ -1,1257 +1,356 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  ChevronRight,
-  Sparkles,
-  Trophy,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import type { CSSProperties } from 'react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { VirtualJoypad, type JoypadState } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
-import { ChiptuneSynth } from '../../utils/chiptune';
-import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audioSettings';
+import { AdaptiveQualityMonitor } from '../../utils/adaptiveQuality';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
+import {
+  LEVELS,
+  LOCK_HOLD_SEC,
+  SPEED_UNIT,
+  clamp,
+  createSim,
+  levelDef,
+  mergeBest,
+  ratioOf,
+  starsFromTime,
+  stepSim,
+  totalTime,
+} from './asrcSurferLogic';
+import type { BestRecord, SimEvent, SimState } from './asrcSurferLogic';
+import type { SceneHandle } from './asrc/scene';
 
-type StreamItemKind = 'sync' | 'turbo' | 'magnet' | 'shield' | 'spike';
+/*
+ * ASRC Buffer Surfer (3D, camera behind the surfer).
+ * The wave face is the FIFO buffer: lip = overrun, flats = underrun, pocket = half full.
+ * One thumb: drag = carve up/down the face, hold = crouch (accelerate), release = stand (slow).
+ * Layout follows the ArcadeStage contract: one root with `flex: 1 1 0; min-height: 0`, canvas sized from the box.
+ */
 
-interface StreamItem {
-  id: number;
-  kind: StreamItemKind;
-  fifoX: number; // 0..100
-  depth: number; // 0 (vanishing point) .. 1.15 (past camera)
-  speed: number;
-  phase: number;
-  resolved: boolean;
+const BEST_KEY = 'asrcsurfer:best';
+const HUD_MS = 110;
+
+type Phase = 'intro' | 'play' | 'done';
+
+interface LevelModal {
+  completedLevel: number;
+  timeSec: number;
+  stars: 1 | 2 | 3;
+  best: BestRecord;
+  newBest: boolean;
+  isCampaignWin: boolean;
+  orbs: number;
+  lockSec: number;
+  wipeouts: number;
 }
 
-interface SplashParticle {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  color: string;
-  size: number;
+interface Hud {
+  score: number;
+  time: number;
 }
 
-interface SpeedStreak {
-  angle: number;
-  depth: number;
-  speed: number;
-}
+const TOAST_BY_EVENT: Partial<Record<SimEvent, { text: string; sub: string; color: string }>> = {
+  lock: { text: 'RATIO LOCKED', sub: 'tubo! SYNC doppi', color: '#6EE7B7' },
+  spike: { text: 'JITTER!', sub: '+1 s', color: '#FCA5A5' },
+  'wipeout-lip': { text: 'OVERRUN', sub: "l'onda si chiude · +3 s", color: '#FCA5A5' },
+  'wipeout-flat': { text: 'UNDERRUN', sub: "l'onda muore · +3 s", color: '#FCA5A5' },
+};
 
-interface SampleRateLevel {
-  level: number;
-  name: string;
-  rateLabel: string;
-  targetSyncs: number;
-  basePpm: number;
-  thermalAmp: number;
-  thermalFreq: number;
-  flowSpeed: number;
-}
-
-const LEVELS: readonly SampleRateLevel[] = [
-  {
-    level: 1,
-    name: '44.1 kHz',
-    rateLabel: '44.1 kHz · +45 ppm',
-    targetSyncs: 5,
-    basePpm: 45,
-    thermalAmp: 0,
-    thermalFreq: 0,
-    flowSpeed: 0.36,
-  },
-  {
-    level: 2,
-    name: '48 kHz',
-    rateLabel: '48 kHz · -58 ppm',
-    targetSyncs: 6,
-    basePpm: -58,
-    thermalAmp: 8,
-    thermalFreq: 0.45,
-    flowSpeed: 0.41,
-  },
-  {
-    level: 3,
-    name: '96 kHz',
-    rateLabel: '96 kHz · Drift Osc.',
-    targetSyncs: 7,
-    basePpm: 36,
-    thermalAmp: 34,
-    thermalFreq: 0.6,
-    flowSpeed: 0.47,
-  },
-  {
-    level: 4,
-    name: '192 kHz Thermal Drift',
-    rateLabel: '192 kHz · Thermal Drift',
-    targetSyncs: 8,
-    basePpm: -48,
-    thermalAmp: 46,
-    thermalFreq: 0.8,
-    flowSpeed: 0.54,
-  },
-];
-
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
-}
-
-function projectTunnelPoint(
-  fifoPct: number,
-  depth: number,
-  width: number,
-  height: number,
-  vpX: number,
-  vpY: number,
-): { x: number; y: number; scale: number; halfW: number } {
-  const craftY = height * 0.78;
-  const p = 0.06 + 0.94 * Math.pow(Math.max(0, depth), 1.85);
-  const y = vpY + p * (craftY - vpY);
-  const halfW = width * 0.055 + p * (width * 0.41);
-  const laneNorm = (clamp(fifoPct, 0, 100) - 50) / 50;
-  const x = vpX + laneNorm * halfW;
-  const scale = 0.22 + p * 0.96;
-  return { x, y, scale, halfW };
-}
-
-function drawHexDataCrystal(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  r: number,
-  isTurbo: boolean,
-  phase: number,
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-
-  const aura = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 2.0);
-  aura.addColorStop(0, isTurbo ? 'rgba(212, 175, 55, 0.5)' : 'rgba(0, 230, 255, 0.5)');
-  aura.addColorStop(0.55, isTurbo ? 'rgba(212, 175, 55, 0.16)' : 'rgba(0, 230, 255, 0.16)');
-  aura.addColorStop(1, 'rgba(11, 18, 32, 0)');
-  ctx.fillStyle = aura;
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 2.0, 0, Math.PI * 2);
-  ctx.fill();
-
-  const pts: Array<{ x: number; y: number }> = [];
-  const innerPts: Array<{ x: number; y: number }> = [];
-  const rot = Math.sin(phase * 0.5) * 0.22;
-  for (let i = 0; i < 6; i += 1) {
-    const a = rot + (i * Math.PI) / 3 - Math.PI / 2;
-    const rx = r * (i % 3 === 0 ? 1.05 : 0.92);
-    const ry = r * (i % 3 === 0 ? 1.15 : 0.98);
-    pts.push({ x: Math.cos(a) * rx, y: Math.sin(a) * ry });
-    innerPts.push({ x: Math.cos(a) * rx * 0.52, y: Math.sin(a) * ry * 0.52 });
-  }
-
-  const faceColors = isTurbo
-    ? ['#FFF2B8', '#F6E29C', '#D4AF37', '#8F6F1A', '#A16207', '#EAB308']
-    : ['#E2E8F0', '#7DD3FC', '#00E6FF', '#0284C7', '#172434', '#D4AF37'];
-
-  for (let i = 0; i < 6; i += 1) {
-    const next = (i + 1) % 6;
-    ctx.beginPath();
-    ctx.moveTo(pts[i].x, pts[i].y);
-    ctx.lineTo(pts[next].x, pts[next].y);
-    ctx.lineTo(innerPts[next].x, innerPts[next].y);
-    ctx.lineTo(innerPts[i].x, innerPts[i].y);
-    ctx.closePath();
-    ctx.fillStyle = faceColors[i];
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
-    ctx.lineWidth = 0.7;
-    ctx.stroke();
-  }
-
-  ctx.beginPath();
-  innerPts.forEach((p, idx) => {
-    if (idx === 0) ctx.moveTo(p.x, p.y);
-    else ctx.lineTo(p.x, p.y);
-  });
-  ctx.closePath();
-  const tableGrad = ctx.createLinearGradient(-r * 0.5, -r * 0.5, r * 0.5, r * 0.5);
-  tableGrad.addColorStop(0, '#FFFFFF');
-  tableGrad.addColorStop(0.5, isTurbo ? '#D4AF37' : '#00E6FF');
-  tableGrad.addColorStop(1, '#172434');
-  ctx.fillStyle = tableGrad;
-  ctx.fill();
-
-  ctx.beginPath();
-  pts.forEach((p, idx) => {
-    if (idx === 0) ctx.moveTo(p.x, p.y);
-    else ctx.lineTo(p.x, p.y);
-  });
-  ctx.closePath();
-  ctx.strokeStyle = isTurbo ? '#FFF2B8' : '#A5F3FC';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  // Crisp specular glint star on upper crystal crown
-  const glintPulse = 0.65 + 0.35 * Math.sin(phase * 1.9);
-  const gx = -r * 0.24;
-  const gy = -r * 0.42;
-  const gLen = r * 0.42 * glintPulse;
-  ctx.strokeStyle = isTurbo ? 'rgba(255, 251, 235, 0.95)' : 'rgba(240, 253, 255, 0.95)';
-  ctx.lineWidth = 1.1;
-  ctx.beginPath();
-  ctx.moveTo(gx - gLen, gy);
-  ctx.lineTo(gx + gLen, gy);
-  ctx.moveTo(gx, gy - gLen);
-  ctx.lineTo(gx, gy + gLen);
-  ctx.stroke();
-
-  ctx.restore();
-}
-
-function drawCrystalFacet(
-  ctx: CanvasRenderingContext2D,
-  r: number,
-  topColor: string,
-  midColor: string,
-  edgeColor: string,
-): void {
-  ctx.beginPath();
-  for (let i = 0; i < 6; i += 1) {
-    const a = (i * Math.PI) / 3 - Math.PI / 2;
-    const px = Math.cos(a) * r;
-    const py = Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-
-  const grad = ctx.createLinearGradient(-r, -r, r, r);
-  grad.addColorStop(0, topColor);
-  grad.addColorStop(0.55, midColor);
-  grad.addColorStop(1, '#0B1220');
-  ctx.fillStyle = grad;
-  ctx.fill();
-  ctx.strokeStyle = edgeColor;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-  ctx.beginPath();
-  ctx.moveTo(0, -r);
-  ctx.lineTo(r * 0.86, -r * 0.5);
-  ctx.lineTo(0, 0);
-  ctx.lineTo(-r * 0.86, -r * 0.5);
-  ctx.closePath();
-  ctx.fill();
-
-  // Specular chrome edge highlight
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(-r * 0.78, -r * 0.45);
-  ctx.lineTo(0, -r * 0.94);
-  ctx.lineTo(r * 0.78, -r * 0.45);
-  ctx.stroke();
-}
+const STYLE = `
+@keyframes asrc-lines { from { transform: rotate(0deg) scale(1.15); } to { transform: rotate(8deg) scale(1.15); } }
+@keyframes asrc-flash { from { opacity: 0.85; } to { opacity: 0; } }
+@keyframes asrc-toast { 0% { opacity: 0; transform: translateY(6px) scale(0.96); } 12% { opacity: 1; transform: none; } 80% { opacity: 1; } 100% { opacity: 0; } }
+`;
 
 export function AsrcSurferGame() {
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [level, setLevel] = useState(1);
+  const [phase, setPhase] = useState<Phase>('intro');
+  const [paused, setPaused] = useState(false);
+  const [hud, setHud] = useState<Hud>({ score: 0, time: 0 });
+  const [modal, setModal] = useState<LevelModal | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string; sub: string; color: string } | null>(null);
+  const [flash, setFlash] = useState(0);
+  const [glError, setGlError] = useState(false);
+  const [sceneReady, setSceneReady] = useState(false);
+
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sizeRef = useRef<{ width: number; height: number }>({ width: 540, height: 300 });
-  const synthRef = useRef<ChiptuneSynth | null>(null);
+  const sceneRef = useRef<SceneHandle | null>(null);
+  const simRef = useRef<SimState>(createSim(1));
+  const phaseRef = useRef<Phase>('intro');
+  const pausedRef = useRef(false);
+  const levelRef = useRef(1);
+  const holdPtrs = useRef<Map<number, number>>(new Map());
+  const steerAcc = useRef(0);
+  const keys = useRef({ left: false, right: false, hold: false });
+  const boxW = useRef(360);
+  const lockSmooth = useRef(0);
+  const wipeTimer = useRef(0);
+  const prevPad = useRef({ pause: false, a: false });
+  const toastId = useRef(0);
+  const toastTimer = useRef<number | undefined>(undefined);
 
-  const joypadRef = useRef<JoypadState>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-    x: 0,
-    y: 0,
-    actionA: false,
-    actionB: false,
-  });
+  const bufMarkRef = useRef<HTMLDivElement | null>(null);
+  const ratioMarkRef = useRef<HTMLDivElement | null>(null);
+  const ratioBandRef = useRef<HTMLDivElement | null>(null);
+  const ratioTextRef = useRef<HTMLSpanElement | null>(null);
+  const lockFillRef = useRef<HTMLDivElement | null>(null);
+  const edgeLRef = useRef<HTMLDivElement | null>(null);
+  const edgeRRef = useRef<HTMLDivElement | null>(null);
+  const linesRef = useRef<HTMLDivElement | null>(null);
 
-  const dragSteerRef = useRef<{ pointerId: number | null; x: number }>({
-    pointerId: null,
-    x: 0,
-  });
-  const prevGamepadBtnRef = useRef<{ a: boolean; b: boolean; pause: boolean }>({
-    a: false,
-    b: false,
-    pause: false,
-  });
+  phaseRef.current = phase;
+  pausedRef.current = paused;
+  levelRef.current = level;
 
-  const [paused, setPaused] = useState<boolean>(false);
-  const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
-  const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
-  const audioActive = localAudioOn && !globalMuted;
-
-  const initialStreaks: SpeedStreak[] = Array.from({ length: 28 }, (_, i) => ({
-    angle: (i / 28) * Math.PI * 2 + Math.random() * 0.2,
-    depth: Math.random(),
-    speed: 0.7 + Math.random() * 0.9,
-  }));
-
-  const simRef = useRef({
-    score: 0,
-    levelIdx: 0,
-    levelSyncs: 0,
-    totalTime: 0,
-    tunnelScroll: 0,
-    fifoPct: 50,
-    trimPpm: 0,
-    estimPpm: 0,
-    trueDriftPpm: LEVELS[0].basePpm,
-    estimPulse: 0,
-    lockTimer: 0,
-    turboTimer: 0,
-    magnetTimer: 0,
-    shields: 0,
-    hitFlash: 0,
-    edgeCooldown: 0,
-    bankRoll: 0,
-    paused: false,
-    pausedForLevelModal: false,
-    feedbackMsg: 'Raccogli cristalli SYNC, Power-up e schiva i Jitter Spike!',
-    feedbackTone: 'cyan' as 'cyan' | 'green' | 'amber' | 'danger',
-    nextItemId: 1,
-    spawnTimer: 0.65,
-    items: [] as StreamItem[],
-    particles: [] as SplashParticle[],
-    streaks: initialStreaks,
-  });
-
-  simRef.current.paused = paused;
-
-  const [hud, setHud] = useState({
-    score: 0,
-    levelIdx: 0,
-    levelSyncs: 0,
-    fifoPct: 50,
-    trimPpm: 0,
-    estimPpm: 0,
-    errPpm: LEVELS[0].basePpm,
-    locked: false,
-    lockTimer: 0,
-    turboTimer: 0,
-    magnetTimer: 0,
-    shields: 0,
-    feedbackMsg: 'Raccogli cristalli SYNC, Power-up e schiva i Jitter Spike!',
-    feedbackTone: 'cyan' as 'cyan' | 'green' | 'amber' | 'danger',
-  });
-
-  const [levelModal, setLevelModal] = useState<{
-    completedLevel: number;
-    isVictory: boolean;
-  } | null>(null);
-
-  useEffect(() => {
-    const synth = new ChiptuneSynth();
-    synthRef.current = synth;
-    synth.startMusic('dsp-chill');
-    const unsub = subscribeGlobalAudioMuted((muted) => {
-      setGlobalMuted(muted);
-    });
-    return () => {
-      unsub();
-      synth.dispose();
-      synthRef.current = null;
-    };
+  const showToast = useCallback((text: string, sub: string, color: string) => {
+    toastId.current += 1;
+    setToast({ id: toastId.current, text, sub, color });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 1500);
   }, []);
 
-  useEffect(() => {
-    synthRef.current?.setLocalMuted(!localAudioOn || paused);
-  }, [localAudioOn, paused]);
-
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const updateSize = () => {
-      const width = Math.max(200, Math.floor(el.clientWidth));
-      const height = Math.max(100, Math.floor(el.clientHeight));
-      sizeRef.current = { width, height };
-    };
-    updateSize();
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', updateSize);
-      return () => window.removeEventListener('resize', updateSize);
-    }
-    const observer = new ResizeObserver(updateSize);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-
-  const spawnBurst = useCallback((x: number, y: number, color: string, count = 14) => {
-    const s = simRef.current;
-    for (let i = 0; i < count; i += 1) {
-      const ang = (i / count) * Math.PI * 2 + Math.random() * 0.3;
-      const spd = 65 + Math.random() * 110;
-      s.particles.push({
-        x,
-        y,
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        life: 0,
-        maxLife: 0.5,
-        color,
-        size: 2.2 + Math.random() * 2.0,
-      });
-    }
-  }, []);
-
-  const setupLevel = useCallback((lvlIdx: number, resetScore: boolean) => {
-    const s = simRef.current;
-    const lvl = LEVELS[lvlIdx];
-    if (resetScore) {
-      s.score = 0;
-      s.shields = 0;
-      s.turboTimer = 0;
-      s.magnetTimer = 0;
-    }
-    s.levelIdx = lvlIdx;
-    s.levelSyncs = 0;
-    s.fifoPct = 50;
-    s.trimPpm = 0;
-    s.estimPpm = 0;
-    s.trueDriftPpm = lvl.basePpm;
-    s.estimPulse = 0;
-    s.lockTimer = 0;
-    s.hitFlash = 0;
-    s.edgeCooldown = 0;
-    s.bankRoll = 0;
-    s.spawnTimer = 0.55;
-    s.items = [];
-    s.particles = [];
-    s.pausedForLevelModal = false;
-    s.feedbackMsg = `LV ${lvl.level}/4 ${lvl.name} · Raccogli ${lvl.targetSyncs} cristalli SYNC!`;
-    s.feedbackTone = 'cyan';
-    setLevelModal(null);
-  }, []);
-
-  const handleReset = useCallback(() => {
+  const prepareLevel = useCallback((lv: number) => {
+    const s = createSim(lv, 1000 + lv * 77 + Math.floor(Math.random() * 1000));
+    s.v = 0.7;
+    simRef.current = s;
+    lockSmooth.current = 0;
+    wipeTimer.current = 0;
+    steerAcc.current = 0;
+    setLevel(lv);
+    setModal(null);
+    setToast(null);
+    setHud({ score: 0, time: 0 });
     setPaused(false);
-    setupLevel(0, true);
-    synthRef.current?.playBlip(false);
-  }, [setupLevel]);
-
-  const handleNextLevel = useCallback(() => {
-    if (!levelModal) return;
-    if (levelModal.isVictory) {
-      setupLevel(0, true);
-    } else {
-      setupLevel(levelModal.completedLevel, false);
-    }
-    synthRef.current?.playBlip(true);
-  }, [levelModal, setupLevel]);
-
-  const handlePressEstim = useCallback(() => {
-    const s = simRef.current;
-    if (s.pausedForLevelModal || s.paused) return;
-    s.estimPpm += (s.trueDriftPpm - s.estimPpm) * 0.8;
-    s.trimPpm += (s.trueDriftPpm - s.trimPpm) * 0.36;
-    s.estimPulse = 1.0;
-    s.feedbackMsg = `Stimatore: ~${s.estimPpm >= 0 ? '+' : ''}${s.estimPpm.toFixed(1)} ppm`;
-    s.feedbackTone = 'cyan';
-    synthRef.current?.playBlip(true);
+    setPhase('intro');
   }, []);
 
-  const handlePressLock = useCallback(() => {
-    const s = simRef.current;
-    if (s.pausedForLevelModal || s.paused) return;
-    const err = Math.abs(s.trueDriftPpm - s.trimPpm);
-    if (err < 4.5) {
-      s.lockTimer = 6.0;
-      s.score += 200;
-      s.feedbackMsg = 'ASRC LOCKED! +200 pt · Trim agganciato!';
-      s.feedbackTone = 'green';
-      const { width, height } = sizeRef.current;
-      const vpX = width * 0.5 - s.bankRoll * 26;
-      const vpY = height * 0.25;
-      const pt = projectTunnelPoint(s.fifoPct, 1.0, width, height, vpX, vpY);
-      spawnBurst(pt.x, pt.y, '#10B981', 20);
-      synthRef.current?.playPowerup();
-    } else {
-      s.feedbackMsg = `Errore ${err.toFixed(1)} ppm (serve < 4.5 ppm per LOCK)`;
-      s.feedbackTone = 'amber';
-      synthRef.current?.playBlip(false);
-    }
-  }, [spawnBurst]);
-
-  const handleJoypadChange = useCallback((state: JoypadState) => {
-    joypadRef.current = state;
+  const startPlay = useCallback(() => {
+    if (phaseRef.current !== 'intro') return;
+    setPhase('play');
   }, []);
 
+  const finishLevel = useCallback((s: SimState) => {
+    const lv = s.level;
+    const timeSec = totalTime(s);
+    const stars = starsFromTime(lv, timeSec);
+    const bestMap = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {});
+    const { record, newBest } = mergeBest(bestMap[String(lv)], timeSec, stars);
+    safeSetJson(BEST_KEY, { ...bestMap, [String(lv)]: record });
+    setPhase('done');
+    setModal({
+      completedLevel: lv,
+      timeSec,
+      stars,
+      best: record,
+      newBest,
+      isCampaignWin: lv >= LEVELS.length,
+      orbs: s.orbsCaught,
+      lockSec: s.lockTotal,
+      wipeouts: s.wipeouts,
+    });
+  }, []);
+
+  // keyboard
   useEffect(() => {
-    let rafId = 0;
-    let lastTs = performance.now();
-    let hudAccum = 0;
-
-    const step = (now: number) => {
-      const dt = Math.min(0.035, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-
-      const s = simRef.current;
-      const gp = pollPrimaryGamepad();
-
-      if (gp.pausePressed && !prevGamepadBtnRef.current.pause) {
-        setPaused((p) => !p);
-      }
-      prevGamepadBtnRef.current.pause = gp.pausePressed;
-
-      if (!s.paused) {
-        if (gp.actionA && !prevGamepadBtnRef.current.a) {
-          handlePressEstim();
-        }
-        if (gp.actionB && !prevGamepadBtnRef.current.b) {
-          handlePressLock();
-        }
-      }
-      prevGamepadBtnRef.current.a = gp.actionA;
-      prevGamepadBtnRef.current.b = gp.actionB;
-
-      const joy = joypadRef.current;
-      const steerInput =
-        dragSteerRef.current.pointerId !== null
-          ? dragSteerRef.current.x
-          : Math.abs(joy.x) > 0.05
-            ? joy.x
-            : gp.x;
-
-      const lvl = LEVELS[s.levelIdx];
-      const { width, height } = sizeRef.current;
-
-      if (!s.paused) {
-        s.totalTime += dt;
-        if (s.estimPulse > 0) s.estimPulse = Math.max(0, s.estimPulse - dt * 1.5);
-        if (s.hitFlash > 0) s.hitFlash = Math.max(0, s.hitFlash - dt * 2.1);
-        if (s.edgeCooldown > 0) s.edgeCooldown = Math.max(0, s.edgeCooldown - dt);
-
-        // Smooth Wipeout banking roll
-        const targetBank = clamp(steerInput * 0.45, -0.45, 0.45);
-        s.bankRoll += (targetBank - s.bankRoll) * Math.min(1, dt * 10);
-
-        const isTurbo = s.turboTimer > 0;
-        const speedMult = isTurbo ? 1.62 : 1;
-
-        if (!s.pausedForLevelModal) {
-          if (s.lockTimer > 0) s.lockTimer = Math.max(0, s.lockTimer - dt);
-          if (s.turboTimer > 0) s.turboTimer = Math.max(0, s.turboTimer - dt);
-          if (s.magnetTimer > 0) s.magnetTimer = Math.max(0, s.magnetTimer - dt);
-
-          s.tunnelScroll = (s.tunnelScroll + dt * (isTurbo ? 2.85 : 1.45)) % 1;
-
-          s.trueDriftPpm =
-            lvl.basePpm +
-            (lvl.thermalAmp > 0 ? lvl.thermalAmp * Math.sin(s.totalTime * lvl.thermalFreq) : 0);
-
-          if (Math.abs(steerInput) > 0.05) {
-            s.trimPpm = clamp(s.trimPpm + steerInput * 88 * dt, -120, 120);
-          }
-
-          if (s.lockTimer > 0) {
-            s.trimPpm += (s.trueDriftPpm - s.trimPpm) * Math.min(1, dt * 4.5);
-            s.fifoPct += (50 - s.fifoPct) * Math.min(1, dt * 2.2);
-          }
-
-          const errPpm = s.trueDriftPpm - s.trimPpm;
-          s.fifoPct += errPpm * 0.135 * dt + steerInput * 34 * dt;
-
-          if ((s.fifoPct <= 6 || s.fifoPct >= 94) && s.edgeCooldown <= 0) {
-            s.edgeCooldown = 1.1;
-            if (s.shields > 0) {
-              s.shields -= 1;
-              s.fifoPct = 50;
-              s.feedbackMsg = '🛡️ BUFFER SHIELD ha assorbito un Underrun/Overrun!';
-              s.feedbackTone = 'cyan';
-              const vpX = width * 0.5 - s.bankRoll * 26;
-              const vpY = height * 0.25;
-              const pt = projectTunnelPoint(s.fifoPct, 1.0, width, height, vpX, vpY);
-              spawnBurst(pt.x, pt.y, '#00E6FF', 16);
-              synthRef.current?.playPowerup();
-            } else {
-              s.hitFlash = 0.85;
-              s.fifoPct = clamp(s.fifoPct, 12, 88);
-              s.score = Math.max(0, s.score - 50);
-              s.feedbackMsg =
-                s.fifoPct <= 14
-                  ? 'UNDERRUN! -50 pt · Centra il FIFO'
-                  : 'OVERRUN! -50 pt · Centra il FIFO';
-              s.feedbackTone = 'danger';
-              synthRef.current?.playHit();
-            }
-          } else {
-            s.fifoPct = clamp(s.fifoPct, 6, 94);
-          }
-
-          // Spawn 3D items at tunnel vanishing point
-          s.spawnTimer -= dt * speedMult;
-          if (s.spawnTimer <= 0) {
-            s.spawnTimer = 0.72 + Math.random() * 0.44;
-            const r = Math.random();
-            let kind: StreamItemKind = 'sync';
-            if (r < 0.54) kind = 'sync';
-            else if (r < 0.74) kind = 'spike';
-            else if (r < 0.84) kind = 'turbo';
-            else if (r < 0.93) kind = 'magnet';
-            else kind = 'shield';
-
-            s.items.push({
-              id: s.nextItemId,
-              kind,
-              fifoX: 16 + Math.random() * 68,
-              depth: 0.03,
-              speed: lvl.flowSpeed * (kind === 'spike' ? 1.12 : 1.0),
-              phase: Math.random() * Math.PI * 2,
-              resolved: false,
-            });
-            s.nextItemId += 1;
-          }
-
-          const vpX = width * 0.5 - s.bankRoll * 26;
-          const vpY = height * 0.25;
-          const inGreenZone = s.fifoPct >= 35 && s.fifoPct <= 65;
-
-          for (const item of s.items) {
-            item.depth += item.speed * speedMult * dt;
-            item.phase += dt * 3.8;
-
-            if (s.magnetTimer > 0 && item.kind === 'sync' && item.depth > 0.22 && item.depth < 1.04) {
-              const diffFifo = s.fifoPct - item.fifoX;
-              item.fifoX += diffFifo * Math.min(1, dt * 5.2);
-            }
-
-            if (!item.resolved && item.depth >= 0.88 && item.depth <= 1.08) {
-              if (Math.abs(item.fifoX - s.fifoPct) < 10.5) {
-                item.resolved = true;
-                const pt = projectTunnelPoint(item.fifoX, item.depth, width, height, vpX, vpY);
-
-                if (item.kind === 'sync') {
-                  const mult = (isTurbo ? 2 : 1) * (s.lockTimer > 0 ? 2 : 1);
-                  const pts = (inGreenZone ? 100 : 60) * mult;
-                  s.score += pts;
-                  s.levelSyncs += 1;
-                  s.feedbackMsg = `SYNC +${pts} pt${mult > 1 ? ` (${mult}×!)` : ''}`;
-                  s.feedbackTone = 'green';
-                  spawnBurst(pt.x, pt.y, isTurbo ? '#F6E29C' : '#00E6FF', 12);
-                  synthRef.current?.playPoint();
-
-                  if (s.levelSyncs >= lvl.targetSyncs) {
-                    s.pausedForLevelModal = true;
-                    s.score += 180 + lvl.level * 70;
-                    synthRef.current?.playLevelUp();
-                    setLevelModal({
-                      completedLevel: lvl.level,
-                      isVictory: lvl.level >= LEVELS.length,
-                    });
-                  }
-                } else if (item.kind === 'turbo') {
-                  s.turboTimer = 6.0;
-                  s.score += 120;
-                  s.feedbackMsg = '⚡ TURBO CLOCK! Punti 2× e ipervelocità 6s!';
-                  s.feedbackTone = 'amber';
-                  spawnBurst(pt.x, pt.y, '#F6E29C', 18);
-                  synthRef.current?.playPowerup();
-                } else if (item.kind === 'magnet') {
-                  s.magnetTimer = 6.0;
-                  s.score += 100;
-                  s.feedbackMsg = '🧲 PHASE MAGNET! I cristalli Sync puntano su di te!';
-                  s.feedbackTone = 'cyan';
-                  spawnBurst(pt.x, pt.y, '#C084FC', 18);
-                  synthRef.current?.playPowerup();
-                } else if (item.kind === 'shield') {
-                  s.shields = Math.min(2, s.shields + 1);
-                  s.score += 100;
-                  s.feedbackMsg = '🛡️ BUFFER SHIELD pronto! Assorbe 1 colpo o underrun.';
-                  s.feedbackTone = 'green';
-                  spawnBurst(pt.x, pt.y, '#34D399', 16);
-                  synthRef.current?.playPowerup();
-                } else if (item.kind === 'spike') {
-                  if (s.shields > 0) {
-                    s.shields -= 1;
-                    s.feedbackMsg = '🛡️ BUFFER SHIELD ha bloccato il Jitter Spike!';
-                    s.feedbackTone = 'cyan';
-                    spawnBurst(pt.x, pt.y, '#00E6FF', 16);
-                    synthRef.current?.playPowerup();
-                  } else {
-                    s.hitFlash = 1.0;
-                    s.score = Math.max(0, s.score - 80);
-                    s.turboTimer = 0;
-                    s.feedbackMsg = '🔥 JITTER SPIKE! -80 pt!';
-                    s.feedbackTone = 'danger';
-                    spawnBurst(pt.x, pt.y, '#EF4444', 20);
-                    synthRef.current?.playHit();
-                  }
-                }
-              }
-            }
-          }
-          s.items = s.items.filter((it) => !it.resolved && it.depth < 1.16);
-        }
-
-        // Speed streaks
-        for (const st of s.streaks) {
-          st.depth += st.speed * speedMult * dt;
-          if (st.depth > 1) {
-            st.depth = 0.04;
-            st.angle = Math.random() * Math.PI * 2;
-          }
-        }
-
-        // Particles
-        for (const p of s.particles) {
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          p.life += dt;
-        }
-        s.particles = s.particles.filter((p) => p.life < p.maxLife);
-      }
-
-      // Render Wipeout 2.5D Digital Tunnel Canvas
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = Math.round(width * dpr);
-        const targetH = Math.round(height * dpr);
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.save();
-          ctx.scale(dpr, dpr);
-
-          const isTurbo = s.turboTimer > 0;
-          const inGreenZone = s.fifoPct >= 35 && s.fifoPct <= 65;
-          const errPpm = s.trueDriftPpm - s.trimPpm;
-          const vpX = width * 0.5 - s.bankRoll * 26;
-          const vpY = height * 0.25;
-
-          // Deep hyperspace tunnel backdrop
-          const bgGrad = ctx.createRadialGradient(vpX, vpY, 8, vpX, vpY, width * 0.78);
-          bgGrad.addColorStop(0, isTurbo ? '#2A1F0A' : '#092B3D');
-          bgGrad.addColorStop(0.32, '#0A1628');
-          bgGrad.addColorStop(1, '#03060E');
-          ctx.fillStyle = bgGrad;
-          ctx.fillRect(0, 0, width, height);
-
-          if (s.hitFlash > 0) {
-            ctx.fillStyle = `rgba(239, 68, 68, ${s.hitFlash * 0.26})`;
-            ctx.fillRect(0, 0, width, height);
-          }
-
-          // Starfield / Speed Streaks emerging from vanishing point
-          ctx.save();
-          for (const st of s.streaks) {
-            const p0 = 0.04 + 0.96 * Math.pow(st.depth, 1.8);
-            const p1 = 0.04 + 0.96 * Math.pow(Math.min(1, st.depth + 0.08), 1.8);
-            const rx = width * 0.55;
-            const ry = height * 0.55;
-            ctx.strokeStyle = isTurbo
-              ? `rgba(246, 226, 156, ${p0 * 0.55})`
-              : `rgba(0, 230, 255, ${p0 * 0.45})`;
-            ctx.lineWidth = 0.8 + p0 * 1.4;
-            ctx.beginPath();
-            ctx.moveTo(vpX + Math.cos(st.angle) * rx * p0, vpY + Math.sin(st.angle) * ry * p0);
-            ctx.lineTo(vpX + Math.cos(st.angle) * rx * p1, vpY + Math.sin(st.angle) * ry * p1);
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          // Perspective 3D Metallic Tunnel Octagonal Rings & Sharp Chrome-Cyan/Gold Chevrons
-          const ringCount = 13;
-          for (let i = 0; i < ringCount; i += 1) {
-            const ringDepth = (i / ringCount + s.tunnelScroll * (1 / ringCount)) % 1;
-            const d = clamp(ringDepth, 0.02, 1.0);
-            const p = 0.06 + 0.94 * Math.pow(d, 1.85);
-            const rx = width * 0.06 + p * width * 0.48;
-            const ry = height * 0.05 + p * height * 0.55;
-            const cy = vpY + p * (height * 0.55 - vpY);
-            const alpha = 0.14 + p * 0.62;
-
-            ctx.save();
-            ctx.strokeStyle = isTurbo
-              ? `rgba(212, 175, 55, ${alpha})`
-              : `rgba(0, 230, 255, ${alpha})`;
-            ctx.lineWidth = 1.0 + p * 1.9;
-            ctx.beginPath();
-            for (let v = 0; v < 8; v += 1) {
-              const ang = (v / 8) * Math.PI * 2 + Math.PI / 8 + s.bankRoll * 0.18;
-              const px = vpX + Math.cos(ang) * rx;
-              const py = cy + Math.sin(ang) * ry;
-              if (v === 0) ctx.moveTo(px, py);
-              else ctx.lineTo(px, py);
-            }
-            ctx.closePath();
-            ctx.stroke();
-
-            // Crisp metallic chrome inner highlight on near rings
-            if (p > 0.24) {
-              ctx.strokeStyle = isTurbo
-                ? `rgba(255, 242, 184, ${alpha * 0.48})`
-                : `rgba(226, 244, 255, ${alpha * 0.42})`;
-              ctx.lineWidth = 0.7 + p * 0.7;
-              ctx.stroke();
-            }
-
-            // Sharp metallic side chevron brackets along tunnel walls
-            if (p > 0.16) {
-              const chevSize = 4 + p * 14;
-              const wallY = cy + ry * 0.12;
-              const leftX = vpX - rx * 0.88;
-              const rightX = vpX + rx * 0.88;
-              ctx.strokeStyle = isTurbo
-                ? `rgba(246, 226, 156, ${alpha * 0.9})`
-                : `rgba(203, 213, 225, ${alpha * 0.78})`;
-              ctx.lineWidth = 1.1 + p * 1.2;
-              ctx.beginPath();
-              // Left chevron >
-              ctx.moveTo(leftX - chevSize * 0.45, wallY - chevSize * 0.55);
-              ctx.lineTo(leftX + chevSize * 0.45, wallY);
-              ctx.lineTo(leftX - chevSize * 0.45, wallY + chevSize * 0.55);
-              // Right chevron <
-              ctx.moveTo(rightX + chevSize * 0.45, wallY - chevSize * 0.55);
-              ctx.lineTo(rightX - chevSize * 0.45, wallY);
-              ctx.lineTo(rightX + chevSize * 0.45, wallY + chevSize * 0.55);
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
-
-          // Tunnel Floor Lane Grid + Green Safe-Zone Track (35%..65%)
-          const farSafeL = projectTunnelPoint(35, 0.04, width, height, vpX, vpY);
-          const farSafeR = projectTunnelPoint(65, 0.04, width, height, vpX, vpY);
-          const nearSafeL = projectTunnelPoint(35, 1.05, width, height, vpX, vpY);
-          const nearSafeR = projectTunnelPoint(65, 1.05, width, height, vpX, vpY);
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(farSafeL.x, farSafeL.y);
-          ctx.lineTo(farSafeR.x, farSafeR.y);
-          ctx.lineTo(nearSafeR.x, nearSafeR.y);
-          ctx.lineTo(nearSafeL.x, nearSafeL.y);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.11)';
-          ctx.fill();
-
-          // Longitudinal lane rails along tunnel floor
-          for (const lanePct of [0, 18, 35, 50, 65, 82, 100]) {
-            const pFar = projectTunnelPoint(lanePct, 0.04, width, height, vpX, vpY);
-            const pNear = projectTunnelPoint(lanePct, 1.06, width, height, vpX, vpY);
-            const isSafeEdge = lanePct === 35 || lanePct === 65;
-            const isOuterEdge = lanePct === 0 || lanePct === 100;
-            ctx.strokeStyle = isSafeEdge
-              ? 'rgba(52, 211, 153, 0.5)'
-              : isOuterEdge
-                ? isTurbo
-                  ? 'rgba(246, 226, 156, 0.72)'
-                  : 'rgba(239, 68, 68, 0.55)'
-                : isTurbo
-                  ? 'rgba(212, 175, 55, 0.22)'
-                  : 'rgba(0, 230, 255, 0.18)';
-            ctx.lineWidth = isOuterEdge ? 2 : isSafeEdge ? 1.4 : 0.9;
-            ctx.beginPath();
-            ctx.moveTo(pFar.x, pFar.y);
-            ctx.lineTo(pNear.x, pNear.y);
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          // Vanishing Point Portal Glow
-          const portalGlow = ctx.createRadialGradient(vpX, vpY, 2, vpX, vpY, 44);
-          portalGlow.addColorStop(0, isTurbo ? 'rgba(255, 242, 184, 0.85)' : 'rgba(0, 230, 255, 0.8)');
-          portalGlow.addColorStop(0.5, isTurbo ? 'rgba(212, 175, 55, 0.25)' : 'rgba(0, 230, 255, 0.2)');
-          portalGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-          ctx.fillStyle = portalGlow;
-          ctx.beginPath();
-          ctx.arc(vpX, vpY, 44, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Sort items far-to-near so closer 3D objects draw on top
-          const sortedItems = [...s.items].sort((a, b) => a.depth - b.depth);
-          for (const item of sortedItems) {
-            const pt = projectTunnelPoint(item.fifoX, item.depth, width, height, vpX, vpY);
-            const r = 12 * pt.scale;
-
-            // Perspective ground shadow
-            ctx.save();
-            ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
-            ctx.beginPath();
-            ctx.ellipse(pt.x, pt.y + r * 0.95, r * 0.95, r * 0.34, 0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-
-            ctx.save();
-            if (item.kind === 'sync') {
-              drawHexDataCrystal(ctx, pt.x, pt.y - r * 0.3, r * 0.92, isTurbo, item.phase);
-            } else if (item.kind === 'turbo') {
-              ctx.translate(pt.x, pt.y - r * 0.3);
-              ctx.scale(pt.scale, pt.scale);
-              ctx.shadowColor = '#D4AF37';
-              ctx.shadowBlur = 13;
-              drawCrystalFacet(ctx, 13, '#FFF2B8', '#D4AF37', '#F6E29C');
-              ctx.shadowBlur = 0;
-              ctx.fillStyle = '#0B1220';
-              ctx.beginPath();
-              ctx.moveTo(1.5, -7.5);
-              ctx.lineTo(-4.5, 0.5);
-              ctx.lineTo(-0.5, 0.5);
-              ctx.lineTo(-2.5, 7.5);
-              ctx.lineTo(4.5, -1);
-              ctx.lineTo(0.5, -1);
-              ctx.closePath();
-              ctx.fill();
-            } else if (item.kind === 'magnet') {
-              ctx.translate(pt.x, pt.y - r * 0.3);
-              ctx.scale(pt.scale, pt.scale);
-              ctx.shadowColor = '#00E6FF';
-              ctx.shadowBlur = 13;
-              drawCrystalFacet(ctx, 13, '#E0F2FE', '#00E6FF', '#A5F3FC');
-              ctx.shadowBlur = 0;
-              ctx.strokeStyle = '#0B1220';
-              ctx.lineWidth = 2.8;
-              ctx.beginPath();
-              ctx.arc(0, 1.5, 4.6, 0, Math.PI, false);
-              ctx.stroke();
-              ctx.beginPath();
-              ctx.moveTo(-4.6, 1.5);
-              ctx.lineTo(-4.6, -4.5);
-              ctx.moveTo(4.6, 1.5);
-              ctx.lineTo(4.6, -4.5);
-              ctx.stroke();
-            } else if (item.kind === 'shield') {
-              ctx.translate(pt.x, pt.y - r * 0.3);
-              ctx.scale(pt.scale, pt.scale);
-              ctx.shadowColor = '#10B981';
-              ctx.shadowBlur = 13;
-              drawCrystalFacet(ctx, 13, '#A7F3D0', '#10B981', '#34D399');
-              ctx.shadowBlur = 0;
-              ctx.fillStyle = '#0B1220';
-              ctx.beginPath();
-              ctx.moveTo(0, -6.5);
-              ctx.lineTo(5.2, -4);
-              ctx.lineTo(4.4, 2.2);
-              ctx.lineTo(0, 6.8);
-              ctx.lineTo(-4.4, 2.2);
-              ctx.lineTo(-5.2, -4);
-              ctx.closePath();
-              ctx.fill();
-            } else if (item.kind === 'spike') {
-              ctx.translate(pt.x, pt.y - r * 0.3);
-              ctx.scale(pt.scale, pt.scale);
-              ctx.rotate(item.phase * 0.8);
-              const dangerAura = ctx.createRadialGradient(0, 0, 2, 0, 0, 17);
-              dangerAura.addColorStop(0, 'rgba(239, 68, 68, 0.52)');
-              dangerAura.addColorStop(1, 'rgba(239, 68, 68, 0)');
-              ctx.fillStyle = dangerAura;
-              ctx.beginPath();
-              ctx.arc(0, 0, 17, 0, Math.PI * 2);
-              ctx.fill();
-
-              ctx.beginPath();
-              for (let k = 0; k < 10; k += 1) {
-                const sr = k % 2 === 0 ? 12.5 : 5.8;
-                const a = (k / 10) * Math.PI * 2;
-                const px = Math.cos(a) * sr;
-                const py = Math.sin(a) * sr;
-                if (k === 0) ctx.moveTo(px, py);
-                else ctx.lineTo(px, py);
-              }
-              ctx.closePath();
-              const spikeGrad = ctx.createRadialGradient(-2, -2, 1, 0, 0, 12.5);
-              spikeGrad.addColorStop(0, '#FDE68A');
-              spikeGrad.addColorStop(0.45, '#EF4444');
-              spikeGrad.addColorStop(1, '#4C0519');
-              ctx.fillStyle = spikeGrad;
-              ctx.strokeStyle = '#FECDD3';
-              ctx.lineWidth = 1.3;
-              ctx.fill();
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
-
-          // Craft Position in 2.5D Tunnel Plane
-          const craftPt = projectTunnelPoint(s.fifoPct, 0.98, width, height, vpX, vpY);
-          const craftX = craftPt.x;
-          const craftY = craftPt.y;
-
-          // Drift Estimator radar pulse
-          if (s.estimPulse > 0) {
-            ctx.beginPath();
-            ctx.ellipse(
-              craftX,
-              craftY,
-              (1 - s.estimPulse) * 78 + 16,
-              ((1 - s.estimPulse) * 78 + 16) * 0.45,
-              0,
-              0,
-              Math.PI * 2,
-            );
-            ctx.strokeStyle = `rgba(0, 230, 255, ${s.estimPulse * 0.8})`;
-            ctx.lineWidth = 2.4;
-            ctx.stroke();
-          }
-
-          // Magnet field aura
-          if (s.magnetTimer > 0) {
-            const pulseR = 32 + Math.sin(s.totalTime * 10) * 5;
-            ctx.save();
-            ctx.strokeStyle = 'rgba(192, 132, 252, 0.72)';
-            ctx.setLineDash([5, 4]);
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.ellipse(craftX, craftY, pulseR, pulseR * 0.55, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
-
-          // Particles
-          for (const p of s.particles) {
-            const alpha = Math.max(0, 1 - p.life / p.maxLife);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = p.color;
-            ctx.shadowColor = p.color;
-            ctx.shadowBlur = 9;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          // 2.5D Wipeout Banking Anti-Gravity Craft
-          ctx.save();
-          ctx.translate(craftX, craftY - 4);
-
-          // Ground hover shadow
-          ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
-          ctx.beginPath();
-          ctx.ellipse(0, 16, 26, 7, 0, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Banking roll rotation + horizontal foreshortening
-          ctx.rotate(s.bankRoll);
-          const rollScaleX = 1 - Math.abs(s.bankRoll) * 0.22;
-          ctx.scale(rollScaleX * 1.15, 1.15);
-
-          if (s.shields > 0) {
-            ctx.beginPath();
-            ctx.arc(0, 0, 28, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(16, 185, 129, 0.16)';
-            ctx.strokeStyle = '#10B981';
-            ctx.lineWidth = 1.8;
-            ctx.fill();
-            ctx.stroke();
-          }
-
-          // Luminous Gold / Cyan Volumetric Energy Trail & Twin Afterburner Plumes
-          const trailLen = (isTurbo ? 44 : 30) + Math.sin(s.totalTime * 28) * 4;
-          const wakeGrad = ctx.createLinearGradient(0, 8, 0, 12 + trailLen);
-          wakeGrad.addColorStop(0, isTurbo ? 'rgba(255, 242, 184, 0.72)' : 'rgba(0, 230, 255, 0.62)');
-          wakeGrad.addColorStop(0.42, isTurbo ? 'rgba(212, 175, 55, 0.34)' : 'rgba(212, 175, 55, 0.24)');
-          wakeGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
-          ctx.fillStyle = wakeGrad;
-          ctx.beginPath();
-          ctx.moveTo(-13, 10);
-          ctx.lineTo(13, 10);
-          ctx.lineTo(20, 12 + trailLen);
-          ctx.lineTo(-20, 12 + trailLen);
-          ctx.closePath();
-          ctx.fill();
-
-          const thrustLen = (isTurbo ? 26 : 16) + Math.sin(s.totalTime * 36) * 3;
-          for (const tx of [-6.5, 6.5]) {
-            const plumeGrad = ctx.createLinearGradient(tx, 9, tx, 9 + thrustLen);
-            plumeGrad.addColorStop(0, '#FFFFFF');
-            plumeGrad.addColorStop(0.32, isTurbo ? '#F6E29C' : '#00E6FF');
-            plumeGrad.addColorStop(0.68, isTurbo ? 'rgba(212, 175, 55, 0.55)' : 'rgba(246, 226, 156, 0.38)');
-            plumeGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
-            ctx.fillStyle = plumeGrad;
-            ctx.beginPath();
-            ctx.moveTo(tx - 3.6, 9);
-            ctx.lineTo(tx + 3.6, 9);
-            ctx.lineTo(tx, 9 + thrustLen);
-            ctx.closePath();
-            ctx.fill();
-          }
-
-          // Swept Wipeout Wings (Gold & Titanium)
-          const wingGrad = ctx.createLinearGradient(-24, -4, 24, 12);
-          wingGrad.addColorStop(0, '#FFF2B8');
-          wingGrad.addColorStop(0.5, '#D4AF37');
-          wingGrad.addColorStop(1, '#78350F');
-          ctx.shadowColor = isTurbo ? '#D4AF37' : '#00E6FF';
-          ctx.shadowBlur = isTurbo ? 18 : 12;
-          ctx.fillStyle = wingGrad;
-          ctx.strokeStyle = '#F6E29C';
-          ctx.lineWidth = 1;
-
-          ctx.beginPath();
-          ctx.moveTo(-4, -8);
-          ctx.lineTo(-24, 6);
-          ctx.lineTo(-21, 12);
-          ctx.lineTo(-6, 9);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.moveTo(4, -8);
-          ctx.lineTo(24, 6);
-          ctx.lineTo(21, 12);
-          ctx.lineTo(6, 9);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-
-          // Tapered Twin-Shaded 3D Fuselage
-          const leftFuse = ctx.createLinearGradient(-8, -22, 0, 10);
-          leftFuse.addColorStop(0, '#FFFFFF');
-          leftFuse.addColorStop(0.5, '#E2E8F0');
-          leftFuse.addColorStop(1, '#64748B');
-          ctx.fillStyle = leftFuse;
-          ctx.beginPath();
-          ctx.moveTo(0, -24);
-          ctx.lineTo(-6.5, -5);
-          ctx.lineTo(-8, 10);
-          ctx.lineTo(0, 12);
-          ctx.closePath();
-          ctx.fill();
-
-          const rightFuse = ctx.createLinearGradient(0, -22, 8, 10);
-          rightFuse.addColorStop(0, '#CBD5E1');
-          rightFuse.addColorStop(0.55, '#475569');
-          rightFuse.addColorStop(1, '#1E293B');
-          ctx.fillStyle = rightFuse;
-          ctx.beginPath();
-          ctx.moveTo(0, -24);
-          ctx.lineTo(6.5, -5);
-          ctx.lineTo(8, 10);
-          ctx.lineTo(0, 12);
-          ctx.closePath();
-          ctx.fill();
-
-          // Specular Chrome Spine Sheen along fuselage ridge
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
-          ctx.lineWidth = 1.1;
-          ctx.beginPath();
-          ctx.moveTo(0, -23.5);
-          ctx.lineTo(0, 10.5);
-          ctx.stroke();
-
-          // Cockpit Canopy with Glass Specular Glint
-          const canopyGrad = ctx.createLinearGradient(-3, -12, 3, 5);
-          canopyGrad.addColorStop(0, '#67E8F9');
-          canopyGrad.addColorStop(0.35, '#0E7490');
-          canopyGrad.addColorStop(1, '#041C28');
-          ctx.fillStyle = canopyGrad;
-          ctx.strokeStyle = s.lockTimer > 0 ? '#10B981' : '#00E6FF';
-          ctx.lineWidth = 1.25;
-          ctx.beginPath();
-          ctx.moveTo(0, -13);
-          ctx.lineTo(3.6, -3);
-          ctx.lineTo(2.4, 5);
-          ctx.lineTo(-2.4, 5);
-          ctx.lineTo(-3.6, -3);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // Diagonal glass specular streak on canopy
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-          ctx.lineWidth = 0.85;
-          ctx.beginPath();
-          ctx.moveTo(-1.8, -7.5);
-          ctx.lineTo(1.2, -3.5);
-          ctx.stroke();
-
-          ctx.restore();
-
-          // Integrated Wipeout Cockpit FIFO Buffer Bar along bottom of canvas
-          const barW = Math.min(width - 28, 420);
-          const barX = (width - barW) * 0.5;
-          const barY = height - 26;
-          const barH = 16;
-
-          ctx.save();
-          ctx.fillStyle = 'rgba(6, 12, 22, 0.88)';
-          ctx.fillRect(barX, barY, barW, barH);
-          ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
-          ctx.fillRect(barX, barY, barW * 0.16, barH);
-          ctx.fillRect(barX + barW * 0.84, barY, barW * 0.16, barH);
-          ctx.fillStyle = 'rgba(16, 185, 129, 0.36)';
-          ctx.fillRect(barX + barW * 0.35, barY, barW * 0.3, barH);
-          ctx.strokeStyle = inGreenZone ? 'rgba(52, 211, 153, 0.85)' : 'rgba(248, 113, 113, 0.85)';
-          ctx.lineWidth = 1.4;
-          ctx.strokeRect(barX, barY, barW, barH);
-
-          const cursorX = barX + (s.fifoPct / 100) * barW;
-          ctx.fillStyle = '#FFFFFF';
-          ctx.shadowColor = inGreenZone ? '#10B981' : '#EF4444';
-          ctx.shadowBlur = 8;
-          ctx.fillRect(cursorX - 2.5, barY - 3, 5, barH + 6);
-          ctx.shadowBlur = 0;
-
-          ctx.font = '700 8.5px JetBrains Mono, monospace';
-          ctx.fillStyle = '#FCA5A5';
-          ctx.fillText('UNDER', barX + 5, barY + 11);
-          ctx.textAlign = 'right';
-          ctx.fillText('OVER', barX + barW - 5, barY + 11);
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#DCFCE7';
-          ctx.fillText(`FIFO ${Math.round(s.fifoPct)}%`, barX + barW * 0.5, barY + 11);
-
-          // Top-left / top-right telemetry strip inside tunnel HUD
-          ctx.textAlign = 'left';
-          ctx.font = '700 9.5px JetBrains Mono, monospace';
-          ctx.fillStyle = '#22D3EE';
-          ctx.fillText(`TRIM ${s.trimPpm >= 0 ? '+' : ''}${s.trimPpm.toFixed(1)}`, 12, 18);
-          ctx.fillStyle = '#A5F3FC';
-          ctx.fillText(`EST ${s.estimPpm >= 0 ? '+' : ''}${s.estimPpm.toFixed(1)}`, 128, 18);
-          ctx.textAlign = 'right';
-          ctx.fillStyle = Math.abs(errPpm) < 4.5 ? '#4ADE80' : '#FBBF24';
-          ctx.fillText(`ERR ${errPpm >= 0 ? '+' : ''}${errPpm.toFixed(1)} ppm`, width - 12, 18);
-          ctx.restore();
-
-          ctx.restore();
-        }
-      }
-
-      hudAccum += dt;
-      if (hudAccum >= 0.08) {
-        hudAccum = 0;
-        const errPpm = s.trueDriftPpm - s.trimPpm;
-        setHud({
-          score: s.score,
-          levelIdx: s.levelIdx,
-          levelSyncs: s.levelSyncs,
-          fifoPct: Math.round(s.fifoPct),
-          trimPpm: Math.round(s.trimPpm * 10) / 10,
-          estimPpm: Math.round(s.estimPpm * 10) / 10,
-          errPpm: Math.round(errPpm * 10) / 10,
-          locked: s.lockTimer > 0,
-          lockTimer: Math.ceil(s.lockTimer),
-          turboTimer: Math.ceil(s.turboTimer),
-          magnetTimer: Math.ceil(s.magnetTimer),
-          shields: s.shields,
-          feedbackMsg: s.feedbackMsg,
-          feedbackTone: s.feedbackTone,
-        });
-      }
-
-      rafId = window.requestAnimationFrame(step);
+    const set = (e: KeyboardEvent, down: boolean) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      const k = e.key;
+      let used = true;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') keys.current.left = down;
+      else if (k === 'ArrowRight' || k === 'd' || k === 'D') keys.current.right = down;
+      else if (k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W') {
+        keys.current.hold = down;
+        if (down && phaseRef.current === 'intro') startPlay();
+      } else used = false;
+      if (used) e.preventDefault();
     };
-
-    rafId = window.requestAnimationFrame(step);
+    const kd = (e: KeyboardEvent) => set(e, true);
+    const ku = (e: KeyboardEvent) => set(e, false);
+    window.addEventListener('keydown', kd);
+    window.addEventListener('keyup', ku);
     return () => {
-      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('keydown', kd);
+      window.removeEventListener('keyup', ku);
     };
-  }, [handlePressEstim, handlePressLock, spawnBurst]);
+  }, [startPlay]);
 
-  const currentLvl = LEVELS[hud.levelIdx];
-  const fifoInZone = hud.fifoPct >= 35 && hud.fifoPct <= 65;
+  // scene + loop
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const box = boxRef.current;
+    if (!canvas || !box) return undefined;
+    let alive = true;
+    let raf = 0;
+    let handle: SceneHandle | null = null;
+    let ro: ResizeObserver | null = null;
+    const monitor = new AdaptiveQualityMonitor();
+    let lastTier = monitor.getProfile().tier;
+    let last = performance.now();
+    let hudAt = 0;
+    let idleScroll = 0;
+    let lastSteerVel = 0;
+    let prevF = 0.5;
+
+    const applySize = () => {
+      boxW.current = box.clientWidth || 360;
+      handle?.resize(box.clientWidth, box.clientHeight);
+    };
+
+    const handleEvents = (evs: SimEvent[], s: SimState) => {
+      for (const ev of evs) {
+        if (ev === 'orb') handle?.event('orb', s.f, 0);
+        else if (ev === 'spike') {
+          handle?.event('spike', s.f, 0);
+        } else if (ev === 'wipeout-lip' || ev === 'wipeout-flat') {
+          wipeTimer.current = 1.1;
+          handle?.event('wipeout', s.f, 0);
+          setFlash((n) => n + 1);
+        } else if (ev === 'lock') handle?.event('lock', s.f, 0);
+        const t = TOAST_BY_EVENT[ev];
+        if (t) showToast(t.text, t.sub, t.color);
+        if (ev === 'done') finishLevel(s);
+      }
+    };
+
+    const frame = (now: number) => {
+      if (!alive) return;
+      raf = requestAnimationFrame(frame);
+      const dtMs = now - last;
+      last = now;
+      const dt = Math.min(0.05, Math.max(0.001, dtMs / 1000));
+      const tier = monitor.sampleFrame(dtMs);
+      if (tier !== lastTier) {
+        lastTier = tier;
+        handle?.setQuality(monitor.getProfile());
+      }
+      const s = simRef.current;
+      const pad = pollPrimaryGamepad();
+      if (pad.pausePressed && !prevPad.current.pause && phaseRef.current === 'play') setPaused((p) => !p);
+      if (pad.actionA && !prevPad.current.a && phaseRef.current === 'intro') startPlay();
+      prevPad.current = { pause: pad.pausePressed, a: pad.actionA };
+
+      let dist = 0;
+      if (phaseRef.current === 'play' && !pausedRef.current) {
+        let steer = steerAcc.current;
+        steerAcc.current = 0;
+        if (keys.current.right) steer += 0.9 * dt;
+        if (keys.current.left) steer -= 0.9 * dt;
+        steer += pad.x * 0.95 * dt;
+        const hold = holdPtrs.current.size > 0 || keys.current.hold || pad.actionA || pad.actionB || pad.y < -0.6;
+        const n = Math.max(1, Math.ceil(dt / (1 / 60)));
+        const evs: SimEvent[] = [];
+        const before = s.scroll;
+        for (let i = 0; i < n; i += 1) {
+          evs.push(...stepSim(s, { hold, steer: steer / n }, dt / n));
+        }
+        dist = s.scroll - before;
+        holdFlag.current = hold;
+        if (evs.length) handleEvents(evs, s);
+      } else {
+        // idle drift of the sea (intro, pause, level card)
+        const sp = phaseRef.current === 'done' ? 0.9 : phaseRef.current === 'intro' ? 0.55 : 0;
+        dist = sp * SPEED_UNIT * dt * 0.6;
+        idleScroll += dist;
+        holdFlag.current = false;
+      }
+      const def = levelDef(s.level);
+      lockSmooth.current += ((s.lockActive ? 1 : 0) - lockSmooth.current) * Math.min(1, dt * 2.2);
+      wipeTimer.current = Math.max(0, wipeTimer.current - dt);
+      const steerVel = (s.f - prevF) / dt;
+      prevF = s.f;
+      lastSteerVel += (steerVel - lastSteerVel) * Math.min(1, dt * 8);
+      const playing = phaseRef.current === 'play';
+      handle?.render({
+        time: now / 1000,
+        dt,
+        scroll: s.scroll + idleScroll,
+        dist,
+        v: playing ? s.v : 0.6,
+        f: s.f,
+        hold: holdFlag.current,
+        lock: lockSmooth.current,
+        lockProgress: s.lock.progress,
+        height: def.height,
+        jitter: def.jitter,
+        objs: playing || phaseRef.current === 'done' ? s.objs : [],
+        tumble: wipeTimer.current > 0 ? wipeTimer.current / 1.1 : 0,
+        steerVel: lastSteerVel * 3,
+      });
+
+      // DOM gauges (no React re-render)
+      if (bufMarkRef.current) bufMarkRef.current.style.top = `${(1 - s.f) * 100}%`;
+      const r = clamp(ratioOf(s), 0.5, 1.5);
+      if (ratioMarkRef.current) ratioMarkRef.current.style.left = `${(r - 0.5) * 100}%`;
+      if (ratioBandRef.current) {
+        ratioBandRef.current.style.left = `${(1 - def.lockTol - 0.5) * 100}%`;
+        ratioBandRef.current.style.width = `${def.lockTol * 2 * 100}%`;
+      }
+      if (lockFillRef.current) lockFillRef.current.style.width = `${(s.lockActive ? 1 : s.lock.progress) * 100}%`;
+      if (edgeRRef.current) edgeRRef.current.style.opacity = String(clamp((s.f - 0.78) / 0.15, 0, 1) * (0.55 + 0.45 * Math.sin(now / 90)));
+      if (edgeLRef.current) edgeLRef.current.style.opacity = String(clamp((0.22 - s.f) / 0.15, 0, 1) * (0.55 + 0.45 * Math.sin(now / 90)));
+      if (linesRef.current) linesRef.current.style.opacity = String(lockSmooth.current * 0.6);
+      if (now - hudAt > HUD_MS) {
+        hudAt = now;
+        if (ratioTextRef.current) {
+          const t = s.lockActive
+            ? 'RATIO LOCKED'
+            : s.lock.progress > 0.02
+              ? `LOCK ${Math.round(s.lock.progress * 100)}%`
+              : `RATIO ${ratioOf(s).toFixed(2)}×`;
+          if (ratioTextRef.current.textContent !== t) ratioTextRef.current.textContent = t;
+          ratioTextRef.current.style.color = s.lockActive ? '#6EE7B7' : Math.abs(ratioOf(s) - 1) < def.lockTol ? '#FCD34D' : '#E2E8F0';
+        }
+        if (phaseRef.current === 'play') {
+          setHud((h) => {
+            const time = Math.round(totalTime(s) * 10) / 10;
+            return h.score === s.score && h.time === time ? h : { score: s.score, time };
+          });
+        }
+      }
+    };
+
+    const holdFlag = { current: false };
+
+    (async () => {
+      try {
+        const mod = await import('./asrc/scene');
+        if (!alive) return;
+        handle = mod.createScene(canvas, monitor.getProfile());
+        sceneRef.current = handle;
+        applySize();
+        ro = new ResizeObserver(applySize);
+        ro.observe(box);
+        setSceneReady(true);
+        last = performance.now();
+        raf = requestAnimationFrame(frame);
+      } catch {
+        if (alive) setGlError(true);
+      }
+    })();
+
+    return () => {
+      alive = false;
+      cancelAnimationFrame(raf);
+      ro?.disconnect();
+      handle?.dispose();
+      sceneRef.current = null;
+    };
+  }, [finishLevel, showToast, startPlay]);
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  const handleRetry = useCallback(() => prepareLevel(levelRef.current), [prepareLevel]);
+  const handleNext = useCallback(() => {
+    const lv = levelRef.current;
+    prepareLevel(lv >= LEVELS.length ? 1 : lv + 1);
+  }, [prepareLevel]);
+
+  const def = levelDef(level);
+  const bestForLevel = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {})[String(level)];
+
   const hudTop = (
     <div
       className="mono"
@@ -1268,242 +367,240 @@ export function AsrcSurferGame() {
         fontWeight: 800,
         color: '#E2E8F0',
         background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
-        border: '1px solid rgba(0, 230, 255, 0.36)',
+        border: '1px solid rgba(0, 230, 255, 0.34)',
       }}
-      title={`LV ${currentLvl.level}/${LEVELS.length} · ${currentLvl.name} · FIFO ${hud.fifoPct}% · ERR ${Math.abs(hud.errPpm).toFixed(1)} ppm`}
+      title={`LV ${level}/${LEVELS.length} · ${def.title}`}
     >
-      <span style={{ color: '#A5F3FC' }}>LV{currentLvl.level} {hud.levelSyncs}/{currentLvl.targetSyncs}</span>
-      <span style={{ color: '#FCD34D' }}>{hud.score}</span>
-      <span style={{ color: fifoInZone ? '#6EE7B7' : '#FCA5A5' }}>F{hud.fifoPct}%</span>
-      <span style={{ color: Math.abs(hud.errPpm) < 4.5 ? '#6EE7B7' : '#FCD34D' }}>±{Math.abs(hud.errPpm).toFixed(0)}</span>
+      <span style={{ color: '#A5F3FC' }}>LV{level}/{LEVELS.length}</span>
+      <span style={{ color: '#FCD34D' }}>◈{Math.min(hud.score, def.target)}/{def.target}</span>
+      <span style={{ color: '#E2E8F0' }}>{hud.time.toFixed(1)}s</span>
     </div>
   );
 
-  const powerups = (hud.turboTimer > 0 || hud.magnetTimer > 0 || hud.shields > 0 || hud.locked) && (
-    <div
-      className="mono"
-      style={{
-        position: 'absolute',
-        top: 6,
-        left: 6,
-        display: 'flex',
-        gap: 4,
-        flexWrap: 'wrap',
-        pointerEvents: 'none',
-        fontSize: '0.66rem',
-        fontWeight: 800,
-      }}
-    >
-      {hud.turboTimer > 0 && <span className="badge badge-amber mono" style={{ fontSize: '0.66rem' }}>⚡{hud.turboTimer}s</span>}
-      {hud.magnetTimer > 0 && <span className="badge badge-cyan mono" style={{ fontSize: '0.66rem' }}>🧲{hud.magnetTimer}s</span>}
-      {hud.shields > 0 && <span className="badge badge-success mono" style={{ fontSize: '0.66rem' }}>🛡×{hud.shields}</span>}
-      {hud.locked && <span className="badge badge-success mono" style={{ fontSize: '0.66rem' }}>LOCK {hud.lockTimer}s</span>}
-    </div>
-  );
-
-  const feedbackBar = (
-      <div
-        className="mono"
-        style={{
-          position: 'absolute',
-          left: 6,
-          right: 6,
-          bottom: 6,
-          pointerEvents: 'none',
-          padding: '4px 8px',
-          borderRadius: 10,
-          background: 'rgba(11, 18, 32, 0.86)',
-          border: `1px solid ${
-            hud.feedbackTone === 'green'
-              ? 'rgba(34, 197, 94, 0.45)'
-              : hud.feedbackTone === 'danger'
-                ? 'rgba(239, 68, 68, 0.55)'
-                : hud.feedbackTone === 'amber'
-                  ? 'rgba(245, 158, 11, 0.45)'
-                  : 'rgba(0, 230, 255, 0.35)'
-          }`,
-          fontSize: '0.68rem',
-          fontWeight: 700,
-          color: '#E2E8F0',
-          textAlign: 'center',
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {hud.feedbackMsg}
-      </div>
-  );
-
-  const overlayControls = (
-    <div>
-      <VirtualJoypad
-        mode="2way"
-        labelA="ESTIM"
-        toneA="cyan"
-        labelB="LOCK"
-        toneB="green"
-        onChange={handleJoypadChange}
-        onPressA={handlePressEstim}
-        onPressB={handlePressLock}
-      />
-    </div>
-  );
+  const stageStars = modal?.stars ?? 0;
+  const tierTimes = modal ? LEVELS[modal.completedLevel - 1].stars : null;
+  const mono10: CSSProperties = { fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.06em' };
 
   return (
     <ArcadeStage
-      title="ASRC Surfer"
-      subtitle="Tunnel Digitale 2.5D · Raccogli cristalli SYNC e power-up (Turbo, Magnet, Shield), schiva i Jitter Spike."
-      tutorialHint="Sterza nel tunnel 3D con Joypad/Frecce/Gamepad o trascinando sullo schermo, premi ESTIM e poi LOCK (< 4.5 ppm)."
+      title="ASRC Buffer Surfer"
+      subtitle="Surfa il buffer: il labbro è overrun, il piatto è underrun, la tasca è a metà."
+      tutorialHint="Trascina per salire e scendere sull'onda. Tieni premuto = accelera, rilascia = rallenta. Pareggia la velocità dell'onda per 2 s: RATIO LOCKED."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
-      onRestart={handleReset}
-      preferLandscape
+      onRestart={handleRetry}
       hudTop={hudTop}
-      overlayControls={overlayControls}
     >
       <div
-        ref={containerRef}
+        ref={boxRef}
         style={{
           position: 'relative',
           width: '100%',
           flex: '1 1 0',
           minHeight: 0,
           borderRadius: 14,
-          border: '1.5px solid rgba(0, 230, 255, 0.48)',
-          background: '#03060E',
           overflow: 'hidden',
-          boxShadow:
-            'inset 0 0 30px rgba(0, 0, 0, 0.88), inset 0 0 0 2px rgba(212, 175, 55, 0.22), 0 12px 30px rgba(2, 6, 14, 0.6)',
+          background: '#050A14',
+          border: '1.5px solid rgba(0, 230, 255, 0.4)',
+          boxShadow: 'inset 0 0 26px rgba(0, 0, 0, 0.7), inset 0 0 0 2px rgba(212, 175, 55, 0.2), 0 12px 30px rgba(2, 6, 14, 0.6)',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
         }}
       >
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva audio"
-          style={{ position: 'absolute', top: 6, right: 6, zIndex: 2, minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', opacity: 0.85 }}
-        >
-          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
-        </button>
+        <style>{STYLE}</style>
         <canvas
           ref={canvasRef}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'block',
-            width: '100%',
-            height: '100%',
-            touchAction: 'none',
-            cursor: 'ew-resize',
-          }}
+          data-testid="asrc-canvas"
+          style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%', touchAction: 'none' }}
+          onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
-            if (simRef.current.paused || simRef.current.pausedForLevelModal) return;
+            if (phaseRef.current === 'intro') {
+              startPlay();
+            }
+            if (phaseRef.current !== 'play' || pausedRef.current) return;
             e.preventDefault();
             e.currentTarget.setPointerCapture(e.pointerId);
-            const rect = e.currentTarget.getBoundingClientRect();
-            const relX = clamp(((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2, -1, 1);
-            dragSteerRef.current = { pointerId: e.pointerId, x: relX };
+            holdPtrs.current.set(e.pointerId, e.clientX);
           }}
           onPointerMove={(e) => {
-            if (dragSteerRef.current.pointerId !== e.pointerId) return;
+            const x0 = holdPtrs.current.get(e.pointerId);
+            if (x0 === undefined) return;
             e.preventDefault();
-            const rect = e.currentTarget.getBoundingClientRect();
-            const relX = clamp(((e.clientX - rect.left) / Math.max(1, rect.width) - 0.5) * 2, -1, 1);
-            dragSteerRef.current.x = relX;
+            holdPtrs.current.set(e.pointerId, e.clientX);
+            steerAcc.current += (e.clientX - x0) / (boxW.current * 0.55);
           }}
           onPointerUp={(e) => {
-            if (dragSteerRef.current.pointerId !== e.pointerId) return;
-            dragSteerRef.current = { pointerId: null, x: 0 };
+            holdPtrs.current.delete(e.pointerId);
           }}
           onPointerCancel={(e) => {
-            if (dragSteerRef.current.pointerId !== e.pointerId) return;
-            dragSteerRef.current = { pointerId: null, x: 0 };
+            holdPtrs.current.delete(e.pointerId);
           }}
         />
 
-        {powerups}
-        {feedbackBar}
-
-        {paused && !levelModal && (
+        {/* edge danger glow: red on the lip side (right) and on the flats side (left) */}
+        <div ref={edgeLRef} aria-hidden style={{ position: 'absolute', inset: '0 auto 0 0', width: '34%', pointerEvents: 'none', opacity: 0, background: 'linear-gradient(90deg, rgba(255, 40, 50, 0.55), rgba(255, 40, 50, 0))' }} />
+        <div ref={edgeRRef} aria-hidden style={{ position: 'absolute', inset: '0 0 0 auto', width: '34%', pointerEvents: 'none', opacity: 0, background: 'linear-gradient(270deg, rgba(255, 40, 50, 0.55), rgba(255, 40, 50, 0))' }} />
+        {/* speed lines on RATIO LOCKED */}
+        <div
+          ref={linesRef}
+          aria-hidden
+          style={{
+            position: 'absolute',
+            inset: 0,
+            pointerEvents: 'none',
+            opacity: 0,
+            overflow: 'hidden',
+          }}
+        >
           <div
             style={{
               position: 'absolute',
-              inset: 0,
-              background: 'rgba(3, 6, 14, 0.72)',
-              backdropFilter: 'blur(4px)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
+              inset: '-20%',
+              background:
+                'repeating-conic-gradient(from 0deg at 50% 48%, rgba(255, 236, 170, 0) 0deg, rgba(255, 236, 170, 0.55) 0.5deg, rgba(255, 236, 170, 0) 1.6deg, rgba(255, 236, 170, 0) 4.1deg, rgba(120, 240, 255, 0.45) 4.4deg, rgba(120, 240, 255, 0) 5.4deg, rgba(255, 236, 170, 0) 9deg)',
+              WebkitMaskImage: 'radial-gradient(circle at 50% 48%, transparent 34%, #000 78%)',
+              maskImage: 'radial-gradient(circle at 50% 48%, transparent 34%, #000 78%)',
+              animation: 'asrc-lines 0.35s linear infinite alternate',
             }}
+          />
+        </div>
+
+        {/* buffer gauge: lip (overrun) on top, flats (underrun) below, pocket in the middle */}
+        <div aria-hidden style={{ position: 'absolute', right: 7, top: '16%', bottom: '24%', width: 26, pointerEvents: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
+          <span style={{ ...mono10, color: '#FCA5A5' }}>OVR</span>
+          <div style={{ position: 'relative', flex: 1, width: 9, borderRadius: 5, background: 'linear-gradient(180deg, rgba(255,70,70,0.9) 0%, rgba(255,70,70,0.9) 9%, rgba(212,175,55,0.35) 9%, rgba(212,175,55,0.35) 40%, rgba(52,211,153,0.9) 40%, rgba(52,211,153,0.9) 60%, rgba(212,175,55,0.35) 60%, rgba(212,175,55,0.35) 91%, rgba(255,70,70,0.9) 91%)', border: '1px solid rgba(226,232,240,0.55)', boxShadow: '0 0 8px rgba(0,0,0,0.6)' }}>
+            <div
+              ref={bufMarkRef}
+              style={{ position: 'absolute', left: '50%', top: '50%', width: 17, height: 17, marginLeft: -8.5, marginTop: -8.5, borderRadius: '50%', background: 'radial-gradient(circle at 35% 30%, #FFF3C4, #D4AF37 60%, #8A6A12)', boxShadow: '0 0 10px rgba(246,226,156,0.9)' }}
+            />
+          </div>
+          <span style={{ ...mono10, color: '#FCA5A5' }}>UND</span>
+        </div>
+
+        {/* ratio bar (speed / wave speed) */}
+        <div aria-hidden style={{ position: 'absolute', left: '50%', bottom: 10, transform: 'translateX(-50%)', width: 'min(72%, 250px)', pointerEvents: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+          <span ref={ratioTextRef} className="mono" style={{ ...mono10, fontSize: '0.72rem', textShadow: '0 1px 4px #000, 0 0 8px #000' }}>RATIO 1.00×</span>
+          <div style={{ position: 'relative', width: '100%', height: 9, borderRadius: 5, background: 'rgba(5, 10, 20, 0.72)', border: '1px solid rgba(226,232,240,0.5)' }}>
+            <div ref={ratioBandRef} style={{ position: 'absolute', top: 0, bottom: 0, borderRadius: 4, background: 'rgba(52, 211, 153, 0.55)' }} />
+            <div ref={lockFillRef} style={{ position: 'absolute', left: 0, bottom: -4, height: 3, borderRadius: 2, background: '#00E6FF', boxShadow: '0 0 6px #00E6FF' }} />
+            <div ref={ratioMarkRef} style={{ position: 'absolute', top: -3, width: 5, height: 15, marginLeft: -2.5, borderRadius: 3, background: '#F6E29C', boxShadow: '0 0 8px rgba(246,226,156,0.9)' }} />
+          </div>
+        </div>
+
+        {toast && (
+          <div
+            key={toast.id}
+            aria-live="polite"
+            className="mono"
+            style={{ position: 'absolute', left: 0, right: 0, top: '19%', textAlign: 'center', pointerEvents: 'none', animation: 'asrc-toast 1.5s ease-out forwards' }}
           >
-            <span
-              className="mono"
-              style={{
-                fontSize: '1.08rem',
-                fontWeight: 900,
-                color: '#00E6FF',
-                letterSpacing: '0.12em',
-              }}
-            >
-              CORSA IN PAUSA
+            <div style={{ fontSize: '1.05rem', fontWeight: 900, letterSpacing: '0.14em', color: toast.color, textShadow: '0 2px 8px #000, 0 0 14px rgba(0,0,0,0.8)' }}>{toast.text}</div>
+            <div style={{ fontSize: '0.7rem', fontWeight: 700, color: '#E2E8F0', textShadow: '0 1px 5px #000' }}>{toast.sub}</div>
+          </div>
+        )}
+        {flash > 0 && (
+          <div key={flash} aria-hidden style={{ position: 'absolute', inset: 0, pointerEvents: 'none', background: '#fff', animation: 'asrc-flash 0.7s ease-out forwards' }} />
+        )}
+
+        {glError && (
+          <div className="mono" style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, textAlign: 'center', fontSize: '0.8rem', color: '#E2E8F0' }}>
+            WebGL non disponibile su questo dispositivo.
+          </div>
+        )}
+
+        {phase === 'intro' && sceneReady && !paused && (
+          <div
+            data-testid="intro-card"
+            onPointerDown={startPlay}
+            style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 10, background: 'rgba(3, 7, 14, 0.5)', cursor: 'pointer' }}
+          >
+            <div className="card-frame-legendary" style={{ width: 'min(100%, 290px)' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: '#F6E29C' }}>
+                  LIVELLO {level}/{LEVELS.length} · {def.rate}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1.05rem' }}>{def.title}</h3>
+                <hr className="collector-divider" />
+                <p className="mono" style={{ fontSize: '0.72rem', lineHeight: 1.45, color: '#E2E8F0', margin: 0 }}>
+                  Trascina: sali/scendi sull&apos;onda.<br />
+                  Premi = accelera · rilascia = frena.<br />
+                  Pareggia l&apos;onda {LOCK_HOLD_SEC} s: RATIO LOCKED.
+                </p>
+                <p className="mono" style={{ fontSize: '0.68rem', color: '#94A3B8', margin: 0 }}>
+                  {bestForLevel ? `Record ${bestForLevel.time.toFixed(1)}s · ★★★ ≤${def.stars[0]}s` : `★★★ entro ${def.stars[0]}s`}
+                </p>
+                <span className="btn btn-primary" style={{ minHeight: 44, width: '100%', justifyContent: 'center', fontWeight: 800 }}>
+                  Tocca per partire
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {paused && !modal && (
+          <div style={{ position: 'absolute', inset: 0, background: 'rgba(3, 7, 14, 0.72)', backdropFilter: 'blur(4px)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+            <span className="mono" style={{ fontSize: '1.1rem', fontWeight: 900, color: '#00E6FF', letterSpacing: '0.12em' }}>
+              SURF IN PAUSA
             </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setPaused(false)}
-              style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}
-            >
+            <button type="button" className="btn btn-primary" onClick={() => setPaused(false)} style={{ minHeight: 44, padding: '6px 16px', fontWeight: 700 }}>
               Riprendi
             </button>
           </div>
         )}
 
-        {levelModal && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 10,
-              borderRadius: 10,
-              background: 'rgba(4, 9, 20, 0.92)',
-              border: '1.5px solid rgba(34, 211, 238, 0.72)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: 14,
-              textAlign: 'center',
-              backdropFilter: 'blur(5px)',
-            }}
-          >
-            <div className="row" style={{ color: '#4ADE80', fontWeight: 800, fontSize: '1.02rem' }}>
-              {levelModal.isVictory ? <Trophy size={20} /> : <Sparkles size={20} />}
-              <span>
-                {levelModal.isVictory
-                  ? '192 kHz MASTERED!'
-                  : `LV ${levelModal.completedLevel}/4 (${LEVELS[levelModal.completedLevel - 1].name}) COMPLETATO!`}
-              </span>
+        {modal && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 10, background: 'rgba(3, 7, 14, 0.66)', backdropFilter: 'blur(3px)' }}>
+            <div className="card-frame-legendary" data-testid="level-card" style={{ width: 'min(100%, 280px)', maxHeight: '100%' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: '#F6E29C' }}>
+                  {modal.isCampaignWin ? 'CAMPAGNA COMPLETATA' : `LIVELLO ${modal.completedLevel}/${LEVELS.length}`}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {modal.isCampaignWin ? <Trophy size={18} /> : <Sparkles size={16} />}
+                  {LEVELS[modal.completedLevel - 1].title}
+                </h3>
+                <hr className="collector-divider" />
+                <div style={{ display: 'flex', gap: 6 }} aria-label={`${stageStars} stelle su 3`}>
+                  {[1, 2, 3].map((n) => (
+                    <Star
+                      key={n}
+                      size={30}
+                      strokeWidth={1.6}
+                      color={n <= stageStars ? '#F6E29C' : '#475569'}
+                      fill={n <= stageStars ? '#D4AF37' : 'transparent'}
+                      style={{ filter: n <= stageStars ? 'drop-shadow(0 0 6px rgba(212,175,55,0.7))' : 'none' }}
+                    />
+                  ))}
+                </div>
+                <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
+                  <div>TEMPO {modal.timeSec.toFixed(1)}s · LOCK {modal.lockSec.toFixed(0)}s</div>
+                  <div style={{ color: modal.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                    {modal.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                    {modal.best.time.toFixed(1)}s
+                    {tierTimes ? ` · ★★★ ≤${tierTimes[0]}s` : ''}
+                  </div>
+                </div>
+                <p className="collector-tagline" style={{ fontSize: '0.72rem' }}>
+                  {modal.stars === 3
+                    ? 'Rate perfetto. Il buffer ti deve un caffè.'
+                    : modal.stars === 2
+                      ? 'Bella onda. Un filo di jitter, ma si perdona.'
+                      : modal.wipeouts > 0
+                        ? 'Overrun, underrun… ma sei tornato a galla.'
+                        : 'Arrivato a riva. Con calma.'}
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 2, width: '100%' }}>
+                  <button type="button" className="btn btn-ghost" onClick={handleRetry} style={{ flex: 1, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}>
+                    <RotateCcw size={15} />
+                    <span>Riprova</span>
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={handleNext} style={{ flex: 1.2, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}>
+                    <span>{modal.isCampaignWin ? 'Da capo' : 'Avanti'}</span>
+                    <ChevronRight size={16} />
+                  </button>
+                </div>
+              </div>
             </div>
-            <div className="mono" style={{ fontSize: '0.8rem', color: '#CBD5E1' }}>
-              SCORE {hud.score} PT · PROSSIMO SAMPLE RATE PRONTO
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleNextLevel}
-              style={{ minHeight: 44, padding: '8px 18px', fontWeight: 700 }}
-            >
-              <span>
-                {levelModal.isVictory
-                  ? 'NUOVA CORSA 44.1→192 kHz'
-                  : `PASSA A ${LEVELS[levelModal.completedLevel].name}`}
-              </span>
-              <ChevronRight size={17} />
-            </button>
           </div>
         )}
       </div>
