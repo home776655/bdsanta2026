@@ -2081,10 +2081,12 @@ export function TimeEstimatorView({ onBack }: TimeEstimatorViewProps) {
     sfx.playKeyClick(720);
     const picked = pickWithoutRecentRepeat(
       PREDEFINED_TASKS,
-      recentTaskIdsRef.current,
-      (t) => t.id,
-      6,
+      'bdsound-estimator-tasks',
+      0.5,
     );
+    if (!picked) {
+      return;
+    }
     recentTaskIdsRef.current = [
       picked.id,
       ...recentTaskIdsRef.current.filter((id) => id !== picked.id),
