@@ -699,6 +699,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
       setHoveredControl(null);
       setSelectedSessionId(session.id);
       setDrawnCues(drawSessionCues(session));
+      lastInitialRef.current = session.id;
       onSessionChange?.(session.id);
     },
     [onSessionChange, stopAudio],
@@ -748,6 +749,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     setRenderedWhisper(null);
     setHoveredControl(null);
     setSelectedSessionId(null);
+    lastInitialRef.current = undefined;
     onSessionChange?.(undefined);
   }, [onSessionChange, stopAudio, triggerAbortEasterEgg]);
 
