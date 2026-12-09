@@ -214,7 +214,7 @@ export function NotchHunterGame() {
   const [bombReady, setBombReady] = useState<boolean>(false);
   const [timeSec, setTimeSec] = useState<number>(0);
   const [hintVisible, setHintVisible] = useState<boolean>(true);
-  const [paused, setPaused] = useState<boolean>(false);
+  const [paused, setPaused] = useState<boolean>(true); // held until the intro START
   const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
   const [endCard, setEndCard] = useState<EndCardData | null>(null);
@@ -1319,6 +1319,7 @@ export function NotchHunterGame() {
       tutorialHint="Trascina sullo spettro: sinistra/destra = frequenza, su/giù = Q (stretto/largo). Il cursore sta sopra il dito. Resta centrato su un picco rosso per 0,5 s e viene eliminato da solo. 3 kill di fila caricano la Q-BOMB."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
+      onStart={() => setPaused(false)}
       onRestart={handleReset}
       hudTop={hudTop}
       overlayControls={controls}

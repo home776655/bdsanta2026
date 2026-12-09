@@ -265,7 +265,7 @@ export function MemoryStackGame() {
   const layoutRef = useRef<Layout>(computeLayout(372, 440, 1));
   const backdropRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [paused, setPaused] = useState<boolean>(false);
+  const [paused, setPaused] = useState<boolean>(true); // held until the intro START
   const pausedRef = useRef<boolean>(false);
   pausedRef.current = paused;
 
@@ -1059,6 +1059,7 @@ export function MemoryStackGame() {
       tutorialHint="Tocca per ruotare · trascina per spostare · scorri giù per scendere, scatto veloce per far cadere."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
+      onStart={() => setPaused(false)}
       onRestart={resetGame}
       hudTop={hudTop}
     >

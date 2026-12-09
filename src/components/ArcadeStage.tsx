@@ -25,7 +25,8 @@ import { useGamepadConnected } from '../hooks/useGamepad';
  *               (a child with `flex: 1 1 0; min-height: 0` adds nothing to the natural height, so it fills).
  *   [controls]  `overlayControls`: bottom slot, natural height (knobs, d-pad, buttons).
  * The stage shows no title and no long text: the page header has the game name; `subtitle` and
- * `tutorialHint` are shown once in a dismissible overlay over the canvas ("?" button reopens it).
+ * `tutorialHint` are shown on mount in a full-stage intro overlay (toolbar + canvas + controls) with a START
+ * button: the game must not run until `onStart` fires. The "?" button reopens a small dismissible info card.
  *
  * A game MUST:
  *  - render ONE root element as the child, with `flex: 1 1 0; min-height: 0; width: 100%`;
@@ -50,6 +51,8 @@ export interface ArcadeStageProps {
   paused?: boolean;
   onTogglePause?: () => void;
   onRestart?: () => void;
+  /** Called by the full-screen intro START button: the game starts only then. */
+  onStart?: () => void;
   preferLandscape?: boolean;
   overlayControls?: ReactNode;
   hudTop?: ReactNode;
@@ -118,6 +121,7 @@ export function ArcadeStage({
   paused = false,
   onTogglePause,
   onRestart,
+  onStart,
   preferLandscape = false,
   overlayControls,
   hudTop,
@@ -140,6 +144,8 @@ export function ArcadeStage({
 
   const onTogglePauseRef = useRef(onTogglePause);
   onTogglePauseRef.current = onTogglePause;
+
+  const introOpenRef = useRef(true);
 
   const isFullscreenRef = useRef(isFullscreen);
   isFullscreenRef.current = isFullscreen;
@@ -298,6 +304,10 @@ export function ArcadeStage({
         return;
       }
 
+      if (introOpenRef.current) {
+        return;
+      }
+
       if (e.key === 'p' || e.key === 'P') {
         if (onTogglePauseRef.current) {
           e.preventDefault();
@@ -323,18 +333,18 @@ export function ArcadeStage({
     };
   }, [exitFullscreen]);
 
-  // Auto-open the description overlay once per game instance (the first time there is text);
-  // later hint/subtitle changes do not reopen it. "?" reopens it with the current text.
+  // Full-stage intro shown once per mount; the game starts only when START is pressed.
   const hasInfo = Boolean(tutorialHint || subtitle);
-  const infoAutoOpenedRef = useRef<boolean>(false);
-  useEffect(() => {
-    if (hasInfo && !infoAutoOpenedRef.current) {
-      infoAutoOpenedRef.current = true;
-      setInfoOpen(true);
-    }
-  }, [hasInfo]);
+  const [introOpen, setIntroOpen] = useState<boolean>(true);
+  introOpenRef.current = introOpen;
+  const onStartRef = useRef(onStart);
+  onStartRef.current = onStart;
+  const handleStart = useCallback(() => {
+    setIntroOpen(false);
+    onStartRef.current?.();
+  }, []);
 
-  // Any time the overlay is open it dismisses itself after the timeout.
+  // The "?" info card (reopened on demand) dismisses itself after the timeout.
   useEffect(() => {
     if (!infoOpen) {
       return undefined;
@@ -478,7 +488,87 @@ export function ArcadeStage({
     </div>
   );
 
-  const infoOverlay = infoOpen && hasInfo ? (
+  const introOverlay = introOpen ? (
+    <div
+      role="dialog"
+      aria-label={`Istruzioni: ${title}`}
+      className="arcade-intro"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        zIndex: 40,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 14,
+        padding: '20px 22px',
+        boxSizing: 'border-box',
+        borderRadius: isFullscreen ? 0 : 14,
+        textAlign: 'center',
+        overflowY: 'auto',
+        background:
+          'radial-gradient(circle at 50% 0%, rgba(212, 175, 55, 0.14) 0%, transparent 55%), linear-gradient(180deg, rgba(20, 34, 54, 0.97) 0%, rgba(7, 12, 22, 0.985) 100%)',
+        border: '1.5px solid rgba(212, 175, 55, 0.55)',
+        boxShadow: 'inset 0 1px 0 rgba(246, 226, 156, 0.3)',
+        color: '#E2E8F0',
+        pointerEvents: 'auto',
+        touchAction: 'manipulation',
+      }}
+    >
+      <Sparkles size={22} color="#00E6FF" aria-hidden="true" />
+      <h2
+        style={{
+          margin: 0,
+          color: '#F6E29C',
+          fontFamily: SERIF_DISPLAY_FONT,
+          fontSize: '1.35rem',
+          fontWeight: 700,
+          letterSpacing: '0.1em',
+          textTransform: 'uppercase',
+          textShadow: '0 1px 10px rgba(212, 175, 55, 0.35)',
+        }}
+      >
+        {title}
+      </h2>
+      {subtitle && (
+        <p style={{ margin: 0, color: '#F6E29C', fontSize: '0.95rem', fontWeight: 600, lineHeight: 1.35, maxWidth: 340 }}>
+          {subtitle}
+        </p>
+      )}
+      {tutorialHint && (
+        <p style={{ margin: 0, fontSize: '0.88rem', fontWeight: 500, lineHeight: 1.45, maxWidth: 340, color: '#CBD5E1' }}>
+          {tutorialHint}
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={handleStart}
+        aria-label="Start"
+        style={{
+          marginTop: 8,
+          minWidth: 200,
+          padding: '16px 40px',
+          borderRadius: 16,
+          border: '1.5px solid rgba(246, 226, 156, 0.8)',
+          background: 'linear-gradient(180deg, #F6E29C 0%, #D4AF37 55%, #A8861F 100%)',
+          color: '#0B1220',
+          fontFamily: SERIF_DISPLAY_FONT,
+          fontSize: '1.3rem',
+          fontWeight: 800,
+          letterSpacing: '0.18em',
+          textTransform: 'uppercase',
+          boxShadow: '0 10px 26px rgba(2, 6, 14, 0.6), 0 0 22px rgba(212, 175, 55, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.5)',
+          cursor: 'pointer',
+          touchAction: 'manipulation',
+        }}
+      >
+        START
+      </button>
+    </div>
+  ) : null;
+
+  const infoOverlay = infoOpen && hasInfo && !introOpen ? (
     <button
       type="button"
       onClick={() => setInfoOpen(false)}
@@ -645,6 +735,7 @@ export function ArcadeStage({
             </div>
           </div>
         )}
+        {introOverlay}
       </div>
     );
   }
@@ -685,6 +776,7 @@ export function ArcadeStage({
       {overlayControls && (
         <div style={{ width: '100%', flexShrink: 0, pointerEvents: 'auto' }}>{overlayControls}</div>
       )}
+      {introOverlay}
     </div>
   );
 }

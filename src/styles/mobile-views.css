@@ -121,6 +121,24 @@
   .reset-hub .game-card .media-card-body, .reset-hub .game-card .card-frame-inner > div:last-child { padding: 5px 8px 6px !important; gap: 3px !important; }
   .reset-hub .game-flagship-card .list-cover .cat-legendary { font-size: 0.5rem; padding: 2px 5px; }
   .reset-hub .game-flagship-card .list-cover .row-between svg:last-child { display: none; }
+
+  /* Compact list: the whole hub fits a 360x640 phone without page scroll. */
+  .reset-hub > .panel { gap: 6px; }
+  .reset-hub .panel-header { display: none; }
+  .reset-hub .game-flagship-card .list-cover { min-height: 58px; }
+  .reset-hub .flagship-text { padding: 5px 8px !important; }
+  .reset-hub .flagship-text .collector-title { font-size: 0.74rem !important; line-height: 1.2; }
+  .reset-hub .flagship-text .collector-tagline { -webkit-line-clamp: 1; }
+  .reset-hub .game-grid-2 { gap: 6px; }
+  .reset-hub .game-card { padding: 4px; }
+  .reset-hub .game-card .card-frame-inner { flex-direction: row !important; align-items: stretch; }
+  .reset-hub .game-card .list-cover {
+    width: 40px !important; flex: 0 0 40px; aspect-ratio: auto !important; border-bottom: 0 !important;
+    border-right: 1px solid rgba(226, 232, 240, 0.12);
+  }
+  .reset-hub .game-card .list-cover > span { display: none !important; }
+  .reset-hub .game-card .card-frame-inner > div:last-child { justify-content: center; min-width: 0; padding: 4px 6px !important; gap: 1px !important; }
+  .reset-hub .game-card .collector-title { font-size: 0.66rem !important; line-height: 1.15 !important; }
 }
 
 /* ---- Zen session player (one screen) ---- */

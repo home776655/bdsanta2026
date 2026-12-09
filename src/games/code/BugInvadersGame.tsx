@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { ChevronRight, Music, RotateCcw, Shield, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Shield, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
@@ -59,10 +59,8 @@ export function BugInvadersGame() {
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
-  const [musicOn, setMusicOn] = useState(true);
-  const [sfxOn, setSfxOn] = useState(true);
-  const sfxOnRef = useRef(true);
-  sfxOnRef.current = sfxOn;
+  const [begun, setBegun] = useState(false);
+  const begunRef = useRef(false);
   const [tier, setTier] = useState<QualityTier>(() => qualityRef.current.getProfile().tier);
   const [dims, setDims] = useState({ cssW: 0, cssH: 0, worldH: 480, scale: 1 });
   const dimsRef = useRef(dims);
@@ -118,7 +116,7 @@ export function BugInvadersGame() {
   useEffect(() => { startLevel(1); }, [startLevel]);
 
   const begin = useCallback(() => {
-    if (phaseRef.current === 'intro') setPhaseBoth('playing');
+    if (begunRef.current && phaseRef.current === 'intro') setPhaseBoth('playing');
   }, [setPhaseBoth]);
 
   const retry = useCallback(() => {
@@ -140,9 +138,8 @@ export function BugInvadersGame() {
     synth.startMusic('arcade-pulse');
     return () => { synth.dispose(); synthRef.current = null; };
   }, []);
-  useEffect(() => { synthRef.current?.setLocalMuted(paused || !musicOn); }, [paused, musicOn]);
+  useEffect(() => { synthRef.current?.setLocalMuted(paused); }, [paused]);
   const sfx = useCallback((n: 'Hit' | 'Fail' | 'Win' | 'Powerup' | 'LevelUp') => {
-    if (!sfxOnRef.current) return;
     const sy = synthRef.current;
     if (!sy) return;
     if (n === 'Hit') sy.playHit(); else if (n === 'Fail') sy.playFail(); else if (n === 'Win') sy.playWin();
@@ -459,7 +456,7 @@ export function BugInvadersGame() {
 
       // power-ups, auto activated on touch
       for (const c of s.caps) {
-        c.y += 52 * dt; c.t += dt;
+        c.y += 76 * dt; c.t += dt;
         if (Math.abs(c.x - s.px) < 18 && Math.abs(c.y - s.py) < 22 && phaseRef.current === 'playing') {
           c.y = H + 99;
           if (c.kind === 'SHIELD') s.shield = 2; else { s.weapon = c.kind; s.wLeft = POWERUP_SECONDS; }
@@ -666,7 +663,6 @@ export function BugInvadersGame() {
     </div>
   );
 
-  const smallBtn: CSSProperties = { minHeight: 34, minWidth: 34, padding: 0, justifyContent: 'center', opacity: 0.88 };
   const chip: CSSProperties = { ...mono, fontSize: '0.66rem', fontWeight: 800, padding: '3px 7px', borderRadius: 8, background: 'rgba(6,12,24,0.78)', border: '1px solid rgba(212,175,55,0.5)', color: '#F6E29C' };
   const best = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {})[String(level)];
 
@@ -687,6 +683,7 @@ export function BugInvadersGame() {
       paused={paused}
       onTogglePause={() => setPaused((v) => !v)}
       onRestart={restartLevel}
+      onStart={() => { begunRef.current = true; setBegun(true); begin(); }}
       hudTop={hudTop}
     >
       <div
@@ -709,10 +706,6 @@ export function BugInvadersGame() {
           {toast && (
             <span key={toast.id} style={{ ...chip, fontSize: '0.78rem', color: '#FFFFFF', background: 'rgba(11,18,32,0.85)', letterSpacing: '0.04em' }}>{toast.text}</span>
           )}
-          <div style={{ display: 'flex', gap: 4, pointerEvents: 'auto' }}>
-            <button type="button" className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`} onClick={() => setMusicOn((v) => !v)} aria-pressed={musicOn} aria-label="Musica" style={smallBtn}><Music size={14} /></button>
-            <button type="button" className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`} onClick={() => setSfxOn((v) => !v)} aria-pressed={sfxOn} aria-label="Effetti sonori" style={smallBtn}>{sfxOn ? <Volume2 size={14} /> : <VolumeX size={14} />}</button>
-          </div>
         </div>
         {hud.bossHp > 0 && (
           <div style={{ position: 'absolute', top: 46, left: 14, right: 14, height: 6, borderRadius: 4, background: 'rgba(0,0,0,0.5)', border: '1px solid rgba(212,175,55,0.5)', zIndex: 2, pointerEvents: 'none' }}>
@@ -720,7 +713,7 @@ export function BugInvadersGame() {
           </div>
         )}
 
-        {phase === 'intro' &&
+        {phase === 'intro' && begun &&
           card(
             <>
               <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: '#F6E29C' }}>LIVELLO {level}/5</span>

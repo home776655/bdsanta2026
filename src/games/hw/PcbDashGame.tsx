@@ -76,7 +76,7 @@ export function PcbDashGame() {
   const [len, setLen] = useState(START_LEN);
   const [status, setStatus] = useState<GameState['status']>('ready');
   const [boosting, setBoosting] = useState(false);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(true); // held until the intro START
   const [card, setCard] = useState<EndCard | null>(null);
   const unlockedRef = useRef(unlocked);
   unlockedRef.current = unlocked;
@@ -474,6 +474,14 @@ export function PcbDashGame() {
       tutorialHint="Scorri per girare, tieni premuto per il boost. Raccogli 6 SMD: la pista cresce. Poi raggiungi CLK_OUT."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
+      onStart={() => {
+        setPaused(false);
+        const g = gameRef.current;
+        if (g && g.status === 'ready') {
+          g.status = 'running';
+          setStatus('running');
+        }
+      }}
       onRestart={restart}
       hudTop={hudTop}
       overlayControls={chips}

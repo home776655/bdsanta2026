@@ -77,7 +77,7 @@ export function HexCalmGame() {
 
   const [history, setHistory] = useState<number[]>(() => [HEX_LEVELS[levelIdx].initial]);
   const [hintStage, setHintStage] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(true); // held until the intro START
   const [lockNotice, setLockNotice] = useState(false);
   const [shiftDir, setShiftDir] = useState<{ dir: ShiftDir; phase: 'start' | 'end' } | null>(null);
   const [chase, setChase] = useState<number | null>(null);
@@ -271,6 +271,7 @@ export function HexCalmGame() {
       tutorialHint="Porta CURRENT uguale a TARGET con meno mosse possibile: tocca una colonna per girare il suo interruttore, oppure usa i tasti XOR, NOT, shift e ROL. 3 stelle se arrivi al par."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
+      onStart={() => setPaused(false)}
       onRestart={restart}
       hudTop={hudTop}
     >

@@ -160,7 +160,7 @@ export function BeamformerDefenderGame() {
   const wideHeldRef = useRef(false);
   const prevPadRef = useRef({ pause: false });
 
-  const [paused, setPaused] = useState<boolean>(false);
+  const [paused, setPaused] = useState<boolean>(true); // held until the intro START
   const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
   const audioActive = localAudioOn && !globalMuted;
@@ -732,6 +732,7 @@ export function BeamformerDefenderGame() {
       tutorialHint="Trascina sul radar per ruotare il lobo: i VOX cyan dentro il lobo si catturano, le EMI rosse vicine al lobo vengono annullate da sole. Tieni WIDE per allargarlo."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
+      onStart={() => setPaused(false)}
       onRestart={resetGame}
       hudTop={hudTop}
       overlayControls={overlayControls}

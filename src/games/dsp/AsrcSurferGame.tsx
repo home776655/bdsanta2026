@@ -90,6 +90,7 @@ export function AsrcSurferGame() {
   const [flash, setFlash] = useState(0);
   const [glError, setGlError] = useState(false);
   const [sceneReady, setSceneReady] = useState(false);
+  const [begun, setBegun] = useState(false);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -447,6 +448,7 @@ export function AsrcSurferGame() {
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
       onRestart={handleRetry}
+      onStart={() => { setBegun(true); startPlay(); }}
       hudTop={hudTop}
     >
       <div
@@ -589,7 +591,7 @@ export function AsrcSurferGame() {
           </div>
         )}
 
-        {phase === 'intro' && sceneReady && !paused && (
+        {phase === 'intro' && begun && sceneReady && !paused && (
           <div
             data-testid="intro-card"
             onPointerDown={startPlay}

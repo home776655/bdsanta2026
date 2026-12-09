@@ -144,6 +144,7 @@ export function PromptArkanoidGame() {
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   pausedRef.current = paused;
+  const startedRef = useRef(false);
   const [musicOn, setMusicOn] = useState(true);
   const [sfxOn, setSfxOn] = useState(true);
   const sfxRef = useRef(true);
@@ -244,7 +245,7 @@ export function PromptArkanoidGame() {
 
   const launch = useCallback(() => {
     const s = sim.current;
-    if (s.phase !== 'playing') return;
+    if (s.phase !== 'playing' || !startedRef.current) return;
     let did = false;
     const spd = ballSpeedForLevel(s.level);
     for (const b of s.balls) {
@@ -492,7 +493,7 @@ export function PromptArkanoidGame() {
       pad.current = { a: gp.actionA, pause: gp.pausePressed };
 
       const PY = L.H - 42;
-      if (!pausedRef.current) {
+      if (!pausedRef.current && startedRef.current) {
         s.time += dt;
         const playing = s.phase === 'playing';
         if (playing) s.levelTime += dt;
@@ -647,7 +648,7 @@ export function PromptArkanoidGame() {
           // capsules
           for (let i = s.caps.length - 1; i >= 0; i -= 1) {
             const c = s.caps[i];
-            c.y += 120 * dt;
+            c.y += 175 * dt;
             if (Math.abs(c.y - PY) <= 14 && Math.abs(c.x - s.paddleX) <= s.paddleW / 2 + 20) {
               s.caps.splice(i, 1);
               s.score += 80;
@@ -930,6 +931,7 @@ export function PromptArkanoidGame() {
       paused={paused}
       onTogglePause={() => setPaused((v) => !v)}
       onRestart={resetAll}
+      onStart={() => { startedRef.current = true; }}
       hudTop={hudTop}
     >
       <div

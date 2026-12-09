@@ -477,7 +477,7 @@ export function PhaseLockGame() {
   const [user, setUser] = useState<UserState>(stage.initialUser);
   const { freq: userFreq, phaseDeg: userPhaseDeg, amp: userAmp, harmonic: userHarmonic } = user;
 
-  const [paused, setPaused] = useState<boolean>(false);
+  const [paused, setPaused] = useState<boolean>(true); // held until the intro START
   const [isDraggingWave, setIsDraggingWave] = useState<boolean>(false);
   const [score, setScore] = useState<number>(0);
   const [combo, setCombo] = useState<number>(1);
@@ -1378,6 +1378,7 @@ export function PhaseLockGame() {
       tutorialHint={`Rotella: piano = fine, veloce = grosso. I LED dicono caldo/freddo. Il LOCK scatta da solo (${LOCK_HOLD_SEC.toFixed(0)} s sopra ${threshold}%).`}
       paused={paused}
       onTogglePause={() => setPaused((prev) => !prev)}
+      onStart={() => setPaused(false)}
       onRestart={handleReset}
       hudTop={hudTop}
       overlayControls={benchControls}

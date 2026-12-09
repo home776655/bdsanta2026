@@ -98,7 +98,7 @@ export function OscilloscopeFlappyGame() {
   const simRef = useRef(makeSim());
   const bestRef = useRef<BestRecord>({ score: 0, stars: {} });
 
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(true); // held until the intro START
   const pausedRef = useRef(false);
   pausedRef.current = paused;
   const [soundOn, setSoundOn] = useState(true);
@@ -677,6 +677,16 @@ export function OscilloscopeFlappyGame() {
       tutorialHint="Tocca lo schermo per dare un impulso al segnale, tieni premuto per planare. Passa tra i componenti e raccogli i dB."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
+      onStart={() => {
+        setPaused(false);
+        const s = simRef.current;
+        if (s.phase === 'ready') {
+          s.phase = 'playing';
+          syncHud();
+          const p = pulse({ y: s.y, vy: s.vy });
+          s.vy = p.vy;
+        }
+      }}
       onRestart={fullRestart}
       hudTop={hudTop}
     >
