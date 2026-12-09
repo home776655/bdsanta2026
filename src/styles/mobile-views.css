@@ -24,6 +24,11 @@
 :root { --chrome-h: 123px; }
 .vu-info-mobile { display: none; }
 
+/* Fill mode: the canvas is out of flow, so the wrapper height comes only from CSS and never from
+   the canvas (no canvas -> wrapper -> canvas resize loop). Desktop: fixed height, centered. */
+.vu-canvas-fill { position: relative; height: 420px; max-width: 760px; margin: 0 auto; padding: 4px; }
+.vu-canvas-fill .vu-canvas { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); }
+
 /* ---- VU Meter (one screen) ---- */
 @media (max-width: 640px) {
   .vu-mobile { gap: 0; }
@@ -40,9 +45,7 @@
   .vu-mobile .vu-head { justify-content: space-between; }
   .vu-mobile .vu-head .btn { min-height: 34px !important; padding: 4px 12px !important; }
   .vu-mobile .vu-head > .row { width: 100%; justify-content: space-between; }
-  .vu-mobile .vu-section > .vu-canvas-fill { flex: 1 1 0; min-height: 150px; padding: 4px; }
-  .vu-canvas-fill { position: relative; }
-  .vu-canvas-fill .vu-canvas { position: absolute; left: 4px; top: 4px; width: calc(100% - 8px); }
+  .vu-mobile .vu-section > .vu-canvas-fill { flex: 1 1 0; height: auto; max-width: none; margin: 0; min-height: 150px; padding: 4px; }
   .vu-mobile .vu-pro-telemetry { grid-template-columns: 1fr 1fr; padding: 4px 10px; gap: 6px; }
   .vu-mobile .vu-pro-tel-cell { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 6px; flex-wrap: nowrap; }
   .vu-mobile .vu-pro-tel-val { font-size: 1.05rem; }
