@@ -1,129 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, Music, RotateCw, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import type { DPadDirection, JoypadState } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
+import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audioSettings';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
+import {
+  COLS,
+  LINES_PER_LEVEL,
+  MAX_LEVEL,
+  ROWS,
+  collides,
+  createEmptyGrid,
+  fallInterval,
+  findFullRows,
+  isDownFlick,
+  landingY,
+  lineScore,
+  mergeBest,
+  removeRows,
+  rotateMatrixCW,
+  shuffledBag,
+  spawnPiece,
+  starsFromLevelScore,
+  STAR_NORM,
+} from './memstack/memoryStackLogic';
+import type { ActivePiece, BestRecord, BlockId, Grid } from './memstack/memoryStackLogic';
 
-type BlockId = 'INT8' | 'FLOAT32' | 'DMA' | 'STRUCT' | 'FIFO' | 'HEAP' | 'STACK';
+/*
+ * Memory Stack: Tetris-like. Pieces are glossy DDR memory modules, the well is a DIMM bay.
+ * Controls (one thumb, on the board only): tap = rotate, drag left/right = move by cells,
+ * slow drag down = soft drop, fast flick down = hard drop (ends the gesture).
+ * Keyboard: arrows / WASD / space. Gamepad: d-pad, A rotate, B hard drop.
+ * No on-screen buttons: the gestures cover every action, so the whole height is the board.
+ */
 
-interface BlockDef {
-  id: BlockId;
-  shortTag: string;
-  color: string;
-  glow: string;
-  matrix: number[][];
-}
+const BEST_LEVELS_KEY = 'memory-stack:best-levels';
+const BEST_SCORE_KEY = 'memory-stack:best-score';
 
-const BLOCK_DEFS: Record<BlockId, BlockDef> = {
-  INT8: {
-    id: 'INT8',
-    shortTag: 'I8',
-    color: '#00E6FF',
-    glow: 'rgba(0, 230, 255, 0.85)',
-    matrix: [
-      [0, 0, 0, 0],
-      [1, 1, 1, 1],
-      [0, 0, 0, 0],
-      [0, 0, 0, 0],
-    ],
-  },
-  FLOAT32: {
-    id: 'FLOAT32',
-    shortTag: 'F32',
-    color: '#F5DC93',
-    glow: 'rgba(245, 220, 147, 0.85)',
-    matrix: [
-      [1, 1],
-      [1, 1],
-    ],
-  },
-  DMA: {
-    id: 'DMA',
-    shortTag: 'DMA',
-    color: '#B47AFF',
-    glow: 'rgba(180, 122, 255, 0.85)',
-    matrix: [
-      [0, 1, 0],
-      [1, 1, 1],
-      [0, 0, 0],
-    ],
-  },
-  STRUCT: {
-    id: 'STRUCT',
-    shortTag: 'STR',
-    color: '#10B981',
-    glow: 'rgba(16, 185, 129, 0.85)',
-    matrix: [
-      [0, 1, 1],
-      [1, 1, 0],
-      [0, 0, 0],
-    ],
-  },
-  FIFO: {
-    id: 'FIFO',
-    shortTag: 'FIF',
-    color: '#38BDF8',
-    glow: 'rgba(56, 189, 248, 0.85)',
-    matrix: [
-      [1, 0, 0],
-      [1, 1, 1],
-      [0, 0, 0],
-    ],
-  },
-  HEAP: {
-    id: 'HEAP',
-    shortTag: 'HEP',
-    color: '#F59E0B',
-    glow: 'rgba(245, 158, 11, 0.85)',
-    matrix: [
-      [1, 1, 0],
-      [0, 1, 1],
-      [0, 0, 0],
-    ],
-  },
-  STACK: {
-    id: 'STACK',
-    shortTag: 'STK',
-    color: '#FDE68A',
-    glow: 'rgba(253, 230, 138, 0.82)',
-    matrix: [
-      [0, 0, 1],
-      [1, 1, 1],
-      [0, 0, 0],
-    ],
-  },
+const COLORS: Record<BlockId, string> = {
+  INT8: '#00E6FF',
+  FLOAT32: '#F5DC93',
+  DMA: '#B47AFF',
+  STRUCT: '#10B981',
+  FIFO: '#38BDF8',
+  HEAP: '#F59E0B',
+  STACK: '#FB7185',
 };
-
-const ALL_BLOCK_IDS: readonly BlockId[] = [
-  'INT8',
-  'FLOAT32',
-  'DMA',
-  'STRUCT',
-  'FIFO',
-  'HEAP',
-  'STACK',
-];
-
-const COLS = 10;
-const ROWS = 16;
-const CELL = 20;
-const GRID_X = 48;
-const GRID_Y = 8;
-const GRID_W = COLS * CELL; // 200
-const GRID_H = ROWS * CELL; // 320
-const SIDE_X = GRID_X + GRID_W + 10;
-const CANVAS_W = 372;
-const CANVAS_H = 336;
-const DPR = 3;
-
-interface ActivePiece {
-  id: BlockId;
-  matrix: number[][];
-  x: number;
-  y: number;
-}
 
 interface Particle {
   x: number;
@@ -135,157 +58,274 @@ interface Particle {
   size: number;
   color: string;
 }
-
-interface WipeWave {
+interface Eject {
   row: number;
-  timer: number;
-  maxTimer: number;
+  ids: Array<BlockId | null>;
+  t: number;
+  max: number;
+}
+interface Layout {
+  w: number;
+  h: number;
+  dpr: number;
+  cell: number;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+  rail: number;
 }
 
-function createEmptyGrid(): Array<Array<BlockId | null>> {
-  return Array.from({ length: ROWS }, () => Array<BlockId | null>(COLS).fill(null));
+type CardState =
+  | { kind: 'level'; level: number; stars: number; gained: number; best: BestRecord; newBest: boolean }
+  | { kind: 'over'; score: number; lines: number; level: number; best: number; newBest: boolean }
+  | { kind: 'win'; score: number; best: number; newBest: boolean };
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function shade(hex: string, amt: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const f = (v: number) => Math.round(amt >= 0 ? v + (255 - v) * amt : v * (1 + amt));
+  return `rgb(${f(r)},${f(g)},${f(b)})`;
 }
 
-function rotateMatrixCW(mat: number[][]): number[][] {
-  const n = mat.length;
-  const res: number[][] = Array.from({ length: n }, () => Array<number>(n).fill(0));
-  for (let r = 0; r < n; r += 1) {
-    for (let c = 0; c < n; c += 1) {
-      res[c][n - 1 - r] = mat[r][c];
-    }
+const spriteCache = new Map<string, HTMLCanvasElement>();
+
+/** Glossy DDR module cell: PCB body, coloured heat spreader, two chips, gold contacts. */
+function getSprite(id: BlockId, size: number): HTMLCanvasElement {
+  const key = `${id}:${size}`;
+  const hit = spriteCache.get(key);
+  if (hit) return hit;
+  const cv = document.createElement('canvas');
+  cv.width = size;
+  cv.height = size;
+  const c = cv.getContext('2d');
+  if (!c) return cv;
+  const col = COLORS[id];
+  const p = Math.max(1, size * 0.04);
+  const x = p;
+  const y = p;
+  const s = size - p * 2;
+  const rr = s * 0.13;
+  // PCB body
+  const pcb = c.createLinearGradient(0, y, 0, y + s);
+  pcb.addColorStop(0, '#17493c');
+  pcb.addColorStop(1, '#06201a');
+  c.fillStyle = pcb;
+  c.beginPath();
+  c.roundRect(x, y, s, s, rr);
+  c.fill();
+  // heat spreader plate in the accent colour
+  const px = x + s * 0.09;
+  const py = y + s * 0.08;
+  const pw = s * 0.82;
+  const ph = s * 0.5;
+  const plate = c.createLinearGradient(0, py, 0, py + ph);
+  plate.addColorStop(0, shade(col, 0.5));
+  plate.addColorStop(0.45, col);
+  plate.addColorStop(1, shade(col, -0.45));
+  c.fillStyle = plate;
+  c.beginPath();
+  c.roundRect(px, py, pw, ph, s * 0.07);
+  c.fill();
+  // brushed lines
+  c.strokeStyle = 'rgba(255,255,255,0.16)';
+  c.lineWidth = Math.max(0.5, size * 0.012);
+  for (let i = 1; i < 4; i += 1) {
+    c.beginPath();
+    c.moveTo(px + pw * 0.08, py + (ph * i) / 4);
+    c.lineTo(px + pw * 0.92, py + (ph * i) / 4);
+    c.stroke();
   }
-  return res;
-}
-
-function shuffledBag(): BlockId[] {
-  const bag = [...ALL_BLOCK_IDS];
-  for (let i = bag.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    const tmp = bag[i];
-    bag[i] = bag[j];
-    bag[j] = tmp;
+  // two memory chips
+  for (let i = 0; i < 2; i += 1) {
+    const cx = x + s * (0.13 + i * 0.44);
+    const cy = y + s * 0.62;
+    const cw = s * 0.34;
+    const ch = s * 0.17;
+    const g = c.createLinearGradient(0, cy, 0, cy + ch);
+    g.addColorStop(0, '#2a3140');
+    g.addColorStop(1, '#05070b');
+    c.fillStyle = g;
+    c.fillRect(cx, cy, cw, ch);
+    c.fillStyle = 'rgba(255,255,255,0.28)';
+    c.fillRect(cx, cy, cw, Math.max(0.6, size * 0.014));
+    c.fillStyle = 'rgba(255,255,255,0.5)';
+    c.fillRect(cx + cw * 0.08, cy + ch * 0.2, cw * 0.1, cw * 0.1);
   }
-  return bag;
+  // gold contacts
+  const gold = c.createLinearGradient(0, y + s * 0.86, 0, y + s * 0.97);
+  gold.addColorStop(0, '#FFF1B0');
+  gold.addColorStop(0.5, '#D4AF37');
+  gold.addColorStop(1, '#8a6a14');
+  c.fillStyle = gold;
+  for (let i = 0; i < 5; i += 1) c.fillRect(x + s * (0.1 + i * 0.17), y + s * 0.86, s * 0.11, s * 0.11);
+  // gloss and edge
+  c.save();
+  c.beginPath();
+  c.roundRect(x, y, s, s, rr);
+  c.clip();
+  const gl = c.createLinearGradient(x, y, x + s * 0.8, y + s * 0.9);
+  gl.addColorStop(0, 'rgba(255,255,255,0.42)');
+  gl.addColorStop(0.45, 'rgba(255,255,255,0.05)');
+  gl.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = gl;
+  c.fillRect(x, y, s, s * 0.62);
+  c.restore();
+  c.strokeStyle = 'rgba(255,255,255,0.38)';
+  c.lineWidth = Math.max(0.7, size * 0.02);
+  c.beginPath();
+  c.roundRect(x + 0.5, y + 0.5, s - 1, s - 1, rr);
+  c.stroke();
+  c.strokeStyle = 'rgba(0,0,0,0.55)';
+  c.beginPath();
+  c.roundRect(x, y, s, s, rr);
+  c.stroke();
+  spriteCache.set(key, cv);
+  return cv;
 }
 
-function collides(
-  grid: Array<Array<BlockId | null>>,
-  matrix: number[][],
-  px: number,
-  py: number,
-): boolean {
-  for (let r = 0; r < matrix.length; r += 1) {
-    for (let c = 0; c < matrix[r].length; c += 1) {
-      if (!matrix[r][c]) continue;
-      const gx = px + c;
-      const gy = py + r;
-      if (gx < 0 || gx >= COLS || gy >= ROWS) return true;
-      if (gy >= 0 && grid[gy][gx] !== null) return true;
-    }
+function computeLayout(w: number, h: number, dpr: number): Layout {
+  const rail = 8;
+  const capV = 14;
+  const cell = Math.max(8, Math.floor(Math.min((h - capV * 2) / ROWS, (w - 2 * 46 - 2 * rail) / COLS)));
+  const ww = cell * COLS;
+  const wh = cell * ROWS;
+  return { w, h, dpr, cell, wx: Math.round((w - ww) / 2), wy: Math.round((h - wh) / 2), ww, wh, rail };
+}
+
+/** Motherboard backdrop (static), cached per size. */
+function buildBackdrop(L: Layout): HTMLCanvasElement {
+  const cv = document.createElement('canvas');
+  cv.width = Math.round(L.w * L.dpr);
+  cv.height = Math.round(L.h * L.dpr);
+  const c = cv.getContext('2d');
+  if (!c) return cv;
+  c.scale(L.dpr, L.dpr);
+  const bg = c.createLinearGradient(0, 0, L.w, L.h);
+  bg.addColorStop(0, '#0b1730');
+  bg.addColorStop(0.55, '#07101f');
+  bg.addColorStop(1, '#040a15');
+  c.fillStyle = bg;
+  c.fillRect(0, 0, L.w, L.h);
+  // PCB traces (deterministic pseudo random)
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  c.lineWidth = 1.2;
+  for (let i = 0; i < 26; i += 1) {
+    const side = i % 2 === 0 ? 0 : 1;
+    const y = rnd() * L.h;
+    const len = 14 + rnd() * (L.wx - 18);
+    const x0 = side === 0 ? 2 : L.w - 2;
+    const dir = side === 0 ? 1 : -1;
+    c.strokeStyle = i % 5 === 0 ? 'rgba(0,230,255,0.16)' : 'rgba(212,175,55,0.16)';
+    c.beginPath();
+    c.moveTo(x0, y);
+    c.lineTo(x0 + dir * len * 0.6, y);
+    c.lineTo(x0 + dir * len * 0.6 + dir * 6, y + (rnd() > 0.5 ? 6 : -6));
+    c.lineTo(x0 + dir * len, y + (rnd() > 0.5 ? 6 : -6));
+    c.stroke();
+    c.fillStyle = 'rgba(212,175,55,0.35)';
+    c.beginPath();
+    c.arc(x0 + dir * len, y + 0, 1.6, 0, Math.PI * 2);
+    c.fill();
   }
-  return false;
-}
-
-function spawnPiece(id: BlockId): ActivePiece {
-  const def = BLOCK_DEFS[id];
-  const matrix = def.matrix.map((row) => [...row]);
-  const x = Math.floor((COLS - matrix[0].length) / 2);
-  return { id, matrix, x, y: -1 };
+  // capacitors
+  for (let i = 0; i < 6; i += 1) {
+    const side = i % 2;
+    const cx = side === 0 ? 4 + rnd() * Math.max(4, L.wx - 24) : L.wx + L.ww + 14 + rnd() * Math.max(4, L.wx - 24);
+    const cy = 20 + rnd() * (L.h - 40);
+    const g = c.createLinearGradient(cx, cy, cx + 8, cy);
+    g.addColorStop(0, '#0c1a2e');
+    g.addColorStop(0.4, '#5d6f8d');
+    g.addColorStop(1, '#101c30');
+    c.fillStyle = g;
+    c.beginPath();
+    c.roundRect(cx, cy, 7, 11, 2);
+    c.fill();
+  }
+  // vignette
+  const vg = c.createRadialGradient(L.w / 2, L.h / 2, L.h * 0.25, L.w / 2, L.h / 2, L.h * 0.8);
+  vg.addColorStop(0, 'rgba(0,0,0,0)');
+  vg.addColorStop(1, 'rgba(0,0,0,0.5)');
+  c.fillStyle = vg;
+  c.fillRect(0, 0, L.w, L.h);
+  return cv;
 }
 
 export function MemoryStackGame() {
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const synthRef = useRef<ChiptuneSynth | null>(null);
+  const layoutRef = useRef<Layout>(computeLayout(372, 440, 1));
+  const backdropRef = useRef<HTMLCanvasElement | null>(null);
 
   const [paused, setPaused] = useState<boolean>(false);
   const pausedRef = useRef<boolean>(false);
   pausedRef.current = paused;
 
-  const [musicOn, setMusicOn] = useState<boolean>(true);
-  const [sfxOn, setSfxOn] = useState<boolean>(true);
+  const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
+  const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
+  const audioActive = localAudioOn && !globalMuted;
   const sfxOnRef = useRef<boolean>(true);
-  sfxOnRef.current = sfxOn;
+  sfxOnRef.current = audioActive;
 
-  const joypadRef = useRef<JoypadState>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-    x: 0,
-    y: 0,
-    actionA: false,
-    actionB: false,
-  });
+  const [card, setCard] = useState<CardState | null>(null);
 
-  const prevPadRef = useRef({
-    left: false,
-    right: false,
-    up: false,
-    down: false,
-    actionA: false,
-    actionB: false,
-    pausePressed: false,
-  });
+  const prevPadRef = useRef({ left: false, right: false, up: false, actionA: false, actionB: false, pausePressed: false });
 
   const gestureRef = useRef<{
     startX: number;
     startY: number;
+    startT: number;
     lastStepX: number;
+    mode: '' | 'h' | 'v';
+    ended: boolean;
     moved: boolean;
-    dropped: boolean;
-    overAtStart: boolean;
+    samples: Array<{ t: number; x: number; y: number }>;
   } | null>(null);
-  const overAtRef = useRef<number>(0);
 
   const simRef = useRef({
-    grid: createEmptyGrid(),
+    grid: createEmptyGrid() as Grid,
     bag: [] as BlockId[],
-    current: spawnPiece('INT8'),
+    current: spawnPiece('INT8') as ActivePiece,
     nextId: 'DMA' as BlockId,
     score: 0,
-    bestScore: 0,
     lines: 0,
     level: 1,
+    levelStartScore: 0,
     gameOver: false,
+    frozen: false,
+    cardTimer: 0,
+    pendingCard: null as CardState | null,
     fallAccum: 0,
     dasDir: 0 as -1 | 0 | 1,
     dasTimer: 0,
-    arrTimer: 0,
-    softDropHeld: false,
-    wipeWaves: [] as WipeWave[],
+    softDrop: false,
+    ejects: [] as Eject[],
     bannerText: '',
     bannerTimer: 0,
+    levelFlash: 0,
+    levelFlashText: '',
     particles: [] as Particle[],
-    pulseTime: 0,
+    time: 0,
+    bestScore: 0,
   });
 
-  const [hud, setHud] = useState({
-    score: 0,
-    bestScore: 0,
-    lines: 0,
-    level: 1,
-    nextId: 'DMA' as BlockId,
-    currentId: 'INT8' as BlockId,
-    gameOver: false,
-  });
+  const [hud, setHud] = useState({ score: 0, lines: 0, level: 1, best: 0, nextId: 'DMA' as BlockId });
 
   const syncHud = useCallback(() => {
     const s = simRef.current;
-    setHud({
-      score: s.score,
-      bestScore: s.bestScore,
-      lines: s.lines,
-      level: s.level,
-      nextId: s.nextId,
-      currentId: s.current.id,
-      gameOver: s.gameOver,
-    });
+    setHud({ score: s.score, lines: s.lines, level: s.level, best: s.bestScore, nextId: s.nextId });
   }, []);
 
-  const drawNextFromBag = (s: typeof simRef.current): BlockId => {
-    if (s.bag.length === 0) {
-      s.bag = shuffledBag();
-    }
+  const drawFromBag = (s: typeof simRef.current): BlockId => {
+    if (s.bag.length === 0) s.bag = shuffledBag();
     return s.bag.pop() ?? 'INT8';
   };
 
@@ -293,24 +333,28 @@ export function MemoryStackGame() {
     const s = simRef.current;
     s.grid = createEmptyGrid();
     s.bag = shuffledBag();
-    const firstId = drawNextFromBag(s);
-    const nextId = drawNextFromBag(s);
-    s.current = spawnPiece(firstId);
-    s.nextId = nextId;
+    const first = drawFromBag(s);
+    s.nextId = drawFromBag(s);
+    s.current = spawnPiece(first);
     s.score = 0;
     s.lines = 0;
     s.level = 1;
+    s.levelStartScore = 0;
     s.gameOver = false;
-    overAtRef.current = 0;
+    s.frozen = false;
+    s.cardTimer = 0;
+    s.pendingCard = null;
     s.fallAccum = 0;
     s.dasDir = 0;
     s.dasTimer = 0;
-    s.arrTimer = 0;
-    s.softDropHeld = false;
-    s.wipeWaves = [];
-    s.bannerText = '';
+    s.softDrop = false;
+    s.ejects = [];
     s.bannerTimer = 0;
+    s.levelFlash = 0;
     s.particles = [];
+    s.bestScore = safeGetJson<number>(BEST_SCORE_KEY, 0);
+    gestureRef.current = null;
+    setCard(null);
     setPaused(false);
     syncHud();
   }, [syncHud]);
@@ -319,29 +363,24 @@ export function MemoryStackGame() {
     const synth = new ChiptuneSynth();
     synthRef.current = synth;
     synth.startMusic('hex-calm');
+    const unsub = subscribeGlobalAudioMuted((m) => setGlobalMuted(m));
     resetGame();
     return () => {
+      unsub();
       synth.dispose();
       synthRef.current = null;
     };
   }, [resetGame]);
 
   useEffect(() => {
-    synthRef.current?.setLocalMuted(paused || !musicOn);
-  }, [paused, musicOn]);
+    synthRef.current?.setLocalMuted(paused || !audioActive);
+  }, [paused, audioActive]);
 
-  const toggleMusic = useCallback(() => {
-    setMusicOn((prev) => !prev);
-  }, []);
-
-  const handleTogglePause = useCallback(() => {
-    setPaused((prev) => !prev);
-  }, []);
+  const canAct = () => !pausedRef.current && !simRef.current.gameOver && !simRef.current.frozen;
 
   const tryMove = useCallback((dx: number, dy: number): boolean => {
-    if (pausedRef.current) return false;
+    if (!canAct()) return false;
     const s = simRef.current;
-    if (s.gameOver) return false;
     if (!collides(s.grid, s.current.matrix, s.current.x + dx, s.current.y + dy)) {
       s.current.x += dx;
       s.current.y += dy;
@@ -351,205 +390,175 @@ export function MemoryStackGame() {
   }, []);
 
   const tryRotate = useCallback(() => {
-    if (pausedRef.current) return;
+    if (!canAct()) return;
     const s = simRef.current;
-    if (s.gameOver) return;
     if (s.current.id === 'FLOAT32') return;
     const rotated = rotateMatrixCW(s.current.matrix);
-    const kicks = [
-      { dx: 0, dy: 0 },
-      { dx: -1, dy: 0 },
-      { dx: 1, dy: 0 },
-      { dx: -2, dy: 0 },
-      { dx: 2, dy: 0 },
-      { dx: 0, dy: -1 },
-    ];
-    for (const k of kicks) {
-      if (!collides(s.grid, rotated, s.current.x + k.dx, s.current.y + k.dy)) {
+    for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0], [0, -1]]) {
+      if (!collides(s.grid, rotated, s.current.x + dx, s.current.y + dy)) {
         s.current.matrix = rotated;
-        s.current.x += k.dx;
-        s.current.y += k.dy;
+        s.current.x += dx;
+        s.current.y += dy;
         if (sfxOnRef.current) synthRef.current?.playBlip(true);
         return;
       }
     }
   }, []);
 
+  const endRun = useCallback((kind: 'over' | 'win') => {
+    const s = simRef.current;
+    const prevBest = safeGetJson<number>(BEST_SCORE_KEY, 0);
+    const newBest = s.score > prevBest;
+    if (newBest) safeSetJson(BEST_SCORE_KEY, s.score);
+    s.bestScore = Math.max(prevBest, s.score);
+    s.frozen = true;
+    s.cardTimer = kind === 'over' ? 0.7 : 1.0;
+    s.pendingCard =
+      kind === 'over'
+        ? { kind: 'over', score: s.score, lines: s.lines, level: s.level, best: s.bestScore, newBest }
+        : { kind: 'win', score: s.score, best: s.bestScore, newBest };
+  }, []);
+
   const lockCurrentPiece = useCallback(() => {
     const s = simRef.current;
     const { matrix, x, y, id } = s.current;
+    const L = layoutRef.current;
     let overflowed = false;
-
     for (let r = 0; r < matrix.length; r += 1) {
       for (let c = 0; c < matrix[r].length; c += 1) {
         if (!matrix[r][c]) continue;
-        const gx = x + c;
-        const gy = y + r;
-        if (gy < 0) {
-          overflowed = true;
-        } else if (gy < ROWS && gx >= 0 && gx < COLS) {
-          s.grid[gy][gx] = id;
-        }
+        if (y + r < 0) overflowed = true;
+        else if (y + r < ROWS && x + c >= 0 && x + c < COLS) s.grid[y + r][x + c] = id;
       }
     }
-
+    s.softDrop = false;
+    const g = gestureRef.current;
+    if (g) g.ended = true; // a finger that kept pushing must not steer the next piece
     if (overflowed) {
       s.gameOver = true;
-      s.bestScore = Math.max(s.bestScore, s.score);
       if (sfxOnRef.current) synthRef.current?.playFail();
+      endRun('over');
       syncHud();
       return;
     }
 
-    const fullRows: number[] = [];
-    for (let r = 0; r < ROWS; r += 1) {
-      if (s.grid[r].every((cell) => cell !== null)) {
-        fullRows.push(r);
-      }
-    }
-
-    if (fullRows.length > 0) {
-      const clearSet = new Set(fullRows);
-      for (const r of fullRows) {
-        s.wipeWaves.push({ row: r, timer: 0.45, maxTimer: 0.45 });
+    const full = findFullRows(s.grid);
+    if (full.length > 0) {
+      for (const r of full) {
+        s.ejects.push({ row: r, ids: [...s.grid[r]], t: 0.55, max: 0.55 });
         for (let c = 0; c < COLS; c += 1) {
-          const cellId = s.grid[r][c];
-          const color = cellId ? BLOCK_DEFS[cellId].color : '#22D3EE';
-          const px = GRID_X + c * CELL + CELL / 2;
-          const py = GRID_Y + r * CELL + CELL / 2;
-          for (let p = 0; p < 4; p += 1) {
+          const cid = s.grid[r][c];
+          const colr = cid ? COLORS[cid] : '#22D3EE';
+          for (let k = 0; k < 3; k += 1) {
             s.particles.push({
-              x: px,
-              y: py,
-              vx: (Math.random() - 0.5) * 165,
-              vy: -40 - Math.random() * 110,
-              life: 0.52 + Math.random() * 0.2,
-              maxLife: 0.72,
-              size: 2 + Math.random() * 2.2,
-              color: p === 0 ? '#F6E29C' : color,
+              x: L.wx + c * L.cell + L.cell / 2,
+              y: L.wy + r * L.cell + L.cell / 2,
+              vx: (Math.random() - 0.5) * 120,
+              vy: -50 - Math.random() * 110,
+              life: 0.5 + Math.random() * 0.25,
+              maxLife: 0.75,
+              size: 1.5 + Math.random() * 2,
+              color: k === 0 ? '#FFF1B0' : colr,
             });
           }
         }
       }
-
-      const remaining = s.grid.filter((_, idx) => !clearSet.has(idx));
-      while (remaining.length < ROWS) {
-        remaining.unshift(Array<BlockId | null>(COLS).fill(null));
-      }
-      s.grid = remaining;
-
-      const lineScores = [0, 100, 300, 500, 800];
-      const cleared = fullRows.length;
-      const prevLevel = s.level;
-      s.lines += cleared;
-      s.score += (lineScores[cleared] ?? 800) * s.level;
-      s.level = Math.min(8, 1 + Math.floor(s.lines / 6));
-      s.bestScore = Math.max(s.bestScore, s.score);
-
-      s.bannerText =
-        cleared === 4
-          ? 'FREE(4) · DATA WIPE QUAD!'
-          : cleared >= 2
-            ? `FREE(x${cleared}) · DEFRAG WIPE`
-            : 'FREE() · 16B DEALLOCATED';
-      s.bannerTimer = 1.3;
-
+      s.grid = removeRows(s.grid, full);
+      const gain = lineScore(full.length, s.level);
+      s.lines += full.length;
+      s.score += gain;
+      s.bannerText = full.length === 1 ? `FREE()  +${gain}` : `FREE() x${full.length}  +${gain}`;
+      s.bannerTimer = 1.1;
       if (sfxOnRef.current) {
-        if (s.level > prevLevel || cleared === 4) {
-          synthRef.current?.playLevelUp();
+        if (full.length === 4) synthRef.current?.playLevelUp();
+        else synthRef.current?.playPoint();
+      }
+      if (s.lines >= s.level * LINES_PER_LEVEL) {
+        const gained = s.score - s.levelStartScore;
+        const stars = starsFromLevelScore(s.level, gained);
+        if (s.level >= MAX_LEVEL) {
+          endRun('win');
         } else {
-          synthRef.current?.playPoint();
+          const map = safeGetJson<Record<string, BestRecord>>(BEST_LEVELS_KEY, {});
+          const { record, newBest } = mergeBest(map[String(s.level)], gained, stars);
+          safeSetJson(BEST_LEVELS_KEY, { ...map, [String(s.level)]: record });
+          s.frozen = true;
+          s.cardTimer = 0.9;
+          s.pendingCard = { kind: 'level', level: s.level, stars, gained, best: record, newBest };
+          if (sfxOnRef.current) synthRef.current?.playLevelUp();
         }
       }
     } else {
       s.score += 10;
-      s.bestScore = Math.max(s.bestScore, s.score);
       if (sfxOnRef.current) synthRef.current?.playBlip(false);
     }
+    s.bestScore = Math.max(s.bestScore, s.score);
 
-    const nextSpawn = spawnPiece(s.nextId);
-    s.nextId = drawNextFromBag(s);
-    if (
-      collides(s.grid, nextSpawn.matrix, nextSpawn.x, nextSpawn.y + 1) &&
-      collides(s.grid, nextSpawn.matrix, nextSpawn.x, nextSpawn.y)
-    ) {
-      s.current = nextSpawn;
+    const next = spawnPiece(s.nextId);
+    s.nextId = drawFromBag(s);
+    s.current = next;
+    if (collides(s.grid, next.matrix, next.x, next.y + 1) && collides(s.grid, next.matrix, next.x, next.y)) {
       s.gameOver = true;
       if (sfxOnRef.current) synthRef.current?.playFail();
-    } else {
-      s.current = nextSpawn;
+      endRun('over');
     }
     s.fallAccum = 0;
     syncHud();
-  }, [syncHud]);
+  }, [endRun, syncHud]);
 
   const hardDrop = useCallback(() => {
-    if (pausedRef.current) return;
+    if (!canAct()) return;
     const s = simRef.current;
-    if (s.gameOver) return;
-    let droppedRows = 0;
-    while (!collides(s.grid, s.current.matrix, s.current.x, s.current.y + 1)) {
-      s.current.y += 1;
-      droppedRows += 1;
-    }
-    s.score += droppedRows * 2;
-    s.bestScore = Math.max(s.bestScore, s.score);
+    const ly = landingY(s.grid, s.current);
+    s.score += (ly - s.current.y) * 2;
+    s.current.y = ly;
     lockCurrentPiece();
   }, [lockCurrentPiece]);
 
-  const handleDirectionTap = useCallback(
-    (dir: DPadDirection) => {
-      if (pausedRef.current) return;
-      const s = simRef.current;
-      if (s.gameOver) return;
-      if (dir === 'left') {
-        if (tryMove(-1, 0) && sfxOnRef.current) synthRef.current?.playBlip(false);
-        s.dasDir = -1;
-        s.dasTimer = 0.155;
-        s.arrTimer = 0;
-      } else if (dir === 'right') {
-        if (tryMove(1, 0) && sfxOnRef.current) synthRef.current?.playBlip(false);
-        s.dasDir = 1;
-        s.dasTimer = 0.155;
-        s.arrTimer = 0;
-      }
-    },
-    [tryMove],
-  );
-
-  const handleJoypadChange = useCallback((state: JoypadState) => {
-    joypadRef.current = state;
+  const nextLevel = useCallback(() => {
     const s = simRef.current;
-    if (!state.left && !state.right) {
-      s.dasDir = 0;
-    } else if (state.left && !state.right && s.dasDir !== -1) {
-      s.dasDir = -1;
-      s.dasTimer = 0.155;
-      s.arrTimer = 0;
-    } else if (state.right && !state.left && s.dasDir !== 1) {
-      s.dasDir = 1;
-      s.dasTimer = 0.155;
-      s.arrTimer = 0;
+    const c = card;
+    setCard(null);
+    if (!c) return;
+    if (c.kind !== 'level') {
+      resetGame();
+      return;
     }
-  }, []);
+    s.level = Math.min(MAX_LEVEL, c.level + 1);
+    s.levelStartScore = s.score;
+    s.frozen = false;
+    s.fallAccum = 0;
+    s.levelFlash = 1.3;
+    s.levelFlashText = `LIVELLO ${s.level}`;
+    gestureRef.current = null;
+    syncHud();
+  }, [card, resetGame, syncHud]);
 
+  // keyboard
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (pausedRef.current) return;
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+      const k = e.key;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
         e.preventDefault();
-        tryRotate();
-      } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+        if (tryMove(-1, 0) && sfxOnRef.current) synthRef.current?.playBlip(false);
+      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
         e.preventDefault();
-        simRef.current.softDropHeld = true;
+        if (tryMove(1, 0) && sfxOnRef.current) synthRef.current?.playBlip(false);
+      } else if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        e.preventDefault();
+        if (!e.repeat) tryRotate();
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        simRef.current.softDrop = true;
+      } else if (k === ' ') {
+        e.preventDefault();
+        if (!e.repeat) hardDrop();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-        simRef.current.softDropHeld = false;
-      }
+      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') simRef.current.softDrop = false;
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -557,785 +566,504 @@ export function MemoryStackGame() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [tryRotate]);
+  }, [tryMove, tryRotate, hardDrop]);
 
+  // size from the box (ResizeObserver on the box, never on the canvas)
   useEffect(() => {
-    let rafId = 0;
-    let lastTs = performance.now();
+    const box = boxRef.current;
+    const canvas = canvasRef.current;
+    if (!box || !canvas) return;
+    const apply = () => {
+      const w = box.clientWidth;
+      const h = box.clientHeight;
+      if (w < 10 || h < 10) return;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      layoutRef.current = computeLayout(w, h, dpr);
+      backdropRef.current = null;
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, []);
 
-    const drawRamModuleCell = (
-      ctx: CanvasRenderingContext2D,
-      px: number,
-      py: number,
-      def: BlockDef,
-      size = CELL,
-    ) => {
-      const pad = 1.0;
-      const x = px + pad;
-      const y = py + pad;
-      const s = size - pad * 2;
-      const bevel = Math.max(2.2, s * 0.16);
-      ctx.save();
+  // game loop + render
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    const FONT = '"JetBrains Mono", ui-monospace, monospace';
 
-      // Subtle ENIG champagne-gold micro-contact pins at top & bottom
-      ctx.fillStyle = '#E5C66F';
-      const pinStep = s / 4;
-      for (let i = 0; i < 3; i += 1) {
-        const pinX = x + pinStep * (i + 0.65);
-        ctx.fillRect(pinX, y - 1.0, 2.0, 1.4);
-        ctx.fillRect(pinX, y + s - 0.4, 2.0, 1.4);
-      }
-
-      // Luminous translucent beveled glass/metal energy cube body
-      ctx.shadowColor = def.glow;
-      ctx.shadowBlur = 9;
-      const glassGrad = ctx.createLinearGradient(x, y, x + s, y + s);
-      glassGrad.addColorStop(0, 'rgba(30, 41, 59, 0.88)');
-      glassGrad.addColorStop(0.45, 'rgba(15, 23, 42, 0.82)');
-      glassGrad.addColorStop(1, 'rgba(6, 11, 22, 0.94)');
-      ctx.fillStyle = glassGrad;
-      ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 2.8);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-
-      // Translucent tinted glass fill
-      ctx.save();
-      ctx.beginPath();
-      ctx.roundRect(x + 0.5, y + 0.5, s - 1, s - 1, 2.4);
-      ctx.clip();
-
-      ctx.fillStyle = def.color;
-      ctx.globalAlpha = 0.26;
-      ctx.fillRect(x, y, s, s);
-
-      // Internal glowing energy core
-      const coreGrad = ctx.createRadialGradient(
-        x + s * 0.46,
-        y + s * 0.44,
-        0.5,
-        x + s * 0.5,
-        y + s * 0.5,
-        s * 0.58,
-      );
-      coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
-      coreGrad.addColorStop(0.38, def.color);
-      coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.globalAlpha = 0.62;
-      ctx.fillStyle = coreGrad;
-      ctx.fillRect(x, y, s, s);
-
-      // 3D Chamfered Glass Bevel Facets (Top & Left bright, Bottom & Right deep)
-      ctx.globalAlpha = 0.42;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + s, y);
-      ctx.lineTo(x + s - bevel, y + bevel);
-      ctx.lineTo(x + bevel, y + bevel);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.globalAlpha = 0.22;
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x + bevel, y + bevel);
-      ctx.lineTo(x + bevel, y + s - bevel);
-      ctx.lineTo(x, y + s);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.globalAlpha = 0.42;
-      ctx.fillStyle = '#020617';
-      ctx.beginPath();
-      ctx.moveTo(x, y + s);
-      ctx.lineTo(x + bevel, y + s - bevel);
-      ctx.lineTo(x + s - bevel, y + s - bevel);
-      ctx.lineTo(x + s, y + s);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.globalAlpha = 0.3;
-      ctx.beginPath();
-      ctx.moveTo(x + s, y);
-      ctx.lineTo(x + s, y + s);
-      ctx.lineTo(x + s - bevel, y + s - bevel);
-      ctx.lineTo(x + s - bevel, y + bevel);
-      ctx.closePath();
-      ctx.fill();
-
-      // Diagonal specular glass glint across top-left
-      ctx.globalAlpha = 0.34;
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.moveTo(x + 1.5, y + 1);
-      ctx.lineTo(x + s * 0.58, y + 1);
-      ctx.lineTo(x + 1.5, y + s * 0.56);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      // Luminous inner energy cube frame
-      ctx.strokeStyle = def.color;
-      ctx.globalAlpha = 0.85;
-      ctx.lineWidth = 0.9;
-      ctx.strokeRect(x + bevel, y + bevel, s - bevel * 2, s - bevel * 2);
-      ctx.globalAlpha = 1;
-
-      // Etched micro chip label with subtle dark backing for contrast
-      if (size >= 18) {
-        ctx.font = '800 5.6px JetBrains Mono, monospace';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
-        ctx.fillText(def.shortTag, x + s / 2 + 0.5, y + s / 2 + 2.5);
-        ctx.fillStyle = '#FFFFFF';
-        ctx.fillText(def.shortTag, x + s / 2, y + s / 2 + 2);
-      }
-
-      // Crisp metallic specular outer edge
-      const edgeGrad = ctx.createLinearGradient(x, y, x + s, y + s);
-      edgeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
-      edgeGrad.addColorStop(0.5, def.color);
-      edgeGrad.addColorStop(1, 'rgba(245, 220, 147, 0.45)');
-      ctx.strokeStyle = edgeGrad;
-      ctx.lineWidth = 0.95;
-      ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 2.8);
-      ctx.stroke();
-      ctx.restore();
+    const drawCell = (ctx: CanvasRenderingContext2D, id: BlockId, x: number, y: number, size: number, dpr: number) => {
+      const px = Math.max(8, Math.round(size * dpr));
+      ctx.drawImage(getSprite(id, px), x, y, size, size);
     };
 
     const tick = (now: number) => {
-      const dt = Math.min(0.035, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
+      const dt = Math.min(0.035, Math.max(0.001, (now - last) / 1000));
+      last = now;
       const s = simRef.current;
+      const L = layoutRef.current;
 
-      // Poll hardware Gamepad
       const pad = pollPrimaryGamepad();
-      const prevPad = prevPadRef.current;
-      let padLeftHeld = false;
-      let padRightHeld = false;
-      let padDownHeld = false;
+      const pp = prevPadRef.current;
+      let padDown = false;
       if (pad.connected) {
-        if (pad.pausePressed && !prevPad.pausePressed) {
-          setPaused((p) => !p);
-        }
+        if (pad.pausePressed && !pp.pausePressed) setPaused((p) => !p);
         if (!pausedRef.current) {
-          if (pad.left && !prevPad.left) handleDirectionTap('left');
-          if (pad.right && !prevPad.right) handleDirectionTap('right');
-          if ((pad.up && !prevPad.up) || (pad.actionA && !prevPad.actionA)) {
-            tryRotate();
-          }
-          if (pad.actionB && !prevPad.actionB) {
-            hardDrop();
-          }
-          padLeftHeld = pad.left;
-          padRightHeld = pad.right;
-          padDownHeld = pad.down;
-
-          if (padLeftHeld && !padRightHeld && s.dasDir !== -1) {
+          if (pad.left && !pp.left) {
+            tryMove(-1, 0);
             s.dasDir = -1;
-            s.dasTimer = 0.155;
-            s.arrTimer = 0;
-          } else if (padRightHeld && !padLeftHeld && s.dasDir !== 1) {
+            s.dasTimer = 0.16;
+          } else if (pad.right && !pp.right) {
+            tryMove(1, 0);
             s.dasDir = 1;
-            s.dasTimer = 0.155;
-            s.arrTimer = 0;
-          } else if (
-            !padLeftHeld &&
-            !padRightHeld &&
-            !joypadRef.current.left &&
-            !joypadRef.current.right
-          ) {
-            s.dasDir = 0;
+            s.dasTimer = 0.16;
+          } else if (!pad.left && !pad.right) s.dasDir = 0;
+          if ((pad.up && !pp.up) || (pad.actionA && !pp.actionA)) tryRotate();
+          if (pad.actionB && !pp.actionB) hardDrop();
+          padDown = pad.down;
+          if (s.dasDir !== 0 && (pad.left || pad.right)) {
+            s.dasTimer -= dt;
+            if (s.dasTimer <= 0) {
+              s.dasTimer = 0.055;
+              tryMove(s.dasDir, 0);
+            }
           }
         }
       }
-      prevPadRef.current = {
-        left: pad.left,
-        right: pad.right,
-        up: pad.up,
-        down: pad.down,
-        actionA: pad.actionA,
-        actionB: pad.actionB,
-        pausePressed: pad.pausePressed,
-      };
+      prevPadRef.current = { left: pad.left, right: pad.right, up: pad.up, actionA: pad.actionA, actionB: pad.actionB, pausePressed: pad.pausePressed };
 
       if (!pausedRef.current) {
-        s.pulseTime += dt;
-
+        s.time += dt;
         if (s.bannerTimer > 0) s.bannerTimer = Math.max(0, s.bannerTimer - dt);
+        if (s.levelFlash > 0) s.levelFlash = Math.max(0, s.levelFlash - dt);
+        s.ejects = s.ejects.map((e) => ({ ...e, t: e.t - dt })).filter((e) => e.t > 0);
+        s.particles = s.particles
+          .map((p) => ({ ...p, x: p.x + p.vx * dt, y: p.y + p.vy * dt, vy: p.vy + 260 * dt, life: p.life - dt }))
+          .filter((p) => p.life > 0);
 
-        if (s.wipeWaves.length > 0) {
-          s.wipeWaves = s.wipeWaves
-            .map((ww) => ({ ...ww, timer: ww.timer - dt }))
-            .filter((ww) => ww.timer > 0);
+        if (s.cardTimer > 0) {
+          s.cardTimer -= dt;
+          if (s.cardTimer <= 0 && s.pendingCard) {
+            setCard(s.pendingCard);
+            s.pendingCard = null;
+          }
+        }
+        if (!s.gameOver && !s.frozen) {
+          const base = fallInterval(s.level);
+          const interval = s.softDrop || padDown ? Math.min(0.05, base * 0.18) : base;
+          s.fallAccum += dt;
+          while (s.fallAccum >= interval && !s.gameOver && !s.frozen) {
+            s.fallAccum -= interval;
+            if (!tryMove(0, 1)) lockCurrentPiece();
+          }
+        }
+      }
+
+      const canvas = canvasRef.current;
+      const ctx = canvas?.getContext('2d');
+      if (ctx && canvas && canvas.width > 0) {
+        ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
+        if (!backdropRef.current) backdropRef.current = buildBackdrop(L);
+        ctx.drawImage(backdropRef.current, 0, 0, L.w, L.h);
+        const { cell, wx, wy, ww, wh, rail } = L;
+        const lvFlash = s.levelFlash > 0 ? Math.min(1, s.levelFlash / 0.5) : 0;
+
+        // DIMM bay: rails
+        for (const side of [0, 1]) {
+          const rx = side === 0 ? wx - rail : wx + ww;
+          const g = ctx.createLinearGradient(rx, 0, rx + rail, 0);
+          g.addColorStop(0, '#2a374d');
+          g.addColorStop(0.35, '#b6c4da');
+          g.addColorStop(0.6, '#6c7c96');
+          g.addColorStop(1, '#2a374d');
+          ctx.fillStyle = g;
+          ctx.fillRect(rx, wy - 6, rail, wh + 12);
+          ctx.fillStyle = 'rgba(0,0,0,0.35)';
+          ctx.fillRect(rx + (side === 0 ? 0 : rail - 1), wy - 6, 1, wh + 12);
+          // rail screws
+          for (const sy of [wy - 3, wy + wh + 3]) {
+            ctx.fillStyle = '#E5C66F';
+            ctx.beginPath();
+            ctx.arc(rx + rail / 2, sy, 1.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          // latch ears (top and bottom)
+          const lg = ctx.createLinearGradient(0, 0, 0, 10);
+          lg.addColorStop(0, lvFlash > 0 ? '#9ff6ff' : '#F6E29C');
+          lg.addColorStop(1, '#a8841f');
+          ctx.fillStyle = lg;
+          const lx = side === 0 ? rx - 5 : rx + rail;
+          ctx.beginPath();
+          ctx.roundRect(lx, wy - 12, 5, 9, 2);
+          ctx.roundRect(lx, wy + wh + 3, 5, 9, 2);
+          ctx.fill();
         }
 
-        if (s.particles.length > 0) {
-          s.particles = s.particles
-            .map((p) => ({
-              ...p,
-              x: p.x + p.vx * dt,
-              y: p.y + p.vy * dt,
-              vy: p.vy + 240 * dt,
-              life: p.life - dt,
-            }))
-            .filter((p) => p.life > 0);
+        // well interior
+        const wg = ctx.createLinearGradient(0, wy, 0, wy + wh);
+        wg.addColorStop(0, '#0a1424');
+        wg.addColorStop(1, '#050a14');
+        ctx.fillStyle = wg;
+        ctx.fillRect(wx, wy, ww, wh);
+        ctx.strokeStyle = 'rgba(103,232,249,0.06)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let c = 1; c < COLS; c += 1) {
+          ctx.moveTo(wx + c * cell + 0.5, wy);
+          ctx.lineTo(wx + c * cell + 0.5, wy + wh);
+        }
+        for (let r = 1; r < ROWS; r += 1) {
+          ctx.moveTo(wx, wy + r * cell + 0.5);
+          ctx.lineTo(wx + ww, wy + r * cell + 0.5);
+        }
+        ctx.stroke();
+        // gold pin strip under the well (DIMM slot contacts)
+        const pinG = ctx.createLinearGradient(0, wy + wh, 0, wy + wh + 6);
+        pinG.addColorStop(0, '#FFF1B0');
+        pinG.addColorStop(1, '#8a6a14');
+        ctx.fillStyle = pinG;
+        for (let i = 0; i < COLS * 2; i += 1) ctx.fillRect(wx + (i + 0.2) * (cell / 2), wy + wh + 1, cell / 2 - 1.2, 5);
+        // top slot lip
+        ctx.fillStyle = '#1c2a42';
+        ctx.fillRect(wx, wy - 4, ww, 4);
+
+        // placed modules
+        for (let r = 0; r < ROWS; r += 1) {
+          for (let c = 0; c < COLS; c += 1) {
+            const id = s.grid[r][c];
+            if (id) drawCell(ctx, id, wx + c * cell, wy + r * cell, cell, L.dpr);
+          }
         }
 
-        if (!s.gameOver) {
-          const leftHeld = joypadRef.current.left || padLeftHeld;
-          const rightHeld = joypadRef.current.right || padRightHeld;
-
-          if (s.dasDir !== 0 && (leftHeld || rightHeld)) {
-            if (s.dasTimer > 0) {
-              s.dasTimer -= dt;
-            } else {
-              s.arrTimer -= dt;
-              if (s.arrTimer <= 0) {
-                s.arrTimer = 0.055;
-                tryMove(s.dasDir, 0);
+        if (!s.gameOver || s.frozen) {
+          // ghost and active
+          const cur = s.current;
+          const ly = landingY(s.grid, cur);
+          const col = COLORS[cur.id];
+          if (ly !== cur.y) {
+            for (let r = 0; r < cur.matrix.length; r += 1) {
+              for (let c = 0; c < cur.matrix[r].length; c += 1) {
+                if (!cur.matrix[r][c] || ly + r < 0) continue;
+                const gx = wx + (cur.x + c) * cell + 1.5;
+                const gy = wy + (ly + r) * cell + 1.5;
+                ctx.fillStyle = col;
+                ctx.globalAlpha = 0.14;
+                ctx.fillRect(gx, gy, cell - 3, cell - 3);
+                ctx.globalAlpha = 0.75;
+                ctx.strokeStyle = col;
+                ctx.lineWidth = 1.2;
+                ctx.strokeRect(gx, gy, cell - 3, cell - 3);
+                ctx.globalAlpha = 1;
               }
             }
           }
-
-          const baseInterval = Math.max(0.22, 0.72 - (s.level - 1) * 0.07);
-          const isSoftDrop = s.softDropHeld || padDownHeld;
-          const interval = isSoftDrop ? Math.min(0.075, baseInterval * 0.2) : baseInterval;
-          s.fallAccum += dt;
-
-          while (s.fallAccum >= interval && !s.gameOver) {
-            s.fallAccum -= interval;
-            if (!tryMove(0, 1)) {
-              lockCurrentPiece();
+          for (let r = 0; r < cur.matrix.length; r += 1) {
+            for (let c = 0; c < cur.matrix[r].length; c += 1) {
+              if (!cur.matrix[r][c] || cur.y + r < 0) continue;
+              ctx.save();
+              ctx.shadowColor = col;
+              ctx.shadowBlur = 8;
+              drawCell(ctx, cur.id, wx + (cur.x + c) * cell, wy + (cur.y + r) * cell, cell, L.dpr);
+              ctx.restore();
             }
           }
         }
-      }
 
-      // Render CPU Die & 3D RAM Chamber
-      const canvas = canvasRef.current;
-      const ctx = canvas?.getContext('2d');
-      if (ctx) {
-        ctx.save();
-        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
-
-        // Silicon Die Substrate Backdrop
-        const dieGrad = ctx.createRadialGradient(
-          CANVAS_W * 0.4,
-          CANVAS_H * 0.45,
-          20,
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          CANVAS_W * 0.8,
-        );
-        dieGrad.addColorStop(0, '#132036');
-        dieGrad.addColorStop(0.65, '#09101D');
-        dieGrad.addColorStop(1, '#040811');
-        ctx.fillStyle = dieGrad;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-        // Background CPU Die Architecture: ALU / Register traces & metallic buses
-        ctx.strokeStyle = 'rgba(212, 175, 55, 0.12)';
-        ctx.lineWidth = 1;
-        for (let b = 0; b < 8; b += 1) {
-          const y = 18 + b * 40;
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(GRID_X - 4, y);
-          ctx.stroke();
-
-          ctx.beginPath();
-          ctx.moveTo(GRID_X + GRID_W + 4, y);
-          ctx.lineTo(CANVAS_W, y);
-          ctx.stroke();
-        }
-
-        // Animated clock pulse traveling along CPU data bus lines
-        const busPulseX = ((s.pulseTime * 90) % 44);
-        ctx.fillStyle = 'rgba(0, 230, 255, 0.45)';
-        for (let b = 0; b < 8; b += 1) {
-          const y = 18 + b * 40;
-          ctx.fillRect(busPulseX % Math.max(10, GRID_X - 6), y - 1, 5, 2);
-        }
-
-        // Left Register Bank & Bond-Wire Gold Pads
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-        ctx.fillRect(4, GRID_Y, 18, GRID_H);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
-        ctx.strokeRect(4, GRID_Y, 18, GRID_H);
-        for (let r = 0; r < ROWS; r += 1) {
-          const py = GRID_Y + r * CELL + 8;
-          ctx.fillStyle = '#D4AF37';
-          ctx.fillRect(19, py, 3, 4);
-          // Gold bond wire to RAM chamber
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.35)';
-          ctx.beginPath();
-          ctx.moveTo(22, py + 2);
-          ctx.lineTo(GRID_X - 1, py + 2);
-          ctx.stroke();
-        }
-
-        // Recessed Silicon Memory Chamber
-        const chamberGrad = ctx.createLinearGradient(GRID_X, GRID_Y, GRID_X, GRID_Y + GRID_H);
-        chamberGrad.addColorStop(0, '#0F1A2C');
-        chamberGrad.addColorStop(0.5, '#0A1220');
-        chamberGrad.addColorStop(1, '#060B15');
-        ctx.fillStyle = chamberGrad;
-        ctx.fillRect(GRID_X, GRID_Y, GRID_W, GRID_H);
-
-        // Etched silicon cell grid
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
-        ctx.lineWidth = 1;
-        for (let c = 0; c <= COLS; c += 1) {
-          ctx.beginPath();
-          ctx.moveTo(GRID_X + c * CELL, GRID_Y);
-          ctx.lineTo(GRID_X + c * CELL, GRID_Y + GRID_H);
-          ctx.stroke();
-        }
-        for (let r = 0; r <= ROWS; r += 1) {
-          ctx.beginPath();
-          ctx.moveTo(GRID_X, GRID_Y + r * CELL);
-          ctx.lineTo(GRID_X + GRID_W, GRID_Y + r * CELL);
-          ctx.stroke();
-        }
-
-        // Hex Memory Addresses 0x00..0xF0
-        ctx.font = '700 8.5px JetBrains Mono, monospace';
-        ctx.textAlign = 'right';
-        for (let r = 0; r < ROWS; r += 1) {
-          const addr = `0x${(r * 16).toString(16).toUpperCase().padStart(2, '0')}`;
-          const rowOccupied = s.grid[r].some((cell) => cell !== null);
-          ctx.fillStyle = rowOccupied ? '#67E8F9' : 'rgba(148, 163, 184, 0.52)';
-          ctx.fillText(addr, GRID_X - 4, GRID_Y + r * CELL + 13);
-        }
-        ctx.textAlign = 'left';
-
-        // Brushed Champagne-Gold & Chrome Chamber Frame
-        const chamberFrameGrad = ctx.createLinearGradient(
-          GRID_X,
-          GRID_Y,
-          GRID_X + GRID_W,
-          GRID_Y + GRID_H,
-        );
-        chamberFrameGrad.addColorStop(0, '#FFF5C8');
-        chamberFrameGrad.addColorStop(0.3, '#D4AF37');
-        chamberFrameGrad.addColorStop(0.65, '#94A3B8');
-        chamberFrameGrad.addColorStop(1, '#F5DC93');
-        ctx.strokeStyle = chamberFrameGrad;
-        ctx.lineWidth = 2.2;
-        ctx.strokeRect(GRID_X, GRID_Y, GRID_W, GRID_H);
-        ctx.strokeStyle = 'rgba(0, 230, 255, 0.28)';
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(GRID_X + 2, GRID_Y + 2, GRID_W - 4, GRID_H - 4);
-
-        // Corner hardware screws on chamber bezel
-        for (const [sx, sy] of [
-          [GRID_X, GRID_Y],
-          [GRID_X + GRID_W, GRID_Y],
-          [GRID_X, GRID_Y + GRID_H],
-          [GRID_X + GRID_W, GRID_Y + GRID_H],
-        ]) {
-          ctx.beginPath();
-          ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
-          ctx.fillStyle = '#F5DC93';
-          ctx.fill();
-          ctx.beginPath();
-          ctx.arc(sx, sy, 1.1, 0, Math.PI * 2);
-          ctx.fillStyle = '#0F172A';
-          ctx.fill();
-        }
-
-        // Placed 3D RAM Modules
-        for (let r = 0; r < ROWS; r += 1) {
+        // FREE(): modules eject upward, latches open, light sweep
+        for (const e of s.ejects) {
+          const pr = 1 - e.t / e.max;
+          const ease = pr * pr;
+          const ry = wy + e.row * cell;
           for (let c = 0; c < COLS; c += 1) {
-            const cellId = s.grid[r][c];
-            if (!cellId) continue;
-            drawRamModuleCell(
-              ctx,
-              GRID_X + c * CELL,
-              GRID_Y + r * CELL,
-              BLOCK_DEFS[cellId],
-            );
+            const id = e.ids[c];
+            if (!id) continue;
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, 1 - pr * 1.1);
+            const sc = 1 + pr * 0.25;
+            const cx = wx + c * cell + cell / 2;
+            const cy = ry + cell / 2 - ease * cell * 1.6;
+            ctx.translate(cx, cy);
+            ctx.scale(sc, sc);
+            drawCell(ctx, id, -cell / 2, -cell / 2, cell, L.dpr);
+            ctx.restore();
           }
-        }
-
-        // Crisp Holographic Ghost Piece
-        if (!s.gameOver) {
-          let ghostY = s.current.y;
-          while (!collides(s.grid, s.current.matrix, s.current.x, ghostY + 1)) {
-            ghostY += 1;
-          }
-          const def = BLOCK_DEFS[s.current.id];
+          const sweepX = wx - cell + pr * (ww + cell * 2);
+          const sg = ctx.createLinearGradient(sweepX - cell * 2, 0, sweepX + cell * 0.5, 0);
+          sg.addColorStop(0, 'rgba(0,230,255,0)');
+          sg.addColorStop(0.8, `rgba(160,245,255,${0.55 * (1 - pr)})`);
+          sg.addColorStop(1, `rgba(255,255,255,${0.95 * (1 - pr)})`);
           ctx.save();
-          for (let r = 0; r < s.current.matrix.length; r += 1) {
-            for (let c = 0; c < s.current.matrix[r].length; c += 1) {
-              if (!s.current.matrix[r][c]) continue;
-              const gy = ghostY + r;
-              if (gy < 0) continue;
-              const px = GRID_X + (s.current.x + c) * CELL + 1.5;
-              const py = GRID_Y + gy * CELL + 1.5;
-              const gs = CELL - 3;
-
-              ctx.fillStyle = def.color;
-              ctx.globalAlpha = 0.14;
-              ctx.fillRect(px, py, gs, gs);
-
-              ctx.globalAlpha = 0.72;
-              ctx.strokeStyle = def.color;
-              ctx.lineWidth = 1.3;
-              const br = 4.5;
-              // Crisp corner brackets
-              ctx.beginPath();
-              ctx.moveTo(px, py + br);
-              ctx.lineTo(px, py);
-              ctx.lineTo(px + br, py);
-              ctx.moveTo(px + gs - br, py);
-              ctx.lineTo(px + gs, py);
-              ctx.lineTo(px + gs, py + br);
-              ctx.moveTo(px + gs, py + gs - br);
-              ctx.lineTo(px + gs, py + gs);
-              ctx.lineTo(px + gs - br, py + gs);
-              ctx.moveTo(px + br, py + gs);
-              ctx.lineTo(px, py + gs);
-              ctx.lineTo(px, py + gs - br);
-              ctx.stroke();
-            }
-          }
-          ctx.restore();
-
-          // Active falling RAM module
-          for (let r = 0; r < s.current.matrix.length; r += 1) {
-            for (let c = 0; c < s.current.matrix[r].length; c += 1) {
-              if (!s.current.matrix[r][c]) continue;
-              const gy = s.current.y + r;
-              if (gy < 0) continue;
-              drawRamModuleCell(
-                ctx,
-                GRID_X + (s.current.x + c) * CELL,
-                GRID_Y + gy * CELL,
-                def,
-              );
-            }
-          }
-        }
-
-        // Satisfying FREE() Data-Wipe Horizontal Wave Animation
-        for (const ww of s.wipeWaves) {
-          const progress = 1 - ww.timer / ww.maxTimer;
-          const alpha = Math.max(0, 1 - progress * 0.9);
-          const wy = GRID_Y + ww.row * CELL;
-          const beamX = GRID_X + progress * GRID_W;
-
-          ctx.save();
-          // Sweeping horizontal phosphor wipe ribbon
-          const wipeGrad = ctx.createLinearGradient(GRID_X, wy, beamX, wy);
-          wipeGrad.addColorStop(0, 'rgba(0, 230, 255, 0)');
-          wipeGrad.addColorStop(0.7, `rgba(0, 230, 255, ${0.42 * alpha})`);
-          wipeGrad.addColorStop(1, `rgba(255, 255, 255, ${0.9 * alpha})`);
-          ctx.fillStyle = wipeGrad;
-          ctx.fillRect(GRID_X + 1, wy + 1, Math.max(2, beamX - GRID_X), CELL - 2);
-
-          // Expanding bright laser scan head
-          ctx.fillStyle = '#FFFFFF';
-          ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 12;
-          ctx.fillRect(Math.min(GRID_X + GRID_W - 4, beamX - 2), wy - 2, 4, CELL + 4);
-
-          // Crisp horizontal wipe shockline
-          ctx.strokeStyle = `rgba(246, 226, 156, ${alpha})`;
-          ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.moveTo(GRID_X, wy + CELL / 2);
-          ctx.lineTo(GRID_X + GRID_W, wy + CELL / 2);
-          ctx.stroke();
+          ctx.rect(wx, ry, ww, cell);
+          ctx.clip();
+          ctx.fillStyle = sg;
+          ctx.fillRect(wx, ry, ww, cell);
           ctx.restore();
+          // latches open at both rails
+          const open = Math.sin(Math.min(1, pr * 1.6) * Math.PI);
+          for (const side of [0, 1]) {
+            const px0 = side === 0 ? wx - rail : wx + ww + rail;
+            ctx.save();
+            ctx.translate(px0, ry + cell / 2);
+            ctx.rotate((side === 0 ? -1 : 1) * open * 0.9);
+            ctx.fillStyle = '#F6E29C';
+            ctx.shadowColor = '#00E6FF';
+            ctx.shadowBlur = 6 * open;
+            ctx.beginPath();
+            ctx.roundRect(side === 0 ? -9 : 0, -2, 9, 4, 2);
+            ctx.fill();
+            ctx.restore();
+          }
         }
 
-        // Glowing energy shard particles
+        // sparks
         for (const p of s.particles) {
-          ctx.save();
           ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-          ctx.shadowColor = p.color;
-          ctx.shadowBlur = 7;
           ctx.fillStyle = p.color;
           ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
-          ctx.fillStyle = '#FFFFFF';
-          ctx.fillRect(p.x - p.size * 0.22, p.y - p.size * 0.22, p.size * 0.44, p.size * 0.44);
+        }
+        ctx.globalAlpha = 1;
+
+        // glass reflection over the bay
+        const gr = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh * 0.5);
+        gr.addColorStop(0, 'rgba(255,255,255,0.07)');
+        gr.addColorStop(0.5, 'rgba(255,255,255,0)');
+        ctx.fillStyle = gr;
+        ctx.fillRect(wx, wy, ww, wh * 0.5);
+
+        // level-up: light sweep + title
+        if (s.levelFlash > 0) {
+          const pr = 1 - s.levelFlash / 1.3;
+          const sy = wy + wh - pr * (wh + cell * 3);
+          const lg = ctx.createLinearGradient(0, sy - cell * 2, 0, sy + cell);
+          lg.addColorStop(0, 'rgba(246,226,156,0)');
+          lg.addColorStop(0.7, 'rgba(246,226,156,0.35)');
+          lg.addColorStop(1, 'rgba(255,255,255,0.8)');
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(wx, wy, ww, wh);
+          ctx.clip();
+          ctx.fillStyle = lg;
+          ctx.fillRect(wx, sy - cell * 2, ww, cell * 3);
+          ctx.restore();
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, s.levelFlash * 2.2, (1.3 - s.levelFlash) * 5);
+          ctx.textAlign = 'center';
+          ctx.font = `800 ${Math.max(14, Math.round(cell * 0.95))}px ${FONT}`;
+          ctx.shadowColor = '#D4AF37';
+          ctx.shadowBlur = 14;
+          ctx.fillStyle = '#F6E29C';
+          ctx.fillText(s.levelFlashText, wx + ww / 2, wy + wh * 0.4);
           ctx.restore();
         }
 
-        // Right Die Register Sidebar: NEXT + ALLOCATING + CLK
-        const sideW = CANVAS_W - SIDE_X - 8;
-        ctx.fillStyle = 'rgba(12, 22, 36, 0.92)';
-        ctx.fillRect(SIDE_X, GRID_Y, sideW, 108);
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
-        ctx.lineWidth = 1.2;
-        ctx.strokeRect(SIDE_X, GRID_Y, sideW, 108);
+        // banner
+        if (s.bannerTimer > 0 && !s.frozen) {
+          ctx.save();
+          ctx.globalAlpha = Math.min(1, s.bannerTimer * 2);
+          ctx.textAlign = 'center';
+          ctx.font = `800 12px ${FONT}`;
+          const label = s.bannerText;
+          const tw = ctx.measureText(label).width + 16;
+          ctx.fillStyle = 'rgba(6,12,24,0.82)';
+          ctx.beginPath();
+          ctx.roundRect(wx + ww / 2 - tw / 2, wy + 8, tw, 22, 6);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(0,230,255,0.6)';
+          ctx.stroke();
+          ctx.fillStyle = '#6EE7B7';
+          ctx.fillText(label, wx + ww / 2, wy + 23);
+          ctx.restore();
+        }
 
-        ctx.font = '800 8.5px JetBrains Mono, monospace';
-        ctx.fillStyle = '#67E8F9';
-        ctx.fillText('NEXT MODULE', SIDE_X + 8, GRID_Y + 15);
-
-        const nextDef = BLOCK_DEFS[s.nextId];
-        ctx.font = '800 10px JetBrains Mono, monospace';
-        ctx.fillStyle = nextDef.color;
-        ctx.fillText(nextDef.id, SIDE_X + 8, GRID_Y + 30);
-
-        const previewCell = 15;
-        const pMat = nextDef.matrix;
-        const pCols = pMat[0].length;
-        const pRows = pMat.length;
-        const pOffX = SIDE_X + (sideW - pCols * previewCell) / 2;
-        const pOffY = GRID_Y + 42 + ((4 - pRows) * previewCell) / 2;
-        for (let r = 0; r < pRows; r += 1) {
-          for (let c = 0; c < pCols; c += 1) {
-            if (!pMat[r][c]) continue;
-            drawRamModuleCell(
-              ctx,
-              pOffX + c * previewCell,
-              pOffY + r * previewCell,
-              nextDef,
-              previewCell,
-            );
+        // side panels: NEXT (right) and level progress (left)
+        const sideR = wx + ww + rail + 8;
+        const sideW = Math.min(64, L.w - sideR - 4);
+        if (sideW >= 40) {
+          const nx = sideR;
+          const ny = wy;
+          const pc = Math.min(16, Math.floor((sideW - 10) / 4));
+          ctx.fillStyle = 'rgba(8,16,30,0.85)';
+          ctx.strokeStyle = 'rgba(212,175,55,0.45)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(nx, ny, sideW, pc * 3 + 26, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = `700 10px ${FONT}`;
+          ctx.textAlign = 'center';
+          ctx.fillStyle = '#9FB4CC';
+          ctx.fillText('NEXT', nx + sideW / 2, ny + 14);
+          const m = spawnPiece(s.nextId).matrix;
+          const used = m.map((row, r) => (row.some((v) => v) ? r : -1)).filter((r) => r >= 0);
+          const cols = m[0].map((_, c) => (m.some((row) => row[c]) ? c : -1)).filter((c) => c >= 0);
+          const pw = (cols[cols.length - 1] - cols[0] + 1) * pc;
+          const ph = (used[used.length - 1] - used[0] + 1) * pc;
+          for (let r = used[0]; r <= used[used.length - 1]; r += 1) {
+            for (let c = cols[0]; c <= cols[cols.length - 1]; c += 1) {
+              if (m[r][c]) {
+                drawCell(ctx, s.nextId, nx + (sideW - pw) / 2 + (c - cols[0]) * pc, ny + 20 + (pc * 3 - ph) / 2 + (r - used[0]) * pc, pc, L.dpr);
+              }
+            }
           }
         }
-
-        const curDef = BLOCK_DEFS[s.current.id];
-        ctx.fillStyle = 'rgba(12, 22, 36, 0.92)';
-        ctx.fillRect(SIDE_X, GRID_Y + 118, sideW, 56);
-        ctx.strokeStyle = 'rgba(212, 175, 55, 0.3)';
-        ctx.strokeRect(SIDE_X, GRID_Y + 118, sideW, 56);
-        ctx.font = '700 8px JetBrains Mono, monospace';
-        ctx.fillStyle = '#94A3B8';
-        ctx.fillText('ALLOCATING', SIDE_X + 8, GRID_Y + 134);
-        ctx.font = '800 11.5px JetBrains Mono, monospace';
-        ctx.fillStyle = curDef.color;
-        ctx.fillText(curDef.id, SIDE_X + 8, GRID_Y + 154);
-
-        ctx.fillStyle = 'rgba(12, 22, 36, 0.92)';
-        ctx.fillRect(SIDE_X, GRID_Y + 184, sideW, 136);
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
-        ctx.strokeRect(SIDE_X, GRID_Y + 184, sideW, 136);
-
-        ctx.font = '700 8px JetBrains Mono, monospace';
-        ctx.fillStyle = '#94A3B8';
-        ctx.fillText('RAM CLK', SIDE_X + 8, GRID_Y + 202);
-        ctx.font = '800 13px JetBrains Mono, monospace';
-        ctx.fillStyle = '#4ADE80';
-        ctx.fillText(`Lv.${s.level}/8`, SIDE_X + 8, GRID_Y + 220);
-
-        ctx.font = '700 8px JetBrains Mono, monospace';
-        ctx.fillStyle = '#94A3B8';
-        ctx.fillText('FREED ROWS', SIDE_X + 8, GRID_Y + 244);
-        ctx.font = '800 13px JetBrains Mono, monospace';
-        ctx.fillStyle = '#FBBF24';
-        ctx.fillText(`${s.lines}`, SIDE_X + 8, GRID_Y + 262);
-
-        ctx.font = '700 8px JetBrains Mono, monospace';
-        ctx.fillStyle = '#94A3B8';
-        ctx.fillText('BEST', SIDE_X + 8, GRID_Y + 286);
-        ctx.font = '800 12px JetBrains Mono, monospace';
-        ctx.fillStyle = '#E8F0F8';
-        ctx.fillText(`${s.bestScore}`, SIDE_X + 8, GRID_Y + 304);
-
-        // FREE() Banner
-        if (s.bannerTimer > 0 && !s.gameOver && !pausedRef.current) {
-          ctx.save();
-          ctx.globalAlpha = Math.min(1, s.bannerTimer * 1.4);
-          ctx.fillStyle = 'rgba(6, 12, 20, 0.9)';
-          ctx.fillRect(GRID_X + 8, GRID_Y + 24, GRID_W - 16, 26);
-          ctx.strokeStyle = '#00E6FF';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(GRID_X + 8, GRID_Y + 24, GRID_W - 16, 26);
-          ctx.font = '800 10px JetBrains Mono, monospace';
-          ctx.fillStyle = '#4ADE80';
+        const leftW = Math.min(64, wx - rail - 8 - 4);
+        if (leftW >= 36) {
+          const lx = wx - rail - 8 - leftW;
+          const inLevel = Math.min(LINES_PER_LEVEL, Math.max(0, s.lines - (s.level - 1) * LINES_PER_LEVEL));
+          ctx.fillStyle = 'rgba(8,16,30,0.85)';
+          ctx.strokeStyle = 'rgba(212,175,55,0.45)';
+          ctx.beginPath();
+          ctx.roundRect(lx, wy, leftW, 62, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.font = `700 10px ${FONT}`;
           ctx.textAlign = 'center';
-          ctx.fillText(s.bannerText, GRID_X + GRID_W / 2, GRID_Y + 41);
-          ctx.restore();
+          ctx.fillStyle = '#9FB4CC';
+          ctx.fillText(`LV ${s.level}/${MAX_LEVEL}`, lx + leftW / 2, wy + 15);
+          for (let i = 0; i < LINES_PER_LEVEL; i += 1) {
+            const bw = (leftW - 16) / LINES_PER_LEVEL;
+            ctx.fillStyle = i < inLevel ? '#6EE7B7' : 'rgba(148,163,184,0.25)';
+            if (i < inLevel) {
+              ctx.shadowColor = '#6EE7B7';
+              ctx.shadowBlur = 5;
+            }
+            ctx.fillRect(lx + 8 + i * bw, wy + 24, bw - 2, 8);
+            ctx.shadowBlur = 0;
+          }
+          ctx.font = `700 10px ${FONT}`;
+          ctx.fillStyle = '#E2E8F0';
+          ctx.fillText(`${inLevel}/${LINES_PER_LEVEL}`, lx + leftW / 2, wy + 50);
         }
 
         if (pausedRef.current) {
-          ctx.fillStyle = 'rgba(6, 10, 18, 0.76)';
-          ctx.fillRect(GRID_X, GRID_Y, GRID_W, GRID_H);
+          ctx.fillStyle = 'rgba(4,8,16,0.72)';
+          ctx.fillRect(wx, wy, ww, wh);
           ctx.textAlign = 'center';
-          ctx.font = '800 16px JetBrains Mono, monospace';
+          ctx.font = `800 18px ${FONT}`;
           ctx.fillStyle = '#F6E29C';
-          ctx.fillText('PAUSA', GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 - 4);
-          ctx.font = '700 9.5px JetBrains Mono, monospace';
-          ctx.fillStyle = '#00E6FF';
-          ctx.fillText('Premi P o Riprendi', GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 + 16);
-          ctx.textAlign = 'left';
-        } else if (s.gameOver) {
-          if (!overAtRef.current) overAtRef.current = performance.now();
-          ctx.fillStyle = 'rgba(8, 12, 20, 0.86)';
-          ctx.fillRect(GRID_X, GRID_Y, GRID_W, GRID_H);
-          ctx.textAlign = 'center';
-          ctx.font = '800 15px JetBrains Mono, monospace';
-          ctx.fillStyle = '#FB7185';
-          ctx.fillText('OUT OF MEMORY', GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 - 18);
-          ctx.font = '700 11px JetBrains Mono, monospace';
-          ctx.fillStyle = '#FDE68A';
-          ctx.fillText(
-            `SCORE ${s.score} · ${s.lines} ROWS`,
-            GRID_X + GRID_W / 2,
-            GRID_Y + GRID_H / 2 + 4,
-          );
-          ctx.fillStyle = '#67E8F9';
-          ctx.fillText('Tocca schermo per Riprovare', GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 + 26);
-          ctx.textAlign = 'left';
+          ctx.fillText('PAUSA', wx + ww / 2, wy + wh / 2);
         }
-
-        ctx.restore();
+        ctx.textAlign = 'left';
       }
-
-      rafId = window.requestAnimationFrame(tick);
+      raf = requestAnimationFrame(tick);
     };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [hardDrop, lockCurrentPiece, tryMove, tryRotate]);
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
+  // gestures (on the board only)
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const t = performance.now();
+    gestureRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startT: t,
+      lastStepX: e.clientX,
+      mode: '',
+      ended: false,
+      moved: false,
+      samples: [{ t, x: e.clientX, y: e.clientY }],
     };
-  }, [handleDirectionTap, hardDrop, lockCurrentPiece, tryMove, tryRotate]);
+  };
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const g = gestureRef.current;
+    if (!g || g.ended || !canAct()) return;
+    const t = performance.now();
+    g.samples.push({ t, x: e.clientX, y: e.clientY });
+    if (g.samples.length > 12) g.samples.shift();
+    const cellPx = Math.max(14, layoutRef.current.cell * 0.9);
+    const dx = e.clientX - g.startX;
+    const dy = e.clientY - g.startY;
+    if (isDownFlick(g.samples)) {
+      g.ended = true;
+      g.moved = true;
+      simRef.current.softDrop = false;
+      hardDrop();
+      return;
+    }
+    if (!g.mode) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) g.mode = 'h';
+      else if (dy > 14 && dy > Math.abs(dx)) g.mode = 'v';
+    }
+    if (g.mode === 'h') {
+      g.moved = true;
+      let guard = 0;
+      while (Math.abs(e.clientX - g.lastStepX) >= cellPx && guard < 6) {
+        const dir = e.clientX > g.lastStepX ? 1 : -1;
+        if (tryMove(dir, 0) && sfxOnRef.current) synthRef.current?.playBlip(false);
+        g.lastStepX += dir * cellPx;
+        guard += 1;
+      }
+    } else if (g.mode === 'v') {
+      g.moved = true;
+      simRef.current.softDrop = true;
+    }
+  };
+  const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const g = gestureRef.current;
+    gestureRef.current = null;
+    simRef.current.softDrop = false;
+    if (!g || g.ended || !canAct()) return;
+    if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 12 && performance.now() - g.startT < 400) {
+      tryRotate();
+    }
+  };
 
+  const labelStyle = { fontSize: 10, lineHeight: 1, color: '#9FB4CC', letterSpacing: '0.04em' } as const;
+  const valStyle = { fontSize: 13, lineHeight: 1.1, fontWeight: 800 } as const;
   const hudTop = (
     <div
       className="mono"
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 7,
+        gap: 10,
         height: 40,
-        padding: '0 8px',
+        padding: '0 10px',
         borderRadius: 12,
         whiteSpace: 'nowrap',
         overflow: 'hidden',
-        fontSize: '0.7rem',
-        fontWeight: 800,
-        color: '#E2E8F0',
         background: 'rgba(11, 18, 32, 0.85)',
         border: '1px solid rgba(0, 230, 255, 0.34)',
       }}
-      title={`CLK Lv.${hud.level} · SCORE ${hud.score} · FREE ${hud.lines} · NEXT ${hud.nextId}`}
+      aria-label={`Livello ${hud.level}, punti ${hud.score}, righe ${hud.lines}`}
     >
-      <span style={{ color: '#A5F3FC' }}>L{hud.level}</span>
-      <span style={{ color: '#F6E29C' }}>{hud.score}</span>
-      <span style={{ color: '#6EE7B7' }}>F{hud.lines}</span>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <span style={labelStyle}>Lv</span>
+        <span style={{ ...valStyle, color: '#A5F3FC' }}>{hud.level}</span>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <span style={labelStyle}>Pt</span>
+        <span style={{ ...valStyle, color: '#F6E29C' }}>{hud.score}</span>
+      </div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <span style={labelStyle}>Righe</span>
+        <span style={{ ...valStyle, color: '#6EE7B7' }}>{hud.lines}</span>
+      </div>
     </div>
   );
 
-  const holdDir = (dir: 'left' | 'right', down: boolean) => {
-    const cur = joypadRef.current;
-    const next: JoypadState = {
-      ...cur,
-      left: dir === 'left' ? down : cur.left,
-      right: dir === 'right' ? down : cur.right,
-    };
-    next.x = (next.right ? 1 : 0) - (next.left ? 1 : 0);
-    handleJoypadChange(next);
-    if (down) handleDirectionTap(dir);
-  };
-
-  const ctlBtn: CSSProperties = {
-    minHeight: 46,
-    padding: 0,
-    justifyContent: 'center',
-    fontWeight: 800,
-    touchAction: 'none',
-  };
-  const holdProps = (dir: 'left' | 'right') => ({
-    onPointerDown: () => holdDir(dir, true),
-    onPointerUp: () => holdDir(dir, false),
-    onPointerLeave: () => holdDir(dir, false),
-    onPointerCancel: () => holdDir(dir, false),
-  });
-  const softProps = {
-    onPointerDown: () => {
-      simRef.current.softDropHeld = true;
-    },
-    onPointerUp: () => {
-      simRef.current.softDropHeld = false;
-    },
-    onPointerLeave: () => {
-      simRef.current.softDropHeld = false;
-    },
-    onPointerCancel: () => {
-      simRef.current.softDropHeld = false;
-    },
-  };
-
-  const overlayControls = (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1fr 1fr 1fr 1.3fr 1.3fr 0.8fr 0.8fr',
-        gap: 4,
-        padding: '4px 0 0',
-      }}
-    >
-      <button type="button" className="btn btn-secondary" aria-label="Sinistra" style={ctlBtn} {...holdProps('left')}>
-        <ArrowLeft size={20} />
-      </button>
-      <button type="button" className="btn btn-secondary" aria-label="Soft drop" style={ctlBtn} {...softProps}>
-        <ArrowDown size={20} />
-      </button>
-      <button type="button" className="btn btn-secondary" aria-label="Destra" style={ctlBtn} {...holdProps('right')}>
-        <ArrowRight size={20} />
-      </button>
-      <button
-        type="button"
-        className="btn btn-secondary mono"
-        aria-label="Ruota"
-        style={{ ...ctlBtn, fontSize: '0.72rem' }}
-        onPointerDown={() => tryRotate()}
-      >
-        <RotateCw size={16} />
-        <span>ROT</span>
-      </button>
-      <button
-        type="button"
-        className="btn btn-primary mono"
-        style={{ ...ctlBtn, fontSize: '0.72rem' }}
-        onPointerDown={() => hardDrop()}
-      >
-        DROP
-      </button>
-      <button
-        type="button"
-        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-        onClick={toggleMusic}
-        aria-pressed={musicOn}
-        aria-label="Attiva o disattiva musica"
-        style={ctlBtn}
-      >
-        <Music size={15} />
-      </button>
-      <button
-        type="button"
-        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-        onClick={() => setSfxOn((p) => !p)}
-        aria-pressed={sfxOn}
-        aria-label="Attiva o disattiva SFX"
-        style={ctlBtn}
-      >
-        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
-      </button>
-    </div>
-  );
+  const stars = card?.kind === 'level' ? card.stars : card?.kind === 'win' ? 3 : 0;
+  const cardTitle =
+    card?.kind === 'win' ? 'MEMORIA LIBERATA' : card?.kind === 'over' ? 'OUT OF MEMORY' : card ? `LIVELLO ${card.level} COMPLETO` : '';
 
   return (
     <ArcadeStage
       title="Memory Stack · CPU Die Allocator"
-      subtitle={`Alloca moduli RAM · Attivo: ${hud.currentId} · Next: ${hud.nextId}`}
-      tutorialHint="Tap per ruotare · Swipe ← → per muovere, swipe ↓ o DROP per allocare!"
+      subtitle="Incastra i moduli RAM nel bay e libera le righe con FREE()."
+      tutorialHint="Tocca per ruotare · trascina per spostare · scorri giù per scendere, scatto veloce per far cadere."
       paused={paused}
-      onTogglePause={handleTogglePause}
+      onTogglePause={() => setPaused((p) => !p)}
       onRestart={resetGame}
       hudTop={hudTop}
-      overlayControls={overlayControls}
     >
       <div
+        ref={boxRef}
         style={{
           position: 'relative',
           width: '100%',
@@ -1348,61 +1076,126 @@ export function MemoryStackGame() {
       >
         <canvas
           ref={canvasRef}
-          width={CANVAS_W * DPR}
-          height={CANVAS_H * DPR}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'contain',
-            display: 'block',
-            touchAction: 'none',
-          }}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            gestureRef.current = {
-              startX: e.clientX,
-              startY: e.clientY,
-              lastStepX: e.clientX,
-              moved: false,
-              dropped: false,
-              overAtStart:
-                simRef.current.gameOver && overAtRef.current > 0 && performance.now() - overAtRef.current > 700,
-            };
-          }}
-          onPointerMove={(e) => {
-            const g = gestureRef.current;
-            if (!g || simRef.current.gameOver || pausedRef.current) return;
-            const dxStep = e.clientX - g.lastStepX;
-            const dyTotal = e.clientY - g.startY;
-            if (Math.abs(dxStep) >= 20) {
-              const dir = dxStep > 0 ? 1 : -1;
-              if (tryMove(dir, 0) && sfxOnRef.current) synthRef.current?.playBlip(false);
-              g.lastStepX = e.clientX;
-              g.moved = true;
-            } else if (!g.dropped && dyTotal >= 44 && Math.abs(e.clientX - g.startX) < 32) {
-              g.dropped = true;
-              g.moved = true;
-              hardDrop();
-            }
-          }}
-          onPointerUp={(e) => {
-            const g = gestureRef.current;
-            gestureRef.current = null;
-            if (!g) return;
-            if (simRef.current.gameOver) {
-              if (g.overAtStart) resetGame();
-              return;
-            }
-            if (!g.moved && Math.hypot(e.clientX - g.startX, e.clientY - g.startY) < 12) {
-              tryRotate();
-            }
-          }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+          onPointerDown={onDown}
+          onPointerMove={onMove}
+          onPointerUp={onUp}
           onPointerCancel={() => {
             gestureRef.current = null;
+            simRef.current.softDrop = false;
           }}
         />
+        <button
+          type="button"
+          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
+          onClick={() => setLocalAudioOn((p) => !p)}
+          aria-pressed={audioActive}
+          aria-label="Attiva o disattiva audio"
+          style={{ position: 'absolute', left: 6, bottom: 6, width: 36, height: 36, minHeight: 36, padding: 0, justifyContent: 'center', borderRadius: 18 }}
+        >
+          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </button>
+        {card && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 10,
+              background: 'rgba(3, 7, 14, 0.66)',
+              backdropFilter: 'blur(3px)',
+            }}
+          >
+            <div className="card-frame-legendary" data-testid="level-card" style={{ width: 'min(100%, 280px)', maxHeight: '100%' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: card.kind === 'over' ? '#FB7185' : '#F6E29C' }}>
+                  {card.kind === 'level' ? `LIVELLO ${card.level}/${MAX_LEVEL}` : card.kind === 'win' ? 'CAMPAGNA COMPLETATA' : 'GAME OVER'}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {card.kind === 'win' ? <Trophy size={18} /> : <Sparkles size={16} />}
+                  {cardTitle}
+                </h3>
+                <hr className="collector-divider" />
+                {card.kind !== 'over' && (
+                  <div style={{ display: 'flex', gap: 6 }} aria-label={`${stars} stelle su 3`}>
+                    {[1, 2, 3].map((n) => (
+                      <Star
+                        key={n}
+                        size={30}
+                        strokeWidth={1.6}
+                        color={n <= stars ? '#F6E29C' : '#475569'}
+                        fill={n <= stars ? '#D4AF37' : 'transparent'}
+                        style={{ filter: n <= stars ? 'drop-shadow(0 0 6px rgba(212,175,55,0.7))' : 'none' }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
+                  {card.kind === 'level' && (
+                    <>
+                      <div>+{card.gained} pt · ★★★ ≥{STAR_NORM[1] * card.level}</div>
+                      <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                        {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                        {card.best.score}
+                      </div>
+                    </>
+                  )}
+                  {card.kind === 'over' && (
+                    <>
+                      <div>
+                        {card.score} pt · {card.lines} righe · Lv {card.level}
+                      </div>
+                      <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                        {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                        {card.best}
+                      </div>
+                    </>
+                  )}
+                  {card.kind === 'win' && (
+                    <>
+                      <div>{card.score} pt</div>
+                      <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                        {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                        {card.best}
+                      </div>
+                    </>
+                  )}
+                </div>
+                <p className="collector-tagline" style={{ fontSize: '0.72rem' }}>
+                  {card.kind === 'over'
+                    ? 'Heap esaurito. Nessun garbage collector ti salverà.'
+                    : card.kind === 'win'
+                      ? 'Tutta la RAM è libera. Il kernel ti ringrazia.'
+                      : stars === 3
+                        ? 'Allocazione perfetta, zero frammentazione.'
+                        : stars === 2
+                          ? 'Buono. Un po’ di frammentazione, niente di grave.'
+                          : 'Liberato. Con qualche leak di troppo.'}
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={nextLevel}
+                  style={{ width: '100%', minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center', marginTop: 2 }}
+                >
+                  {card.kind === 'level' ? (
+                    <>
+                      <span>Avanti</span>
+                      <ChevronRight size={16} />
+                    </>
+                  ) : (
+                    <>
+                      <RotateCcw size={15} />
+                      <span>{card.kind === 'win' ? 'Da capo' : 'Riprova'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </ArcadeStage>
   );
