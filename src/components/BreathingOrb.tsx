@@ -37,72 +37,9 @@ type BreathState = {
 
 type Rgb = readonly [number, number, number];
 
-type PhaseWeights = {
-  inhale: number;
-  hold: number;
-  exhale: number;
-  rest: number;
-  idle: number;
-};
-
 type StageDims = {
   width: number;
   height: number;
-};
-
-type DawnParticle = {
-  xNorm: number;
-  yNorm: number;
-  speed: number;
-  swayFreq: number;
-  swayAmp: number;
-  radius: number;
-  alpha: number;
-  phase: number;
-  tint: number;
-};
-
-type BokehOrb = {
-  xNorm: number;
-  yNorm: number;
-  vx: number;
-  vy: number;
-  radiusFrac: number;
-  alpha: number;
-  phase: number;
-  colorIdx: 0 | 1 | 2;
-};
-
-type CoolingVapor = {
-  xOffset: number;
-  yProgress: number;
-  speed: number;
-  radiusFrac: number;
-  curlPhase: number;
-  curlAmp: number;
-  alpha: number;
-  isParticle: boolean;
-};
-
-type SpaceDust = {
-  xNorm: number;
-  yOffset: number;
-  speed: number;
-  size: number;
-  alpha: number;
-  twinklePhase: number;
-  twinkleSpeed: number;
-  tint: 0 | 1 | 2;
-  frontLayer: boolean;
-};
-
-type StarPoint = {
-  xNorm: number;
-  yNorm: number;
-  depth: number;
-  size: number;
-  alpha: number;
-  twinklePhase: number;
 };
 
 type SimState = {
@@ -113,17 +50,7 @@ type SimState = {
   thermalJumpOffset: number;
   wasRunning: boolean;
   lastPatternSig: string;
-  weights: PhaseWeights;
-  dawnParticles: DawnParticle[];
-  bokehOrbs: BokehOrb[];
-  coolingVapors: CoolingVapor[];
-  spaceDust: SpaceDust[];
-  stars: StarPoint[];
 };
-
-const GOLD_RGB: Rgb = [212, 175, 55];
-const CHAMPAGNE_RGB: Rgb = [246, 226, 156];
-const CYAN_RGB: Rgb = [0, 230, 255];
 
 function resolveOrbTheme(theme?: string): OrbThemeId {
   switch (theme) {
@@ -149,15 +76,6 @@ function easeSinusoidal(p: number): number {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp01((x - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
-}
-
-function mixRgb(a: Rgb, b: Rgb, t: number): Rgb {
-  const k = clamp01(t);
-  return [
-    a[0] + (b[0] - a[0]) * k,
-    a[1] + (b[1] - a[1]) * k,
-    a[2] + (b[2] - a[2]) * k,
-  ];
 }
 
 function rgbaStr(rgb: Rgb, alpha: number): string {
@@ -235,81 +153,7 @@ function computeBreathState(pattern: BreathPattern, elapsedSec: number): BreathS
     expansion,
   };
 }
-
 function createInitialSimState(): SimState {
-  const dawnParticles: DawnParticle[] = [];
-  for (let i = 0; i < 34; i += 1) {
-    dawnParticles.push({
-      xNorm: 0.14 + ((i * 37) % 73) / 100,
-      yNorm: ((i * 29) % 100) / 100,
-      speed: 0.055 + ((i * 7) % 8) * 0.011,
-      swayFreq: 0.6 + ((i * 3) % 5) * 0.22,
-      swayAmp: 0.014 + ((i * 5) % 4) * 0.006,
-      radius: i % 5 === 0 ? 3.2 : i % 2 === 0 ? 2.1 : 1.4,
-      alpha: 0.35 + ((i * 11) % 5) * 0.1,
-      phase: (i * 1.47) % (Math.PI * 2),
-      tint: i % 3,
-    });
-  }
-
-  const bokehOrbs: BokehOrb[] = [];
-  for (let i = 0; i < 24; i += 1) {
-    bokehOrbs.push({
-      xNorm: 0.06 + ((i * 43) % 88) / 100,
-      yNorm: 0.06 + ((i * 31) % 86) / 100,
-      vx: (((i % 2 === 0 ? 1 : -1) * (2 + (i % 5))) / 1000) * 1.4,
-      vy: (-0.008 - (i % 4) * 0.003),
-      radiusFrac: 0.014 + ((i * 7) % 7) * 0.007,
-      alpha: 0.14 + ((i * 5) % 5) * 0.06,
-      phase: (i * 1.13) % (Math.PI * 2),
-      colorIdx: (i % 3) as 0 | 1 | 2,
-    });
-  }
-
-  const coolingVapors: CoolingVapor[] = [];
-  for (let i = 0; i < 42; i += 1) {
-    const isParticle = i >= 18;
-    coolingVapors.push({
-      xOffset: -0.34 + (((i * 23) % 69) / 100),
-      yProgress: (i * 0.137) % 1,
-      speed: isParticle ? 0.2 + (i % 6) * 0.032 : 0.11 + (i % 5) * 0.022,
-      radiusFrac: isParticle ? 0.006 + (i % 4) * 0.003 : 0.045 + (i % 5) * 0.016,
-      curlPhase: (i * 1.29) % (Math.PI * 2),
-      curlAmp: 0.025 + (i % 4) * 0.01,
-      alpha: isParticle ? 0.45 + (i % 4) * 0.12 : 0.11 + (i % 4) * 0.03,
-      isParticle,
-    });
-  }
-
-  const spaceDust: SpaceDust[] = [];
-  for (let i = 0; i < 96; i += 1) {
-    const bandSign = i % 2 === 0 ? 1 : -1;
-    const spread = Math.pow(((i * 19) % 100) / 100, 1.35) * 0.17;
-    spaceDust.push({
-      xNorm: ((i * 29) % 100) / 100,
-      yOffset: bandSign * spread,
-      speed: 0.012 + ((i * 7) % 6) * 0.004,
-      size: i % 9 === 0 ? 2.8 : i % 3 === 0 ? 1.9 : 1.15,
-      alpha: 0.36 + ((i * 13) % 6) * 0.1,
-      twinklePhase: (i * 1.71) % (Math.PI * 2),
-      twinkleSpeed: 1.4 + (i % 5) * 0.42,
-      tint: (i % 3) as 0 | 1 | 2,
-      frontLayer: i % 4 === 0,
-    });
-  }
-
-  const stars: StarPoint[] = [];
-  for (let i = 0; i < 42; i += 1) {
-    stars.push({
-      xNorm: ((i * 53 + 11) % 100) / 100,
-      yNorm: ((i * 37 + 17) % 100) / 100,
-      depth: 0.3 + ((i * 13) % 7) * 0.1,
-      size: i % 7 === 0 ? 1.7 : 1.0,
-      alpha: 0.22 + ((i * 7) % 5) * 0.1,
-      twinklePhase: (i * 2.13) % (Math.PI * 2),
-    });
-  }
-
   return {
     time: 0,
     renderedExpansion: 0.24,
@@ -318,12 +162,6 @@ function createInitialSimState(): SimState {
     thermalJumpOffset: 0,
     wasRunning: false,
     lastPatternSig: '',
-    weights: { inhale: 0, hold: 0, exhale: 0, rest: 0, idle: 1 },
-    dawnParticles,
-    bokehOrbs,
-    coolingVapors,
-    spaceDust,
-    stars,
   };
 }
 
@@ -439,1407 +277,42 @@ function getButtonAccent(
   }
 }
 
-/* ============================================================================
- * SCENE 1: morning-boot — Nucleo Energetico che si accende gradualmente
- * ============================================================================ */
-function drawMorningBootScene(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  sim: SimState,
-  exp: number,
-  dt: number,
-  motionScale: number,
-): void {
-  const cx = w * 0.5;
-  const horizonY = h * 0.675;
-  const minDim = Math.min(w, h);
-  const ignition = clamp01(0.24 + 0.76 * exp + 0.12 * sim.weights.hold);
-  const coreY = h * (0.425 - 0.024 * exp);
-
-  // 1. Deep Indigo Sky + Warm Horizon Sunset Glow
-  const skyGrad = ctx.createLinearGradient(0, 0, 0, horizonY);
-  skyGrad.addColorStop(0, '#050914');
-  skyGrad.addColorStop(0.55, '#0F152B');
-  skyGrad.addColorStop(0.85, rgbaStr([58, 42, 48], 0.88));
-  skyGrad.addColorStop(1, rgbaStr([128, 86, 40], 0.5 + 0.35 * ignition));
-  ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, w, horizonY + 2);
-
-  // Horizon radial solar warmth
-  const horizonBloom = ctx.createRadialGradient(
-    cx,
-    horizonY - h * 0.04,
-    minDim * 0.02,
-    cx,
-    horizonY,
-    w * 0.68,
-  );
-  horizonBloom.addColorStop(0, rgbaStr([255, 226, 152], 0.44 * ignition));
-  horizonBloom.addColorStop(0.35, rgbaStr([212, 160, 58], 0.26 * ignition));
-  horizonBloom.addColorStop(0.72, rgbaStr([56, 72, 128], 0.14));
-  horizonBloom.addColorStop(1, 'rgba(7, 13, 23, 0)');
-  ctx.fillStyle = horizonBloom;
-  ctx.fillRect(0, 0, w, horizonY + h * 0.12);
-
-  // 2. Vertical Soft Light Pillar + Gentle Dawn Rays
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-
-  const pillarHalfW = minDim * (0.095 + 0.055 * ignition);
-  const pillarGrad = ctx.createLinearGradient(cx - pillarHalfW, 0, cx + pillarHalfW, 0);
-  pillarGrad.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  pillarGrad.addColorStop(0.28, rgbaStr([0, 224, 250], 0.15 * ignition));
-  pillarGrad.addColorStop(0.45, rgbaStr([186, 250, 255], 0.32 * ignition));
-  pillarGrad.addColorStop(0.5, rgbaStr([255, 250, 232], 0.48 * ignition));
-  pillarGrad.addColorStop(0.55, rgbaStr([186, 250, 255], 0.32 * ignition));
-  pillarGrad.addColorStop(0.72, rgbaStr([0, 224, 250], 0.15 * ignition));
-  pillarGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-
-  ctx.fillStyle = pillarGrad;
-  ctx.globalAlpha = 0.72 + 0.28 * ignition;
-  ctx.fillRect(cx - pillarHalfW, 0, pillarHalfW * 2, horizonY);
-
-  // Subtle vertical mask taper near top
-  const topFade = ctx.createLinearGradient(0, 0, 0, h * 0.24);
-  topFade.addColorStop(0, 'rgba(5, 9, 20, 0.92)');
-  topFade.addColorStop(1, 'rgba(5, 9, 20, 0)');
-  ctx.globalCompositeOperation = 'source-over';
-  ctx.fillStyle = topFade;
-  ctx.fillRect(cx - pillarHalfW, 0, pillarHalfW * 2, h * 0.24);
-
-  // Soft diagonal sunrise shafts from horizon
-  ctx.globalCompositeOperation = 'screen';
-  ctx.globalAlpha = 1;
-  for (let i = -3; i <= 3; i += 1) {
-    if (i === 0) continue;
-    const spread = i * 0.22 + Math.sin(sim.time * 0.4 + i) * 0.03;
-    const topX = cx + Math.sin(spread) * h * 0.72;
-    const topHalf = minDim * 0.07;
-    ctx.beginPath();
-    ctx.moveTo(cx - minDim * 0.03, coreY + minDim * 0.05);
-    ctx.lineTo(cx + minDim * 0.03, coreY + minDim * 0.05);
-    ctx.lineTo(topX + topHalf, 0);
-    ctx.lineTo(topX - topHalf, 0);
-    ctx.closePath();
-
-    const shaftGrad = ctx.createLinearGradient(cx, coreY, topX, 0);
-    shaftGrad.addColorStop(0, rgbaStr(CHAMPAGNE_RGB, 0.14 * ignition));
-    shaftGrad.addColorStop(0.5, rgbaStr(CYAN_RGB, 0.05 * ignition));
-    shaftGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = shaftGrad;
-    ctx.fill();
-  }
-
-  // 3. Concentric Luminous Golden & Cyan Coronas
-  const ringSpecs = [
-    { r: minDim * (0.245 + 0.045 * exp), lw: 1.5, color: GOLD_RGB, a: 0.46 * ignition },
-    { r: minDim * (0.178 + 0.032 * exp), lw: 1.8, color: CHAMPAGNE_RGB, a: 0.62 * ignition },
-    { r: minDim * (0.118 + 0.024 * exp), lw: 1.2, color: CYAN_RGB, a: 0.52 * ignition },
-  ];
-  for (const ring of ringSpecs) {
-    ctx.strokeStyle = rgbaStr(ring.color, ring.a * 0.35);
-    ctx.lineWidth = ring.lw * 5;
-    ctx.beginPath();
-    ctx.arc(cx, coreY, ring.r, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.strokeStyle = rgbaStr(ring.color, ring.a);
-    ctx.lineWidth = ring.lw;
-    ctx.beginPath();
-    ctx.arc(cx, coreY, ring.r, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  // 4. Organic Solar/Plasma Core
-  const coreRadius = minDim * (0.068 + 0.03 * exp);
-  const plasmaGlow = ctx.createRadialGradient(
-    cx,
-    coreY,
-    coreRadius * 0.1,
-    cx,
-    coreY,
-    coreRadius * 3.4,
-  );
-  plasmaGlow.addColorStop(0, rgbaStr([255, 252, 240], 0.92 * (0.45 + 0.55 * ignition)));
-  plasmaGlow.addColorStop(0.24, rgbaStr(CHAMPAGNE_RGB, 0.72 * ignition));
-  plasmaGlow.addColorStop(0.5, rgbaStr([0, 224, 250], 0.32 * ignition));
-  plasmaGlow.addColorStop(0.76, rgbaStr(GOLD_RGB, 0.14 * ignition));
-  plasmaGlow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = plasmaGlow;
-  ctx.beginPath();
-  ctx.arc(cx, coreY, coreRadius * 3.4, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // 5. Balanced Zen Cairn Stones below the Plasma Core
-  const stoneSpecs = [
-    { dy: 0.19, rx: 0.088, ry: 0.025 },
-    { dy: 0.148, rx: 0.07, ry: 0.021 },
-    { dy: 0.111, rx: 0.054, ry: 0.017 },
-    { dy: 0.079, rx: 0.039, ry: 0.014 },
-  ];
-  for (let i = 0; i < stoneSpecs.length; i += 1) {
-    const s = stoneSpecs[i];
-    const sy = horizonY - h * (0.215 - s.dy);
-    const srx = minDim * s.rx;
-    const sry = minDim * s.ry;
-
-    const stoneGrad = ctx.createRadialGradient(
-      cx,
-      sy - sry * 0.55,
-      srx * 0.1,
-      cx,
-      sy + sry * 0.2,
-      srx * 1.15,
-    );
-    stoneGrad.addColorStop(0, rgbaStr(mixRgb([120, 94, 62], CHAMPAGNE_RGB, ignition * 0.55), 0.92));
-    stoneGrad.addColorStop(0.55, rgbaStr([32, 30, 44], 0.96));
-    stoneGrad.addColorStop(1, 'rgba(10, 14, 24, 0.98)');
-
-    ctx.fillStyle = stoneGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, sy, srx, sry, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Warm rim edge from plasma light above
-    ctx.strokeStyle = rgbaStr(CHAMPAGNE_RGB, 0.34 * ignition);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(cx, sy, srx, sry, 0, Math.PI * 1.1, Math.PI * 1.9);
-    ctx.stroke();
-  }
-
-  // Scattered horizon stones on left & right
-  const scatterStones = [
-    { x: 0.16, y: 0.01, rx: 0.032, ry: 0.012 },
-    { x: 0.25, y: 0.03, rx: 0.022, ry: 0.008 },
-    { x: 0.34, y: -0.005, rx: 0.018, ry: 0.007 },
-    { x: 0.68, y: 0.008, rx: 0.02, ry: 0.007 },
-    { x: 0.77, y: 0.025, rx: 0.028, ry: 0.01 },
-    { x: 0.86, y: 0.004, rx: 0.035, ry: 0.013 },
-  ];
-  for (const st of scatterStones) {
-    const sx = w * st.x;
-    const sy = horizonY + h * st.y;
-    const rx = minDim * st.rx;
-    const ry = minDim * st.ry;
-    const g = ctx.createLinearGradient(sx, sy - ry, sx, sy + ry);
-    g.addColorStop(0, rgbaStr(mixRgb([96, 78, 56], CHAMPAGNE_RGB, ignition * 0.4), 0.78));
-    g.addColorStop(1, 'rgba(8, 12, 22, 0.95)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 6. Dark Water Plane & Trembling Liquid Reflection (y > horizonY)
-  const waterGrad = ctx.createLinearGradient(0, horizonY, 0, h);
-  waterGrad.addColorStop(0, '#0C1426');
-  waterGrad.addColorStop(0.45, '#070E1B');
-  waterGrad.addColorStop(1, '#050912');
-  ctx.fillStyle = waterGrad;
-  ctx.fillRect(0, horizonY, w, h - horizonY);
-
-  // Horizon shimmer hairline
-  const hLine = ctx.createLinearGradient(w * 0.08, 0, w * 0.92, 0);
-  hLine.addColorStop(0, 'rgba(0,0,0,0)');
-  hLine.addColorStop(0.5, rgbaStr(CHAMPAGNE_RGB, 0.42 * ignition));
-  hLine.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = hLine;
-  ctx.fillRect(0, horizonY - 1, w, 2);
-
-  // Reflected column & shimmering golden rings in water ribbons
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const reflectionHeight = h - horizonY;
-  const bandCount = 22;
-  for (let i = 0; i < bandCount; i += 1) {
-    const t = i / bandCount;
-    const ry = horizonY + 3 + t * reflectionHeight * 0.92;
-    const bandH = Math.max(2, (reflectionHeight / bandCount) * (0.72 + t * 0.35));
-    const waveX =
-      Math.sin(t * 16 - sim.time * 2.4 * motionScale) * (1.8 + t * 7.5);
-    const fade = (1 - t) * (1 - t * 0.45);
-    const colW = minDim * (0.16 + t * 0.12);
-
-    const refGrad = ctx.createLinearGradient(
-      cx + waveX - colW,
-      ry,
-      cx + waveX + colW,
-      ry,
-    );
-    refGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    refGrad.addColorStop(0.32, rgbaStr(GOLD_RGB, 0.2 * fade * ignition));
-    refGrad.addColorStop(0.5, rgbaStr(mixRgb(CHAMPAGNE_RGB, CYAN_RGB, 0.32), 0.42 * fade * ignition));
-    refGrad.addColorStop(0.68, rgbaStr(GOLD_RGB, 0.2 * fade * ignition));
-    refGrad.addColorStop(1, 'rgba(0,0,0,0)');
-
-    ctx.fillStyle = refGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx + waveX, ry, colW, bandH * 0.6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Reflected stone shadows interrupting reflection near top of water
-    if (i < 5) {
-      ctx.fillStyle = rgbaStr([8, 12, 22], 0.42 * (1 - i / 5));
-      ctx.beginPath();
-      ctx.ellipse(
-        cx - waveX * 0.4,
-        ry,
-        minDim * (0.075 - i * 0.008),
-        bandH * 0.48,
-        0,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fill();
-    }
-  }
-
-  // 7. Rising Warm Luminous Bokeh Particles
-  const liftFactor = 0.65 + 0.75 * exp + 0.3 * sim.weights.inhale;
-  for (const p of sim.dawnParticles) {
-    p.yNorm -= p.speed * liftFactor * motionScale * dt;
-    if (p.yNorm < -0.05) {
-      p.yNorm = 0.92;
-    }
-
-    const px = w * p.xNorm + Math.sin(sim.time * p.swayFreq + p.phase) * w * p.swayAmp;
-    const py = h * p.yNorm;
-    const edgeFade = smoothstep(0, 0.14, p.yNorm) * smoothstep(0.95, 0.65, p.yNorm);
-    const twinkle = 0.55 + 0.45 * Math.sin(sim.time * 2.1 + p.phase);
-    const pAlpha = p.alpha * edgeFade * twinkle * (0.45 + 0.65 * ignition);
-    if (pAlpha <= 0.015) continue;
-
-    const pColor =
-      p.tint === 0 ? CHAMPAGNE_RGB : p.tint === 1 ? CYAN_RGB : [255, 200, 110] as const;
-    const rad = p.radius * (1.8 + 0.8 * ignition);
-    const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.2);
-    g.addColorStop(0, rgbaStr([255, 250, 236], pAlpha));
-    g.addColorStop(0.4, rgbaStr(pColor, pAlpha * 0.7));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(px, py, rad * 2.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
 
 /* ============================================================================
- * SCENE 2: pre-meeting-buffer — 7 Onde Sonore 3D verso sinusoide armonica
- * ============================================================================ */
-function drawAcousticWavesScene(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  sim: SimState,
-  exp: number,
-  isRunning: boolean,
-  elapsedSec: number,
-  dt: number,
-  motionScale: number,
-): void {
-  const cx = w * 0.5;
-  const waveCy = h * 0.44;
-  const horizonY = h * 0.685;
-  const minDim = Math.min(w, h);
-
-  // 1. Studio Depth Backdrop
-  const bg = ctx.createRadialGradient(cx, waveCy, minDim * 0.05, cx, waveCy, minDim * 0.85);
-  bg.addColorStop(0, 'rgba(0, 120, 165, 0.16)');
-  bg.addColorStop(0.55, 'rgba(12, 24, 42, 0.52)');
-  bg.addColorStop(1, 'rgba(6, 12, 22, 0)');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle horizontal horizon reflection glow
-  const hGlow = ctx.createLinearGradient(0, horizonY - 2, 0, h);
-  hGlow.addColorStop(0, 'rgba(0, 210, 245, 0.09)');
-  hGlow.addColorStop(0.3, 'rgba(8, 16, 30, 0.85)');
-  hGlow.addColorStop(1, '#050A14');
-  ctx.fillStyle = hGlow;
-  ctx.fillRect(0, horizonY, w, h - horizonY);
-
-  // 2. Depth-of-Field Bokeh Circles
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  for (const b of sim.bokehOrbs) {
-    b.xNorm = (b.xNorm + b.vx * motionScale * dt * 16 + 1) % 1;
-    b.yNorm += b.vy * motionScale * dt * 0.35;
-    if (b.yNorm < -0.08) b.yNorm = 1.06;
-
-    const bx = w * b.xNorm;
-    const by = h * b.yNorm;
-    const br = minDim * b.radiusFrac * (0.9 + 0.15 * exp);
-    const bColor: Rgb =
-      b.colorIdx === 0 ? CYAN_RGB : b.colorIdx === 1 ? [203, 213, 225] : GOLD_RGB;
-    const pulse = 0.72 + 0.28 * Math.sin(sim.time * 1.1 + b.phase);
-    const alpha = b.alpha * pulse * 0.55;
-
-    const g = ctx.createRadialGradient(bx, by, br * 0.15, bx, by, br);
-    g.addColorStop(0, rgbaStr(bColor, alpha * 0.45));
-    g.addColorStop(0.7, rgbaStr(bColor, alpha * 0.25));
-    g.addColorStop(0.88, rgbaStr(bColor, alpha * 0.55));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // 3. Coherence & Turbulence -> Harmonic Lock
-  const sessionCalm = isRunning ? smoothstep(0, 40, elapsedSec) : 0;
-  const breathOrder = isRunning ? 0.32 + 0.58 * exp + 0.12 * sim.weights.hold : 0.08;
-  const coherence = clamp01(0.16 + 0.48 * sessionCalm + 0.44 * breathOrder);
-  const disorder = 1 - coherence;
-
-  const ribbonSpecs: ReadonlyArray<{
-    depthZ: number;
-    yOffsetFrac: number;
-    color: Rgb;
-    ribbonH: number;
-    alpha: number;
-    phaseBias: number;
-  }> = [
-    { depthZ: -0.9, yOffsetFrac: -0.055, color: [148, 163, 184], ribbonH: 7.5, alpha: 0.26, phaseBias: -1.4 },
-    { depthZ: -0.55, yOffsetFrac: 0.045, color: [0, 196, 232], ribbonH: 8.5, alpha: 0.36, phaseBias: -0.9 },
-    { depthZ: -0.25, yOffsetFrac: -0.025, color: GOLD_RGB, ribbonH: 9.0, alpha: 0.45, phaseBias: -0.45 },
-    { depthZ: 0.0, yOffsetFrac: 0.0, color: CYAN_RGB, ribbonH: 11.5, alpha: 0.78, phaseBias: 0 },
-    { depthZ: 0.28, yOffsetFrac: 0.026, color: CHAMPAGNE_RGB, ribbonH: 8.5, alpha: 0.56, phaseBias: 0.45 },
-    { depthZ: 0.58, yOffsetFrac: -0.038, color: [226, 232, 240], ribbonH: 7.0, alpha: 0.44, phaseBias: 0.9 },
-    { depthZ: 0.88, yOffsetFrac: 0.05, color: [0, 230, 255], ribbonH: 6.0, alpha: 0.34, phaseBias: 1.4 },
-  ];
-
-  const step = 6;
-  const baseAmp = h * (0.046 + 0.068 * exp);
-  const waveFreq = Math.PI * (2.6 + 0.4 * disorder);
-  const waveSpeed = sim.time * (1.35 + 0.55 * disorder) * motionScale;
-
-  const evalRibbonY = (
-    u: number,
-    specIdx: number,
-    spec: (typeof ribbonSpecs)[number],
-  ): number => {
-    const env = Math.pow(Math.sin(Math.PI * u), 1.35);
-    const phaseShift = spec.phaseBias * disorder * 0.95;
-    const mainHarmonic = Math.sin(u * waveFreq - waveSpeed + phaseShift) * baseAmp;
-
-    // Micro-turbulence harmonics that fade out into serene smoothness
-    const turbA = Math.sin(u * Math.PI * (6.2 + specIdx * 1.1) + sim.time * (2.5 + specIdx * 0.3) + specIdx * 1.7);
-    const turbB = Math.cos(u * Math.PI * (10.4 + specIdx * 0.8) - sim.time * 3.1 + specIdx);
-    const turbulence = disorder * (turbA * 0.62 + turbB * 0.38) * h * 0.075;
-
-    const depthShift = spec.yOffsetFrac * h * (0.35 + 0.65 * disorder);
-    return waveCy + depthShift + env * (mainHarmonic + turbulence);
-  };
-
-  // Draw 7 volumetric 3D ribbons back-to-front
-  for (let k = 0; k < ribbonSpecs.length; k += 1) {
-    const spec = ribbonSpecs[k];
-    const pts: Array<{ x: number; y: number; env: number }> = [];
-
-    for (let x = 0; x <= w + step; x += step) {
-      const clampedX = Math.min(w, x);
-      const u = clampedX / w;
-      const env = Math.pow(Math.sin(Math.PI * u), 1.2);
-      pts.push({ x: clampedX, y: evalRibbonY(u, k, spec), env });
-    }
-
-    // Translucent volumetric ribbon sheath
-    ctx.beginPath();
-    for (let i = 0; i < pts.length; i += 1) {
-      const p = pts[i];
-      const halfThick = spec.ribbonH * p.env * (0.7 + 0.4 * exp);
-      if (i === 0) ctx.moveTo(p.x, p.y - halfThick);
-      else ctx.lineTo(p.x, p.y - halfThick);
-    }
-    for (let i = pts.length - 1; i >= 0; i -= 1) {
-      const p = pts[i];
-      const halfThick = spec.ribbonH * p.env * (0.7 + 0.4 * exp);
-      ctx.lineTo(p.x, p.y + halfThick);
-    }
-    ctx.closePath();
-
-    const sheathGrad = ctx.createLinearGradient(0, waveCy - h * 0.14, 0, waveCy + h * 0.14);
-    sheathGrad.addColorStop(0, rgbaStr(spec.color, spec.alpha * 0.14));
-    sheathGrad.addColorStop(0.5, rgbaStr(spec.color, spec.alpha * 0.32));
-    sheathGrad.addColorStop(1, rgbaStr(spec.color, spec.alpha * 0.08));
-    ctx.fillStyle = sheathGrad;
-    ctx.fill();
-
-    // Soft outer halo stroke + crisp bright inner filament
-    ctx.beginPath();
-    for (let i = 0; i < pts.length; i += 1) {
-      const p = pts[i];
-      if (i === 0) ctx.moveTo(p.x, p.y);
-      else ctx.lineTo(p.x, p.y);
-    }
-    ctx.strokeStyle = rgbaStr(spec.color, spec.alpha * 0.35);
-    ctx.lineWidth = 4.2 - Math.abs(spec.depthZ) * 1.4;
-    ctx.stroke();
-
-    ctx.strokeStyle = rgbaStr(mixRgb(spec.color, [255, 255, 255], 0.32), spec.alpha * 0.95);
-    ctx.lineWidth = k === 3 ? 1.85 : 1.15;
-    ctx.stroke();
-
-    // Soft mirror reflection below horizonY for primary ribbons
-    if (k >= 2 && k <= 5) {
-      ctx.beginPath();
-      for (let i = 0; i < pts.length; i += 1) {
-        const p = pts[i];
-        const distFromHorizon = Math.max(0, horizonY - p.y);
-        const refY =
-          horizonY +
-          distFromHorizon * 0.48 +
-          Math.sin(p.x * 0.06 + sim.time * 2.1 + k) * 2.2;
-        if (i === 0) ctx.moveTo(p.x, refY);
-        else ctx.lineTo(p.x, refY);
-      }
-      ctx.strokeStyle = rgbaStr(spec.color, spec.alpha * 0.16);
-      ctx.lineWidth = 2.4;
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-}
-
-/* ============================================================================
- * SCENE 3: emergency-cooling — Processore 3D Isometrico che si raffredda
- * ============================================================================ */
-function drawIsoBox(
-  ctx: CanvasRenderingContext2D,
-  project: (u: number, v: number, z: number) => { x: number; y: number },
-  u0: number,
-  v0: number,
-  z0: number,
-  du: number,
-  dv: number,
-  dz: number,
-  topFill: string,
-  leftFill: string,
-  rightFill: string,
-  edgeStroke?: string,
-): void {
-  const p001 = project(u0, v0, z0 + dz);
-  const p101 = project(u0 + du, v0, z0 + dz);
-  const p111 = project(u0 + du, v0 + dv, z0 + dz);
-  const p011 = project(u0, v0 + dv, z0 + dz);
-  const p110 = project(u0 + du, v0 + dv, z0);
-  const p010 = project(u0, v0 + dv, z0);
-  const p100 = project(u0 + du, v0, z0);
-
-  // Left-front face (v = v0 + dv)
-  ctx.beginPath();
-  ctx.moveTo(p011.x, p011.y);
-  ctx.lineTo(p111.x, p111.y);
-  ctx.lineTo(p110.x, p110.y);
-  ctx.lineTo(p010.x, p010.y);
-  ctx.closePath();
-  ctx.fillStyle = leftFill;
-  ctx.fill();
-
-  // Right-front face (u = u0 + du)
-  ctx.beginPath();
-  ctx.moveTo(p101.x, p101.y);
-  ctx.lineTo(p111.x, p111.y);
-  ctx.lineTo(p110.x, p110.y);
-  ctx.lineTo(p100.x, p100.y);
-  ctx.closePath();
-  ctx.fillStyle = rightFill;
-  ctx.fill();
-
-  // Top face (z = z0 + dz)
-  ctx.beginPath();
-  ctx.moveTo(p001.x, p001.y);
-  ctx.lineTo(p101.x, p101.y);
-  ctx.lineTo(p111.x, p111.y);
-  ctx.lineTo(p011.x, p011.y);
-  ctx.closePath();
-  ctx.fillStyle = topFill;
-  ctx.fill();
-
-  if (edgeStroke) {
-    ctx.strokeStyle = edgeStroke;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-  }
-}
-
-function drawCoolingProcessorScene(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  sim: SimState,
-  exp: number,
-  heat: number,
-  dt: number,
-  motionScale: number,
-): void {
-  const cx = w * 0.5;
-  const chipCy = h * (0.505 - 0.022 * exp);
-  const minDim = Math.min(w, h);
-  const scale = minDim * 0.255;
-  const isoX = Math.cos(Math.PI / 6.3); // ~28.5 deg isometric pitch
-  const isoY = Math.sin(Math.PI / 6.3);
-
-  const project = (u: number, v: number, z: number) => ({
-    x: cx + (u - v) * isoX * scale,
-    y: chipCy + (u + v) * isoY * scale - z * scale,
-  });
-
-  // Thermal color interpolation: Hot Amber-Orange <-> Ice Cyan & Deep Blue
-  const hotGlow: Rgb = [255, 118, 26];
-  const hotCore: Rgb = [255, 212, 112];
-  const hotDeep: Rgb = [175, 42, 14];
-
-  const coldGlow: Rgb = [0, 224, 255];
-  const coldCore: Rgb = [204, 250, 255];
-  const coldDeep: Rgb = [20, 74, 168];
-
-  const activeGlow = mixRgb(coldGlow, hotGlow, heat);
-  const activeCore = mixRgb(coldCore, hotCore, heat);
-  const activeDeep = mixRgb(coldDeep, hotDeep, heat);
-  const pulse = 0.84 + 0.16 * Math.sin(sim.time * (2.2 + 2.4 * heat));
-
-  // 1. Ambient Thermal / Ice Aura & Surface Reflection Under Chip
-  const auraGrad = ctx.createRadialGradient(
-    cx,
-    chipCy + scale * 0.2,
-    scale * 0.15,
-    cx,
-    chipCy + scale * 0.15,
-    minDim * 0.46,
-  );
-  auraGrad.addColorStop(0, rgbaStr(activeGlow, (0.28 + 0.2 * heat) * pulse));
-  auraGrad.addColorStop(0.45, rgbaStr(activeDeep, 0.22));
-  auraGrad.addColorStop(1, 'rgba(6, 12, 22, 0)');
-  ctx.fillStyle = auraGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle dark mirror reflection shadow under the processor
-  const shadowGrad = ctx.createRadialGradient(
-    cx,
-    chipCy + scale * 0.56,
-    scale * 0.1,
-    cx,
-    chipCy + scale * 0.56,
-    scale * 1.45,
-  );
-  shadowGrad.addColorStop(0, rgbaStr(activeGlow, 0.24 * pulse));
-  shadowGrad.addColorStop(0.55, rgbaStr(activeDeep, 0.12));
-  shadowGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = shadowGrad;
-  ctx.beginPath();
-  ctx.ellipse(cx, chipCy + scale * 0.56, scale * 1.4, scale * 0.58, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 2. Back Cooling Fins (drawn behind the central die for true 3D occlusion)
-  const finColorTop = mixRgb([36, 62, 92], [72, 42, 32], heat);
-  const finColorLeft = mixRgb([18, 36, 58], [46, 24, 22], heat);
-  const finColorRight = mixRgb([12, 24, 42], [32, 16, 16], heat);
-  const finEdge = rgbaStr(activeGlow, 0.45 * pulse);
-
-  // Substrate PCB slab
-  drawIsoBox(
-    ctx,
-    project,
-    -1.0,
-    -1.0,
-    -0.12,
-    2.0,
-    2.0,
-    0.12,
-    rgbaStr(mixRgb([20, 34, 54], [38, 24, 26], heat), 0.96),
-    rgbaStr([12, 20, 34], 0.98),
-    rgbaStr([9, 14, 26], 0.98),
-    rgbaStr(activeGlow, 0.45),
-  );
-
-  // Gold/icy micro contact pads along front edges of PCB
-  const pinCount = 8;
-  for (let i = 0; i < pinCount; i += 1) {
-    const t = -0.82 + (i * 1.64) / (pinCount - 1);
-    const pLeft = project(t, 1.0, -0.04);
-    const pRight = project(1.0, t, -0.04);
-    ctx.fillStyle = rgbaStr(mixRgb(CYAN_RGB, GOLD_RGB, 0.45 + 0.55 * heat), 0.72);
-    ctx.fillRect(pLeft.x - 1.5, pLeft.y - 1.5, 3, 3);
-    ctx.fillRect(pRight.x - 1.5, pRight.y - 1.5, 3, 3);
-  }
-
-  // Back-wing heatsink fins (u in [-0.92, -0.58] and v in [-0.92, -0.58])
-  const finCount = 5;
-  for (let i = 0; i < finCount; i += 1) {
-    const pos = -0.86 + i * 0.39;
-    drawIsoBox(
-      ctx,
-      project,
-      -0.94,
-      pos,
-      0,
-      0.34,
-      0.08,
-      0.28,
-      rgbaStr(finColorTop, 0.95),
-      rgbaStr(finColorLeft, 0.95),
-      rgbaStr(finColorRight, 0.95),
-      finEdge,
-    );
-    if (i > 0) {
-      drawIsoBox(
-        ctx,
-        project,
-        pos,
-        -0.94,
-        0,
-        0.08,
-        0.34,
-        0.28,
-        rgbaStr(finColorTop, 0.95),
-        rgbaStr(finColorLeft, 0.95),
-        rgbaStr(finColorRight, 0.95),
-        finEdge,
-      );
-    }
-  }
-
-  // 3. Central Silicon Die & Luminous Micro-Circuits
-  drawIsoBox(
-    ctx,
-    project,
-    -0.52,
-    -0.52,
-    0,
-    1.04,
-    1.04,
-    0.1,
-    rgbaStr(mixRgb([16, 36, 62], [44, 20, 14], heat), 0.98),
-    rgbaStr(mixRgb([12, 28, 48], [34, 14, 10], heat), 0.98),
-    rgbaStr(mixRgb([8, 20, 38], [24, 10, 8], heat), 0.98),
-    rgbaStr(activeCore, 0.72 * pulse),
-  );
-
-  // Inner glowing silicon core pad on top of die
-  const dieCenter = project(0, 0, 0.11);
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const coreGlow = ctx.createRadialGradient(
-    dieCenter.x,
-    dieCenter.y,
-    2,
-    dieCenter.x,
-    dieCenter.y,
-    scale * 0.72,
-  );
-  coreGlow.addColorStop(0, rgbaStr(activeCore, 0.85 * pulse));
-  coreGlow.addColorStop(0.35, rgbaStr(activeGlow, 0.52 * pulse));
-  coreGlow.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = coreGlow;
-  ctx.beginPath();
-  ctx.ellipse(dieCenter.x, dieCenter.y, scale * 0.68, scale * 0.36, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Isometric micro-circuit traces radiating across the die
-  const tracePaths: ReadonlyArray<ReadonlyArray<readonly [number, number]>> = [
-    [[-0.44, -0.18], [-0.22, -0.18], [-0.14, -0.1]],
-    [[-0.44, 0.18], [-0.22, 0.18], [-0.14, 0.1]],
-    [[0.44, -0.18], [0.22, -0.18], [0.14, -0.1]],
-    [[0.44, 0.18], [0.22, 0.18], [0.14, 0.1]],
-    [[-0.18, -0.44], [-0.18, -0.22], [-0.1, -0.14]],
-    [[0.18, -0.44], [0.18, -0.22], [0.1, -0.14]],
-    [[-0.18, 0.44], [-0.18, 0.22], [-0.1, 0.14]],
-    [[0.18, 0.44], [0.18, 0.22], [0.1, 0.14]],
-  ];
-
-  ctx.strokeStyle = rgbaStr(activeCore, 0.82 * pulse);
-  ctx.lineWidth = 1.25;
-  for (const path of tracePaths) {
-    ctx.beginPath();
-    path.forEach(([u, v], idx) => {
-      const pt = project(u, v, 0.105);
-      if (idx === 0) ctx.moveTo(pt.x, pt.y);
-      else ctx.lineTo(pt.x, pt.y);
-    });
-    ctx.stroke();
-
-    const endPt = project(path[0][0], path[0][1], 0.105);
-    ctx.fillStyle = rgbaStr(activeCore, 0.9 * pulse);
-    ctx.beginPath();
-    ctx.arc(endPt.x, endPt.y, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Central micro-core diamond
-  const c0 = project(-0.18, -0.18, 0.108);
-  const c1 = project(0.18, -0.18, 0.108);
-  const c2 = project(0.18, 0.18, 0.108);
-  const c3 = project(-0.18, 0.18, 0.108);
-  ctx.beginPath();
-  ctx.moveTo(c0.x, c0.y);
-  ctx.lineTo(c1.x, c1.y);
-  ctx.lineTo(c2.x, c2.y);
-  ctx.lineTo(c3.x, c3.y);
-  ctx.closePath();
-  ctx.fillStyle = rgbaStr(activeCore, 0.55 * pulse);
-  ctx.fill();
-  ctx.strokeStyle = rgbaStr([255, 255, 255], 0.72 * pulse);
-  ctx.lineWidth = 1.1;
-  ctx.stroke();
-  ctx.restore();
-
-  // 4. Front-wing Heatsink Fins (drawn in front of die edges for depth)
-  for (let i = 0; i < finCount; i += 1) {
-    const pos = -0.86 + i * 0.39;
-    drawIsoBox(
-      ctx,
-      project,
-      0.6,
-      pos,
-      0,
-      0.34,
-      0.08,
-      0.26,
-      rgbaStr(finColorTop, 0.96),
-      rgbaStr(finColorLeft, 0.96),
-      rgbaStr(finColorRight, 0.96),
-      finEdge,
-    );
-    if (i < finCount - 1) {
-      drawIsoBox(
-        ctx,
-        project,
-        pos,
-        0.6,
-        0,
-        0.08,
-        0.34,
-        0.26,
-        rgbaStr(finColorTop, 0.96),
-        rgbaStr(finColorLeft, 0.96),
-        rgbaStr(finColorRight, 0.96),
-        finEdge,
-      );
-    }
-  }
-
-  // 5. Soft Rising Cooling Vapor Plumes & Frost Mist Particles
-  const coolIntensity = clamp01(1 - heat * 0.85 + sim.weights.exhale * 0.45);
-  const speedBoost = 0.6 + 0.9 * sim.weights.exhale + 0.35 * coolIntensity;
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-
-  for (const v of sim.coolingVapors) {
-    v.yProgress += v.speed * speedBoost * motionScale * dt;
-    if (v.yProgress >= 1) {
-      v.yProgress -= 1;
-    }
-
-    const travelY = chipCy - v.yProgress * h * 0.46;
-    const curl =
-      Math.sin(sim.time * 1.5 + v.curlPhase + v.yProgress * 4) * w * v.curlAmp;
-    const spread = 1 + v.yProgress * 0.65;
-    const px = cx + v.xOffset * minDim * 0.85 * spread + curl;
-    const fade =
-      smoothstep(0.02, 0.2, v.yProgress) * smoothstep(1.0, 0.32, v.yProgress);
-    const vAlpha = v.alpha * fade * (0.28 + 0.88 * coolIntensity);
-    if (vAlpha <= 0.01) continue;
-
-    const vaporRgb = mixRgb([165, 243, 252], [255, 198, 130], heat * 0.45);
-    const rad = minDim * v.radiusFrac * (v.isParticle ? 1.1 : 1 + v.yProgress * 0.9);
-    const g = ctx.createRadialGradient(px, travelY, 0, px, travelY, rad);
-    g.addColorStop(0, rgbaStr(v.isParticle ? [232, 253, 255] : vaporRgb, vAlpha));
-    g.addColorStop(0.5, rgbaStr(mixRgb(CYAN_RGB, vaporRgb, 0.4), vAlpha * 0.45));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(px, travelY, rad, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
-/* ============================================================================
- * SCENE 4: incremental-peace — Fiore di Loto 3D Organico sull'Acqua
- * ============================================================================ */
-type LotusPetalRenderItem = {
-  zDepth: number;
-  phi: number;
-  tiltRad: number;
-  length: number;
-  width: number;
-  ring: 0 | 1 | 2;
-  seed: number;
-};
-
-function drawOrganicLotusScene(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  sim: SimState,
-  exp: number,
-  dt: number,
-  motionScale: number,
-): void {
-  const cx = w * 0.5;
-  const waterY = h * 0.63;
-  const baseY = h * 0.595;
-  const minDim = Math.min(w, h);
-
-  // 1. Deep Teal-Emerald Atmospheric Mist + Dark Mirror Water
-  const skyGrad = ctx.createRadialGradient(
-    w * 0.66,
-    h * 0.14,
-    minDim * 0.04,
-    cx,
-    h * 0.42,
-    minDim * 0.88,
-  );
-  skyGrad.addColorStop(0, 'rgba(26, 98, 96, 0.34)');
-  skyGrad.addColorStop(0.45, 'rgba(10, 34, 46, 0.58)');
-  skyGrad.addColorStop(1, 'rgba(5, 11, 20, 0)');
-  ctx.fillStyle = skyGrad;
-  ctx.fillRect(0, 0, w, waterY + 10);
-
-  const waterGrad = ctx.createLinearGradient(0, waterY - 8, 0, h);
-  waterGrad.addColorStop(0, 'rgba(10, 30, 38, 0.82)');
-  waterGrad.addColorStop(0.42, 'rgba(6, 16, 26, 0.96)');
-  waterGrad.addColorStop(1, '#040912');
-  ctx.fillStyle = waterGrad;
-  ctx.fillRect(0, waterY - 8, w, h - waterY + 8);
-
-  // Subtle dark lily pads framing water foreground
-  const drawLilyPad = (lx: number, ly: number, rx: number, ry: number, rot: number) => {
-    ctx.save();
-    ctx.translate(lx, ly);
-    ctx.rotate(rot);
-    const lg = ctx.createRadialGradient(0, -ry * 0.3, rx * 0.1, 0, 0, rx);
-    lg.addColorStop(0, 'rgba(22, 62, 58, 0.72)');
-    lg.addColorStop(0.75, 'rgba(10, 32, 34, 0.88)');
-    lg.addColorStop(1, 'rgba(5, 14, 18, 0)');
-    ctx.fillStyle = lg;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(130, 214, 198, 0.22)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx * 0.96, ry * 0.92, 0, Math.PI * 0.95, Math.PI * 1.95);
-    ctx.stroke();
-    ctx.restore();
-  };
-  drawLilyPad(w * 0.1, h * 0.78, minDim * 0.15, minDim * 0.048, -0.22);
-  drawLilyPad(w * 0.9, h * 0.77, minDim * 0.14, minDim * 0.044, 0.25);
-
-  // 2. Background Warm & Teal Floating Bokeh
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  for (let i = 0; i < 16; i += 1) {
-    const b = sim.bokehOrbs[i];
-    b.xNorm = (b.xNorm + b.vx * motionScale * dt * 12 + 1) % 1;
-    b.yNorm += b.vy * motionScale * dt * 0.45;
-    if (b.yNorm < -0.05) b.yNorm = 0.94;
-    const bx = w * b.xNorm;
-    const by = h * b.yNorm;
-    const br = minDim * (0.011 + (i % 5) * 0.005);
-    const pulse = 0.65 + 0.35 * Math.sin(sim.time * 1.3 + b.phase);
-    const bCol: Rgb =
-      i % 3 === 0
-        ? [255, 198, 120]
-        : i % 3 === 1
-          ? [244, 124, 92]
-          : [110, 224, 200];
-    const g = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-    g.addColorStop(0, rgbaStr(bCol, b.alpha * 1.25 * pulse));
-    g.addColorStop(0.65, rgbaStr(bCol, b.alpha * 0.55 * pulse));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // 3. Rippled Specular Water Reflection & Calm Concentric Water Ripples
-  const heartGlowStrength = 0.65 + 0.35 * exp + 0.15 * sim.weights.hold;
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const refSlices = 14;
-  for (let i = 0; i < refSlices; i += 1) {
-    const t = i / refSlices;
-    const ry = waterY + 4 + t * (h - waterY - 8) * 0.85;
-    const waveShift =
-      Math.sin(t * 13 - sim.time * 1.9 * motionScale) * (1.5 + t * 5.2);
-    const rx = minDim * (0.31 - t * 0.11) * (0.8 + 0.25 * exp);
-    const rySlice = Math.max(2, (h - waterY) / (refSlices * 1.4));
-    const fade = (1 - t) * (1 - t * 0.35);
-
-    const refGrad = ctx.createRadialGradient(
-      cx + waveShift,
-      ry,
-      rx * 0.05,
-      cx + waveShift,
-      ry,
-      rx,
-    );
-    refGrad.addColorStop(0, rgbaStr([255, 196, 98], 0.32 * fade * heartGlowStrength));
-    refGrad.addColorStop(0.45, rgbaStr([224, 118, 96], 0.22 * fade));
-    refGrad.addColorStop(0.85, rgbaStr([96, 178, 174], 0.1 * fade));
-    refGrad.addColorStop(1, 'rgba(0,0,0,0)');
-
-    ctx.fillStyle = refGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx + waveShift, ry, rx, rySlice, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Subtle concentric water rings expanding gently on exhale
-  for (let r = 0; r < 3; r += 1) {
-    const phase = ((sim.time * 0.22 + r * 0.33) % 1);
-    const ringRx = minDim * (0.28 + phase * 0.26);
-    const ringRy = ringRx * 0.22;
-    const alpha = (1 - phase) * (1 - phase) * (0.14 + 0.12 * sim.weights.exhale);
-    ctx.strokeStyle = rgbaStr([168, 224, 218], alpha);
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.ellipse(cx, waterY + 6, ringRx, ringRy, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // 4. Build 3D Perspective Petal Rings (sorted back-to-front)
-  const slowYaw = sim.time * 0.045 * motionScale;
-  const items: LotusPetalRenderItem[] = [];
-
-  const ringConfigs: ReadonlyArray<{
-    ring: 0 | 1 | 2;
-    count: number;
-    tiltMin: number;
-    tiltMax: number;
-    len: number;
-    wid: number;
-    yawOffset: number;
-  }> = [
-    {
-      ring: 0,
-      count: 10,
-      tiltMin: 0.96,
-      tiltMax: 1.46, // rests gracefully toward water surface on inhale
-      len: minDim * 0.34,
-      wid: minDim * 0.118,
-      yawOffset: 0.18,
-    },
-    {
-      ring: 1,
-      count: 8,
-      tiltMin: 0.56,
-      tiltMax: 1.04,
-      len: minDim * 0.305,
-      wid: minDim * 0.106,
-      yawOffset: 0.52,
-    },
-    {
-      ring: 2,
-      count: 7,
-      tiltMin: 0.25,
-      tiltMax: 0.62,
-      len: minDim * 0.25,
-      wid: minDim * 0.088,
-      yawOffset: 0.9,
-    },
-  ];
-
-  for (const cfg of ringConfigs) {
-    const tiltRad = cfg.tiltMin + (cfg.tiltMax - cfg.tiltMin) * exp;
-    for (let i = 0; i < cfg.count; i += 1) {
-      const phi = slowYaw + cfg.yawOffset + (i * Math.PI * 2) / cfg.count;
-      // Depth: sin(phi) < 0 is behind center, > 0 is in front
-      const zDepth = Math.sin(phi) * (0.45 + 0.55 * Math.sin(tiltRad)) - cfg.ring * 0.06;
-      items.push({
-        zDepth,
-        phi,
-        tiltRad,
-        length: cfg.len,
-        width: cfg.wid,
-        ring: cfg.ring,
-        seed: i * 1.7 + cfg.ring * 4.3,
-      });
-    }
-  }
-
-  items.sort((a, b) => a.zDepth - b.zDepth);
-
-  const drawPetal = (item: LotusPetalRenderItem) => {
-    const cosPhi = Math.cos(item.phi);
-    const sinPhi = Math.sin(item.phi);
-    const sinT = Math.sin(item.tiltRad);
-    const cosT = Math.cos(item.tiltRad);
-
-    // 3D tip & shoulder projection with subtle camera pitch (0.34)
-    const projPoint = (along: number, side: number, cupDepth: number) => {
-      const rOut = along * sinT + cupDepth * cosT;
-      const yUp = along * cosT - cupDepth * sinT;
-      const x3d = cosPhi * rOut - sinPhi * side;
-      const z3d = sinPhi * rOut + cosPhi * side;
-      return {
-        x: cx + x3d,
-        y: baseY - yUp * 0.94 + z3d * 0.34,
-      };
-    };
-
-    const basePt = projPoint(item.length * 0.04, 0, 0);
-    const tipPt = projPoint(item.length, 0, item.length * 0.04);
-    const rMid = projPoint(item.length * 0.42, item.width * 0.54, -item.length * 0.04);
-    const rShoulder = projPoint(item.length * 0.78, item.width * 0.36, 0);
-    const lMid = projPoint(item.length * 0.42, -item.width * 0.54, -item.length * 0.04);
-    const lShoulder = projPoint(item.length * 0.78, -item.width * 0.36, 0);
-
-    ctx.beginPath();
-    ctx.moveTo(basePt.x, basePt.y);
-    ctx.bezierCurveTo(rMid.x, rMid.y, rShoulder.x, rShoulder.y, tipPt.x, tipPt.y);
-    ctx.bezierCurveTo(lShoulder.x, lShoulder.y, lMid.x, lMid.y, basePt.x, basePt.y);
-    ctx.closePath();
-
-    // Warm inner-lit coral/peach/pearlescent shading matching reference lotus
-    const isOuter = item.ring === 0;
-    const isFront = item.zDepth > 0;
-    const petalGrad = ctx.createLinearGradient(basePt.x, basePt.y, tipPt.x, tipPt.y);
-
-    const baseWarm: Rgb = isOuter
-      ? [210, 96, 72]
-      : item.ring === 1
-        ? [242, 128, 76]
-        : [255, 168, 86];
-    const midTone: Rgb = isOuter
-      ? [178, 166, 174]
-      : item.ring === 1
-        ? [244, 184, 158]
-        : [252, 212, 174];
-    const tipTone: Rgb = isOuter
-      ? [196, 224, 226]
-      : [255, 232, 214];
-
-    const depthShade = isFront ? 0.94 : 0.86;
-    petalGrad.addColorStop(0, rgbaStr(baseWarm, 0.94 * depthShade));
-    petalGrad.addColorStop(0.46, rgbaStr(midTone, 0.88 * depthShade));
-    petalGrad.addColorStop(0.88, rgbaStr(tipTone, 0.92 * depthShade));
-    petalGrad.addColorStop(1, rgbaStr([255, 244, 228], 0.95));
-
-    ctx.fillStyle = petalGrad;
-    ctx.fill();
-
-    // Luminous delicate petal veins
-    ctx.save();
-    ctx.clip();
-    const veinAlpha = 0.22 + 0.14 * heartGlowStrength;
-    ctx.strokeStyle = rgbaStr([255, 226, 192], veinAlpha);
-    ctx.lineWidth = 0.75;
-    for (const sideFactor of [-0.36, 0, 0.36]) {
-      const ctrl = projPoint(item.length * 0.52, item.width * sideFactor, -item.length * 0.02);
-      const vEnd = projPoint(item.length * 0.94, item.width * sideFactor * 0.25, item.length * 0.02);
-      ctx.beginPath();
-      ctx.moveTo(basePt.x, basePt.y);
-      ctx.quadraticCurveTo(ctrl.x, ctrl.y, vEnd.x, vEnd.y);
-      ctx.stroke();
-    }
-
-    // Dew / golden pollen sparkles along upper petal curve
-    for (let s = 0; s < 5; s += 1) {
-      const alongFrac = 0.45 + s * 0.11;
-      const sideFrac = ((s % 2 === 0 ? 1 : -1) * (0.14 + (s % 3) * 0.12));
-      const sp = projPoint(item.length * alongFrac, item.width * sideFrac, 0);
-      const twinkle = 0.4 + 0.6 * Math.sin(sim.time * 2.5 + item.seed + s * 1.3);
-      ctx.fillStyle = rgbaStr([255, 248, 220], 0.55 * twinkle);
-      ctx.beginPath();
-      ctx.arc(sp.x, sp.y, s === 2 ? 1.35 : 0.9, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-
-    // Crisp illuminated rim outline
-    ctx.strokeStyle = rgbaStr(
-      isOuter ? [216, 236, 236] : [255, 232, 206],
-      0.48 + 0.22 * heartGlowStrength,
-    );
-    ctx.lineWidth = 0.95;
-    ctx.stroke();
-  };
-
-  // Draw back petals (zDepth <= 0.04)
-  let splitIdx = 0;
-  while (splitIdx < items.length && items[splitIdx].zDepth <= 0.04) {
-    drawPetal(items[splitIdx]);
-    splitIdx += 1;
-  }
-
-  // 5. Warm Golden Glowing Center Stamen Heart
-  const heartY = baseY - minDim * 0.085;
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const coreBloomR = minDim * (0.14 + 0.04 * exp);
-  const heartGrad = ctx.createRadialGradient(cx, heartY, 2, cx, heartY, coreBloomR);
-  heartGrad.addColorStop(0, rgbaStr([255, 250, 225], 0.98));
-  heartGrad.addColorStop(0.28, rgbaStr([255, 202, 74], 0.85 * heartGlowStrength));
-  heartGrad.addColorStop(0.62, rgbaStr([238, 114, 42], 0.42 * heartGlowStrength));
-  heartGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = heartGrad;
-  ctx.beginPath();
-  ctx.arc(cx, heartY, coreBloomR, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Golden inner stamen crown petals
-  const stamenCount = 11;
-  for (let i = 0; i < stamenCount; i += 1) {
-    const angle = slowYaw * 1.2 + (i * Math.PI * 2) / stamenCount;
-    const sx = cx + Math.cos(angle) * minDim * 0.036;
-    const syBase = baseY - minDim * 0.03 + Math.sin(angle) * minDim * 0.014;
-    const tipH = minDim * (0.095 + 0.015 * exp);
-    const tipX = sx + Math.cos(angle) * minDim * 0.018;
-    const tipY = syBase - tipH;
-
-    const sg = ctx.createLinearGradient(sx, syBase, tipX, tipY);
-    sg.addColorStop(0, rgbaStr([235, 118, 36], 0.92));
-    sg.addColorStop(0.6, rgbaStr([255, 208, 86], 0.95));
-    sg.addColorStop(1, rgbaStr([255, 248, 208], 0.98));
-
-    ctx.fillStyle = sg;
-    ctx.beginPath();
-    ctx.moveTo(sx - 2.5, syBase);
-    ctx.quadraticCurveTo(sx, syBase - tipH * 0.65, tipX, tipY);
-    ctx.quadraticCurveTo(sx + 4, syBase - tipH * 0.65, sx + 2.5, syBase);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  // Draw front petals in front of golden heart
-  for (let i = splitIdx; i < items.length; i += 1) {
-    drawPetal(items[i]);
-  }
-}
-
-/* ============================================================================
- * SCENE 5: smart-working-reset — Sfera Energetica Sospesa nello Spazio Infinito
- * ============================================================================ */
-function drawSpaceEnergySphereScene(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  sim: SimState,
-  exp: number,
-  dt: number,
-  motionScale: number,
-): void {
-  const cx = w * 0.5;
-  const cy = h * 0.47;
-  const minDim = Math.min(w, h);
-  const sphereR = minDim * (0.245 + 0.085 * exp);
-
-  // 1. Deep Cosmic Void & Soft Nebula Pockets
-  const spaceBg = ctx.createRadialGradient(cx, cy, sphereR * 0.2, cx, cy, minDim * 0.85);
-  spaceBg.addColorStop(0, 'rgba(0, 72, 92, 0.26)');
-  spaceBg.addColorStop(0.48, 'rgba(5, 24, 38, 0.55)');
-  spaceBg.addColorStop(1, 'rgba(3, 8, 16, 0)');
-  ctx.fillStyle = spaceBg;
-  ctx.fillRect(0, 0, w, h);
-
-  // 2. Parallax Distant Stars & Deep Space Bokeh
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-
-  for (const st of sim.stars) {
-    const px = ((st.xNorm + sim.time * 0.003 * st.depth * motionScale) % 1) * w;
-    const py = st.yNorm * h;
-    const twinkle = 0.55 + 0.45 * Math.sin(sim.time * 1.7 + st.twinklePhase);
-    ctx.fillStyle = rgbaStr([190, 244, 255], st.alpha * twinkle);
-    ctx.beginPath();
-    ctx.arc(px, py, st.size, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  for (let i = 0; i < 10; i += 1) {
-    const b = sim.bokehOrbs[i];
-    const bx = w * b.xNorm;
-    const by = h * b.yNorm;
-    const br = minDim * (0.045 + (i % 4) * 0.018);
-    const g = ctx.createRadialGradient(bx, by, 0, bx, by, br);
-    g.addColorStop(0, rgbaStr([0, 175, 195], 0.075));
-    g.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Helper to draw golden/emerald cosmic particle belt (split behind/front of sphere)
-  const drawSpaceDustLayer = (front: boolean) => {
-    const breathSpread = 1.08 - 0.16 * exp;
-    for (const d of sim.spaceDust) {
-      if (d.frontLayer !== front) continue;
-      d.xNorm = (d.xNorm + d.speed * motionScale * dt) % 1;
-
-      const px = d.xNorm * w;
-      const waveY = Math.sin(d.xNorm * Math.PI * 2.2 + sim.time * 0.4) * h * 0.028;
-      const py = cy + d.yOffset * h * breathSpread + waveY;
-      const edgeFade = smoothstep(0.0, 0.14, d.xNorm) * smoothstep(1.0, 0.86, d.xNorm);
-      const twinkle = 0.55 + 0.45 * Math.sin(sim.time * d.twinkleSpeed + d.twinklePhase);
-      const alpha = d.alpha * edgeFade * twinkle;
-      if (alpha <= 0.015) continue;
-
-      const dustColor: Rgb =
-        d.tint === 0
-          ? [234, 212, 64]
-          : d.tint === 1
-            ? [163, 230, 53]
-            : [52, 211, 153];
-      const rad = d.size * (0.9 + 0.25 * exp);
-      const g = ctx.createRadialGradient(px, py, 0, px, py, rad * 2.2);
-      g.addColorStop(0, rgbaStr([254, 252, 224], alpha));
-      g.addColorStop(0.42, rgbaStr(dustColor, alpha * 0.78));
-      g.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(px, py, rad * 2.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  };
-
-  drawSpaceDustLayer(false);
-
-  // 3. Volumetric Cyan/Turquoise Energy Sphere Atmosphere & Fresnel Rim
-  const outerHalo = ctx.createRadialGradient(
-    cx,
-    cy,
-    sphereR * 0.55,
-    cx,
-    cy,
-    sphereR * 1.55,
-  );
-  outerHalo.addColorStop(0, rgbaStr([0, 238, 255], 0.22 + 0.1 * exp));
-  outerHalo.addColorStop(0.55, rgbaStr([16, 185, 165], 0.12));
-  outerHalo.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = outerHalo;
-  ctx.beginPath();
-  ctx.arc(cx, cy, sphereR * 1.55, 0, Math.PI * 2);
-  ctx.fill();
-
-  const innerVolume = ctx.createRadialGradient(
-    cx - sphereR * 0.22,
-    cy - sphereR * 0.22,
-    sphereR * 0.08,
-    cx,
-    cy,
-    sphereR,
-  );
-  innerVolume.addColorStop(0, rgbaStr([130, 252, 255], 0.2 + 0.1 * exp));
-  innerVolume.addColorStop(0.65, rgbaStr([0, 198, 222], 0.24));
-  innerVolume.addColorStop(0.94, rgbaStr([0, 245, 255], 0.44));
-  innerVolume.addColorStop(1, rgbaStr([185, 255, 255], 0.58));
-  ctx.fillStyle = innerVolume;
-  ctx.beginPath();
-  ctx.arc(cx, cy, sphereR, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 4. Organic 3D Swirling Fluid Ribbon Filaments & Mesh Lattice
-  const rotY = sim.time * 0.24 * motionScale;
-  const rotX = Math.sin(sim.time * 0.17 * motionScale) * 0.34 + 0.25;
-  const cosRy = Math.cos(rotY);
-  const sinRy = Math.sin(rotY);
-  const cosRx = Math.cos(rotX);
-  const sinRx = Math.sin(rotX);
-
-  const bandCount = 11;
-  const segCount = 46;
-  const morphPhase = sim.time * (1.25 - 0.4 * sim.weights.hold) * motionScale;
-
-  for (let b = 0; b < bandCount; b += 1) {
-    const tilt = ((b / bandCount) - 0.5) * Math.PI * 1.15;
-    const yaw = (b * Math.PI * 2) / bandCount;
-    const cosTilt = Math.cos(tilt);
-    const sinTilt = Math.sin(tilt);
-    const cosYaw = Math.cos(yaw);
-    const sinYaw = Math.sin(yaw);
-
-    const pts: Array<{ x: number; y: number; z: number }> = [];
-    for (let s = 0; s <= segCount; s += 1) {
-      const a = (s / segCount) * Math.PI * 2;
-      const organicFold =
-        1 +
-        0.075 *
-          Math.sin(a * 3 + morphPhase + b * 0.9) *
-          Math.cos(a * 2 - morphPhase * 0.6 + b);
-      const r = sphereR * organicFold;
-
-      // Local orbital ring
-      const lx = Math.cos(a) * r;
-      const ly = Math.sin(a) * cosTilt * r;
-      const lz = Math.sin(a) * sinTilt * r;
-
-      // Band yaw rotation
-      const yx = lx * cosYaw - lz * sinYaw;
-      const yz = lx * sinYaw + lz * cosYaw;
-      const yy = ly;
-
-      // Global sphere 3D rotation
-      const gx = yx * cosRy - yz * sinRy;
-      const gz1 = yx * sinRy + yz * cosRy;
-      const gy = yy * cosRx - gz1 * sinRx;
-      const gz = yy * sinRx + gz1 * cosRx;
-
-      pts.push({ x: cx + gx, y: cy + gy, z: gz });
-    }
-
-    // Draw back segments softly & front segments crisply with plasma mesh dots
-    for (let s = 0; s < segCount; s += 1) {
-      const p0 = pts[s];
-      const p1 = pts[s + 1];
-      const avgZ = (p0.z + p1.z) * 0.5;
-      const frontFactor = clamp01((avgZ / sphereR + 1) * 0.5);
-
-      ctx.strokeStyle = rgbaStr(
-        mixRgb([0, 155, 185], [145, 255, 255], frontFactor),
-        0.12 + frontFactor * 0.52,
-      );
-      ctx.lineWidth = 0.75 + frontFactor * 1.45;
-      ctx.beginPath();
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
-      ctx.stroke();
-
-      if (frontFactor > 0.58 && s % 2 === 0) {
-        ctx.fillStyle = rgbaStr([205, 255, 255], (frontFactor - 0.5) * 1.25);
-        ctx.beginPath();
-        ctx.arc(p0.x, p0.y, 1.05, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
-
-  // Front golden/emerald dust glinting near sphere edges
-  drawSpaceDustLayer(true);
-  ctx.restore();
-}
-
-
-/* ============================================================================
- * Shared premium layers: cached backdrop / overlay / bloom, gold motes, phase wash
+ * Cover-photo scenes: each session animates ITS cover image (public/assets/zen/<id>.jpg).
+ * Effects are drawn in image coordinates (IW x IH = the cover size), breath-synced.
  * ============================================================================ */
 const TARGET_FPS = 30;
 const FRAME_MS = 1000 / TARGET_FPS;
 const MAX_DPR = 2;
-const WARM_THEMES: ReadonlySet<OrbThemeId> = new Set<OrbThemeId>(['morning-boot', 'incremental-peace']);
+const IW = 720;
+const IH = 402;
+
+const GOLD_RGB: Rgb = [212, 175, 55];
+const CHAMPAGNE_RGB: Rgb = [246, 226, 156];
+const CYAN_RGB: Rgb = [70, 232, 255];
+const ORANGE_RGB: Rgb = [255, 140, 40];
+const COOL_RGB: Rgb = [56, 189, 248];
+
+/** Focal point (normalised cover coordinates) kept at the stage centre by the object-fit cover crop. */
+const FOCAL: Record<OrbThemeId, { x: number; y: number }> = {
+  'morning-boot': { x: 0.55, y: 0.52 },
+  'pre-meeting-buffer': { x: 0.53, y: 0.62 },
+  'emergency-cooling': { x: 0.5, y: 0.5 },
+  'incremental-peace': { x: 0.5, y: 0.52 },
+  'smart-working-reset': { x: 0.5, y: 0.5 },
+};
 
 type Mote = { x: number; y: number; speed: number; size: number; phase: number; drift: number };
 
 function createMotes(): Mote[] {
   const motes: Mote[] = [];
-  for (let i = 0; i < 26; i += 1) {
+  for (let i = 0; i < 16; i += 1) {
     motes.push({
       x: ((i * 47 + 9) % 100) / 100,
       y: ((i * 31 + 5) % 100) / 100,
       speed: 0.012 + ((i * 7) % 6) * 0.006,
-      size: i % 6 === 0 ? 2.1 : i % 2 === 0 ? 1.3 : 0.85,
+      size: i % 6 === 0 ? 1.9 : i % 2 === 0 ? 1.2 : 0.8,
       phase: (i * 1.91) % (Math.PI * 2),
       drift: 0.008 + ((i * 3) % 5) * 0.004,
     });
@@ -1850,9 +323,17 @@ function createMotes(): Mote[] {
 type Layers = {
   key: string;
   overlay: HTMLCanvasElement;
-  backdrop: HTMLCanvasElement | null;
-  bloomA: HTMLCanvasElement;
-  bloomB: HTMLCanvasElement;
+  patch: HTMLCanvasElement | null;
+  puffWarm: HTMLCanvasElement;
+  puffCyan: HTMLCanvasElement;
+};
+
+type Fx = {
+  c: CanvasRenderingContext2D;
+  t: number;
+  exp: number;
+  heat: number;
+  layers: Layers;
 };
 
 function makeCanvas(w: number, h: number): HTMLCanvasElement {
@@ -1872,6 +353,24 @@ function roundedRectPath(c: CanvasRenderingContext2D, x: number, y: number, w: n
   c.closePath();
 }
 
+function frac(v: number): number {
+  return v - Math.floor(v);
+}
+
+/** Soft round sprite (white-ish core fading to nothing): cheap smoke / steam puff. */
+function buildPuff(rgb: Rgb): HTMLCanvasElement {
+  const s = makeCanvas(64, 64);
+  const c = s.getContext('2d');
+  if (!c) return s;
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, rgbaStr(rgb, 1));
+  g.addColorStop(0.35, rgbaStr(rgb, 0.45));
+  g.addColorStop(1, rgbaStr(rgb, 0));
+  c.fillStyle = g;
+  c.fillRect(0, 0, 64, 64);
+  return s;
+}
+
 /** Vignette + depth fades + champagne-gold hairline frame with four screws (static, drawn once). */
 function buildOverlay(w: number, h: number, dpr: number): HTMLCanvasElement {
   const canvas = makeCanvas(w * dpr, h * dpr);
@@ -1880,18 +379,18 @@ function buildOverlay(w: number, h: number, dpr: number): HTMLCanvasElement {
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   const minDim = Math.min(w, h);
 
-  const vig = c.createRadialGradient(w / 2, h * 0.47, minDim * 0.28, w / 2, h * 0.47, Math.hypot(w, h) * 0.55);
+  const vig = c.createRadialGradient(w / 2, h * 0.47, minDim * 0.34, w / 2, h * 0.47, Math.hypot(w, h) * 0.55);
   vig.addColorStop(0, 'rgba(5, 9, 18, 0)');
-  vig.addColorStop(0.62, 'rgba(5, 9, 18, 0.34)');
-  vig.addColorStop(1, 'rgba(5, 9, 18, 0.9)');
+  vig.addColorStop(0.7, 'rgba(5, 9, 18, 0.2)');
+  vig.addColorStop(1, 'rgba(5, 9, 18, 0.7)');
   c.fillStyle = vig;
   c.fillRect(0, 0, w, h);
 
   const depth = c.createLinearGradient(0, 0, 0, h);
-  depth.addColorStop(0, 'rgba(5, 9, 18, 0.5)');
-  depth.addColorStop(0.2, 'rgba(5, 9, 18, 0)');
-  depth.addColorStop(0.78, 'rgba(5, 9, 18, 0)');
-  depth.addColorStop(1, 'rgba(5, 9, 18, 0.62)');
+  depth.addColorStop(0, 'rgba(5, 9, 18, 0.3)');
+  depth.addColorStop(0.16, 'rgba(5, 9, 18, 0)');
+  depth.addColorStop(0.8, 'rgba(5, 9, 18, 0)');
+  depth.addColorStop(1, 'rgba(5, 9, 18, 0.45)');
   c.fillStyle = depth;
   c.fillRect(0, 0, w, h);
 
@@ -1938,138 +437,486 @@ function buildOverlay(w: number, h: number, dpr: number): HTMLCanvasElement {
   return canvas;
 }
 
-/** Cover image reduced to a tiny dimmed canvas: upscaling it each frame gives a free blur. */
-function buildBackdrop(img: HTMLImageElement, w: number, h: number): HTMLCanvasElement | null {
+/** Paste `draw` into a w x h tile with feathered edges (fade widths in px) at (x, y) of `dst`. */
+function pasteFeathered(
+  dst: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fade: { l: number; r: number; t: number; b: number },
+  draw: (c: CanvasRenderingContext2D) => void,
+): void {
+  const tile = makeCanvas(w, h);
+  const c = tile.getContext('2d');
+  if (!c) return;
+  draw(c);
+  c.globalCompositeOperation = 'destination-in';
+  const gx = c.createLinearGradient(0, 0, w, 0);
+  gx.addColorStop(0, fade.l > 0 ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)');
+  gx.addColorStop(fade.l / w, 'rgba(0,0,0,1)');
+  gx.addColorStop(1 - fade.r / w, 'rgba(0,0,0,1)');
+  gx.addColorStop(1, fade.r > 0 ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)');
+  c.fillStyle = gx;
+  c.fillRect(0, 0, w, h);
+  const gy = c.createLinearGradient(0, 0, 0, h);
+  gy.addColorStop(0, fade.t > 0 ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)');
+  gy.addColorStop(fade.t / h, 'rgba(0,0,0,1)');
+  gy.addColorStop(1 - fade.b / h, 'rgba(0,0,0,1)');
+  gy.addColorStop(1, fade.b > 0 ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)');
+  c.fillStyle = gy;
+  c.fillRect(0, 0, w, h);
+  dst.drawImage(tile, x, y);
+}
+
+/**
+ * Clean-up patches painted over the static waves of the cover so the animated waves replace them
+ * (the backgrounds are smooth gradients: a clean strip stretched across the wave area matches them).
+ */
+function buildPatch(img: HTMLImageElement, id: OrbThemeId): HTMLCanvasElement | null {
   if (!img.complete || img.naturalWidth === 0) return null;
-  const cover = (c: CanvasRenderingContext2D, src: CanvasImageSource, sw: number, sh: number, dw: number, dh: number) => {
-    const s = Math.max(dw / sw, dh / sh);
-    const rw = sw * s;
-    const rh = sh * s;
-    c.drawImage(src, (dw - rw) / 2, (dh - rh) / 2, rw, rh);
+  if (id !== 'incremental-peace' && id !== 'smart-working-reset') return null;
+  const patch = makeCanvas(IW, IH);
+  const c = patch.getContext('2d');
+  if (!c) return null;
+  const kx = img.naturalWidth / IW;
+  const ky = img.naturalHeight / IH;
+  const src = (c2: CanvasRenderingContext2D, sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number) =>
+    c2.drawImage(img, sx * kx, sy * ky, sw * kx, sh * ky, dx, dy, dw, dh);
+  if (id === 'incremental-peace') {
+    // background brightens toward the stones: interpolate each column between a clean row above and below
+    const interp = (t: CanvasRenderingContext2D, sx: number, w: number, h: number) => {
+      src(t, sx, 128, w, 2, 0, 0, w, h);
+      const low = makeCanvas(w, h);
+      const lc = low.getContext('2d');
+      if (!lc) return;
+      src(lc, sx, 270, w, 2, 0, 0, w, h);
+      lc.globalCompositeOperation = 'destination-in';
+      const g = lc.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, 'rgba(0,0,0,1)');
+      lc.fillStyle = g;
+      lc.fillRect(0, 0, w, h);
+      t.drawImage(low, 0, 0);
+    };
+    pasteFeathered(c, 140, 136, 141, 134, { l: 14, r: 10, t: 10, b: 6 }, (t) => interp(t, 140, 141, 134));
+    pasteFeathered(c, 439, 136, 141, 134, { l: 10, r: 14, t: 10, b: 6 }, (t) => interp(t, 439, 141, 134));
+  } else {
+    pasteFeathered(c, 222, 92, 286, 63, { l: 14, r: 12, t: 8, b: 0 }, (t) => {
+      src(t, 212, 92, 6, 63, 0, 0, 286, 63);
+      // window mullions are vertical and uniform: shift them from the clean rows above
+      src(t, 246, 28, 22, 63, 246 - 222, 0, 22, 63);
+      src(t, 456, 28, 20, 63, 456 - 222, 0, 20, 63);
+    });
+  }
+  return patch;
+}
+
+function glowAt(c: CanvasRenderingContext2D, x: number, y: number, r: number, rgb: Rgb, a: number, ySquash = 1): void {
+  if (a <= 0.002 || r <= 0) return;
+  c.save();
+  c.translate(x, y);
+  c.scale(1, ySquash);
+  const g = c.createRadialGradient(0, 0, 0, 0, 0, r);
+  g.addColorStop(0, rgbaStr(rgb, a));
+  g.addColorStop(0.45, rgbaStr(rgb, a * 0.35));
+  g.addColorStop(1, rgbaStr(rgb, 0));
+  c.fillStyle = g;
+  c.fillRect(-r, -r, r * 2, r * 2);
+  c.restore();
+}
+
+/** A rising / drifting stateless puff stream along a quadratic curve. */
+function puffStream(
+  fx: Fx,
+  sprite: HTMLCanvasElement,
+  curve: [number, number, number, number, number, number],
+  count: number,
+  speed: number,
+  size0: number,
+  size1: number,
+  alpha: number,
+  sway: number,
+  seed: number,
+): void {
+  const { c, t } = fx;
+  const [x0, y0, x1, y1, x2, y2] = curve;
+  for (let i = 0; i < count; i += 1) {
+    const p = frac(t * speed + i / count + seed * 0.137);
+    const q = 1 - p;
+    let x = q * q * x0 + 2 * q * p * x1 + p * p * x2;
+    let y = q * q * y0 + 2 * q * p * y1 + p * p * y2;
+    x += sway * p * (Math.sin(p * 6.3 + i * 2.1 + t * 0.7 + seed) + 0.5 * Math.sin(p * 13 + i * 1.3 - t * 1.1));
+    y += sway * 0.35 * p * Math.sin(p * 5 + i * 0.9 + t * 0.6);
+    const r = size0 + (size1 - size0) * p;
+    const a = alpha * Math.pow(Math.sin(Math.PI * p), 1.3);
+    if (a < 0.003) continue;
+    c.globalAlpha = a;
+    c.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+  }
+  c.globalAlpha = 1;
+}
+
+function strokeWave(
+  c: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  yAt: (x: number) => number,
+  step: number,
+): void {
+  c.beginPath();
+  for (let x = x0; x <= x1 + 0.01; x += step) {
+    const y = yAt(x);
+    if (x === x0) c.moveTo(x, y);
+    else c.lineTo(x, y);
+  }
+}
+
+/* ---------------------------------------------------------------- morning-boot */
+function fxMorningBoot(fx: Fx): void {
+  const { c, t, exp, layers } = fx;
+  c.globalCompositeOperation = 'screen';
+
+  // Dawn light through the window warms with the inhale
+  glowAt(c, 580, 80, 190, [255, 186, 112], 0.05 + 0.2 * exp, 0.85);
+  glowAt(c, 600, 160, 120, [255, 214, 160], 0.03 + 0.1 * exp, 0.7);
+  // lamp-like glow on the table around the cup
+  glowAt(c, 250, 250, 90, [255, 170, 90], 0.03 + 0.07 * exp, 0.4);
+
+  // Steam wisps rising from the cup
+  puffStream(fx, layers.puffWarm, [252, 244, 236, 150, 264, 36], 22, 0.075 + 0.04 * exp, 7, 30, 0.16 + 0.1 * exp, 26, 1);
+  puffStream(fx, layers.puffWarm, [246, 244, 262, 170, 244, 70], 14, 0.06 + 0.03 * exp, 5, 20, 0.1 + 0.08 * exp, 18, 2);
+
+  // Oscilloscope: repaint the glass, redraw the trace live
+  const sx = 390;
+  const sy = 177;
+  const sw = 143;
+  const sh = 98;
+  c.globalCompositeOperation = 'source-over';
+  c.save();
+  roundedRectPath(c, sx, sy, sw, sh, 3);
+  c.clip();
+  c.fillStyle = 'rgba(4, 12, 16, 0.97)';
+  c.fillRect(sx, sy, sw, sh);
+  const sheen = c.createLinearGradient(sx, sy, sx + sw * 0.6, sy + sh);
+  sheen.addColorStop(0, 'rgba(120, 170, 180, 0.07)');
+  sheen.addColorStop(0.5, 'rgba(120, 170, 180, 0)');
+  c.fillStyle = sheen;
+  c.fillRect(sx, sy, sw, sh);
+  c.strokeStyle = 'rgba(60, 170, 190, 0.16)';
+  c.lineWidth = 0.6;
+  c.beginPath();
+  for (let gx = sx + 8; gx < sx + sw; gx += 14) {
+    c.moveTo(gx, sy);
+    c.lineTo(gx, sy + sh);
+  }
+  for (let gy = sy + 6; gy < sy + sh; gy += 14) {
+    c.moveTo(sx, gy);
+    c.lineTo(sx + sw, gy);
+  }
+  c.stroke();
+  c.globalCompositeOperation = 'lighter';
+  const amp = 11 + 30 * exp;
+  const wave = (x: number) =>
+    227 - amp * Math.sin(((x - 412) / 65) * Math.PI * 2 + t * 1.1 + 1.57) * (1 + 0.08 * Math.sin(t * 2.3 + x * 0.05));
+  const glowA = 0.12 + 0.2 * exp;
+  c.strokeStyle = rgbaStr(CYAN_RGB, glowA);
+  c.lineWidth = 7;
+  c.lineJoin = 'round';
+  strokeWave(c, 395, 527, wave, 2);
+  c.stroke();
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.3 + 0.25 * exp);
+  c.lineWidth = 3.4;
+  c.stroke();
+  c.strokeStyle = 'rgba(190, 252, 255, 0.95)';
+  c.lineWidth = 1.5;
+  c.stroke();
+  c.restore();
+
+  c.globalCompositeOperation = 'screen';
+  glowAt(c, 460, 228, 120, CYAN_RGB, 0.04 + 0.11 * exp, 0.7);
+}
+
+/* ------------------------------------------------------------ pre-meeting-buffer */
+function fxPreMeeting(fx: Fx): void {
+  const { c, t, exp } = fx;
+  c.globalCompositeOperation = 'screen';
+  const cx = 493;
+  const cy = 324;
+
+  glowAt(c, cx, cy, 120, CYAN_RGB, 0.07 + 0.16 * exp, 0.3);
+  glowAt(c, cx, cy - 22, 26, [255, 226, 150], 0.04 + 0.09 * exp, 1);
+
+  // Ripple rings: expand on the inhale, contract and fade on the exhale
+  const bases = [40, 62, 84, 106];
+  for (let i = 0; i < bases.length; i += 1) {
+    const wob = 1 + 0.025 * Math.sin(t * 1.6 + i * 1.4);
+    const r = bases[i] * (0.56 + 0.62 * exp) * wob;
+    const a = (0.7 - i * 0.12) * (0.35 + 0.65 * exp);
+    c.save();
+    c.translate(cx, cy);
+    c.scale(1, 0.235);
+    c.lineWidth = 9 / 0.235 * 0.35;
+    c.strokeStyle = rgbaStr(CYAN_RGB, a * 0.16);
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.stroke();
+    c.lineWidth = 2.6 / 0.235 * 0.45;
+    c.strokeStyle = rgbaStr([150, 245, 255], a * 0.85);
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
+
+  // Soft glow on the headphones: cups and golden slider
+  glowAt(c, 292, 262, 70, CYAN_RGB, 0.025 + 0.085 * exp, 0.9);
+  glowAt(c, 215, 245, 52, CYAN_RGB, 0.02 + 0.06 * exp, 0.9);
+  glowAt(c, 312, 275, 22, [255, 220, 140], 0.03 + 0.12 * exp * (0.7 + 0.3 * Math.sin(t * 1.3)), 0.8);
+}
+
+/* -------------------------------------------------------------- emergency-cooling */
+function fxEmergency(fx: Fx): void {
+  const { c, t, exp, heat, layers } = fx;
+  const cold = 1 - heat;
+  // Cooling: dim the tube's own orange before adding the live glow
+  c.globalCompositeOperation = 'source-over';
+  for (const [gx, gy, gr] of [
+    [238, 124, 24],
+    [236, 184, 30],
+  ] as const) {
+    const g = c.createRadialGradient(gx, gy, 0, gx, gy, gr);
+    g.addColorStop(0, `rgba(6, 12, 20, ${(0.62 * cold).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(6, 12, 20, 0)');
+    c.fillStyle = g;
+    c.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
+  }
+  c.globalCompositeOperation = 'screen';
+  const flick = 1 + 0.05 * Math.sin(t * 7.3) + 0.03 * Math.sin(t * 11.1);
+  glowAt(c, 238, 130, 85, ORANGE_RGB, (0.05 + 0.5 * heat) * flick, 1.25);
+  glowAt(c, 236, 182, 70, ORANGE_RGB, (0.04 + 0.42 * heat) * flick, 1);
+  glowAt(c, 238, 126, 22, [255, 220, 150], 0.7 * heat * heat * flick, 1);
+  glowAt(c, 238, 128, 95, COOL_RGB, 0.03 + 0.2 * cold, 1.3);
+  // heated fins
+  glowAt(c, 330, 175, 90, [255, 150, 70], 0.02 + 0.1 * heat, 0.6);
+
+  // Cyan smoke flowing: faster and thicker while cooling
+  const flow = 0.045 + 0.03 * (1 - heat);
+  const dens = 0.1 + 0.07 * (1 - heat) + 0.03 * exp;
+  puffStream(fx, layers.puffCyan, [300, 250, 340, 60, 470, 70], 22, flow, 16, 46, dens, 40, 1);
+  puffStream(fx, layers.puffCyan, [340, 290, 560, 190, 650, 262], 22, flow * 0.9, 14, 40, dens, 30, 2);
+  puffStream(fx, layers.puffCyan, [120, 210, 200, 70, 290, 40], 16, flow * 1.1, 14, 38, dens * 0.9, 34, 3);
+  puffStream(fx, layers.puffCyan, [420, 300, 500, 200, 520, 110], 14, flow, 12, 34, dens * 0.8, 26, 4);
+
+  // glint on the gold figurine
+  const gl = Math.pow(Math.max(0, Math.sin(t * 1.1)), 6);
+  glowAt(c, 452, 300, 24, [255, 226, 150], 0.05 + 0.3 * gl + 0.05 * exp, 1.2);
+}
+
+/* ------------------------------------------------------------ incremental-peace */
+function fxPeace(fx: Fx): void {
+  const { c, t, exp, layers } = fx;
+  if (layers.patch) {
+    c.globalCompositeOperation = 'source-over';
+    c.drawImage(layers.patch, 0, 0);
+  }
+  c.globalCompositeOperation = 'lighter';
+  const A = 38 + 46 * exp;
+  const y0 = 205;
+  const lines = 10;
+  // brighter at the lobes, dim across the stones (the cover's own lines stay visible there)
+  const fadeGrad = (edge: number, mid: number) => {
+    const g = c.createLinearGradient(158, 0, 562, 0);
+    g.addColorStop(0, rgbaStr([120, 242, 255], edge));
+    g.addColorStop(0.3, rgbaStr([120, 242, 255], mid));
+    g.addColorStop(0.7, rgbaStr([120, 242, 255], mid));
+    g.addColorStop(1, rgbaStr([120, 242, 255], edge));
+    return g;
   };
-  const aw = 160;
-  const ah = Math.max(8, Math.round((aw * h) / w));
-  const a = makeCanvas(aw, ah);
-  const ac = a.getContext('2d');
-  const bw = 40;
-  const bh = Math.max(6, Math.round((bw * h) / w));
-  const b = makeCanvas(bw, bh);
-  const bc = b.getContext('2d');
-  if (!ac || !bc) return null;
-  ac.imageSmoothingQuality = 'high';
-  bc.imageSmoothingQuality = 'high';
-  cover(ac, img, img.naturalWidth, img.naturalHeight, aw, ah);
-  bc.drawImage(a, 0, 0, bw, bh);
-  bc.fillStyle = 'rgba(7, 13, 23, 0.32)';
-  bc.fillRect(0, 0, bw, bh);
-  return b;
+  const amp = (s: number) => {
+    const a = Math.abs(s);
+    return (0.1 + 0.9 * a * a) * smoothstep(1.02, 0.92, a);
+  };
+  const phase = (s: number) => Math.sign(s) * (3.1 * Math.abs(s) + 5.2 * s * s);
+  for (let k = 0; k < lines; k += 1) {
+    const off = k * 0.2;
+    const wave = (x: number) => {
+      const s = (x - 360) / 200;
+      return y0 + A * amp(s) * Math.sin(phase(s) + t * 1.0 + off) * (1 - k * 0.035);
+    };
+    strokeWave(c, 158, 562, wave, 5);
+    if (k % 3 === 0) {
+      c.lineWidth = 4.2;
+      c.strokeStyle = fadeGrad(0.07 + 0.05 * exp, 0.02);
+      c.stroke();
+    }
+    c.lineWidth = 0.85;
+    c.strokeStyle = fadeGrad(0.55 + 0.2 * exp, 0.16);
+    c.stroke();
+  }
+  c.globalCompositeOperation = 'screen';
+  glowAt(c, 165, 205, 60, CYAN_RGB, 0.03 + 0.06 * exp, 1.2);
+  glowAt(c, 555, 205, 60, CYAN_RGB, 0.03 + 0.06 * exp, 1.2);
+
+  // Gold rings: a glint sweeps across each of them
+  const rings: Array<[number, number, number, number]> = [
+    [306, 133, 105, 23],
+    [306, 196, 105, 19],
+    [284, 258, 153, 32],
+  ];
+  for (let i = 0; i < rings.length; i += 1) {
+    const [rx, ry, rw, rh] = rings[i];
+    const pos = frac(t * 0.16 + i * 0.37);
+    const gx = rx - 20 + (rw + 40) * pos;
+    const g = c.createLinearGradient(gx - 18, 0, gx + 18, 0);
+    g.addColorStop(0, 'rgba(255, 240, 190, 0)');
+    g.addColorStop(0.5, rgbaStr(CHAMPAGNE_RGB, 0.34 + 0.4 * exp));
+    g.addColorStop(1, 'rgba(255, 240, 190, 0)');
+    c.save();
+    c.beginPath();
+    c.rect(rx, ry, rw, rh);
+    c.clip();
+    c.fillStyle = g;
+    c.fillRect(rx, ry, rw, rh);
+    c.restore();
+    glowAt(c, rx + rw / 2, ry + rh / 2, rw * 0.6, GOLD_RGB, 0.025 + 0.07 * exp, 0.3);
+  }
 }
 
-function phaseWashColor(themeId: OrbThemeId, weights: PhaseWeights): Rgb {
-  const warm = WARM_THEMES.has(themeId);
-  const inhale: Rgb = warm ? [255, 206, 118] : [0, 230, 255];
-  const hold: Rgb = GOLD_RGB;
-  const exhale: Rgb = themeId === 'emergency-cooling' ? [56, 189, 248] : [16, 185, 129];
-  const rest: Rgb = [167, 139, 250];
-  const idle: Rgb = warm ? [212, 175, 55] : [0, 200, 230];
-  const total = weights.inhale + weights.hold + weights.exhale + weights.rest + weights.idle || 1;
-  const mix = (i: number) =>
-    (inhale[i] * weights.inhale +
-      hold[i] * weights.hold +
-      exhale[i] * weights.exhale +
-      rest[i] * weights.rest +
-      idle[i] * weights.idle) /
-    total;
-  return [mix(0), mix(1), mix(2)];
+/* ----------------------------------------------------------- smart-working-reset */
+const STARS: Array<[number, number, number, number]> = (() => {
+  const out: Array<[number, number, number, number]> = [];
+  for (let i = 0; i < 46; i += 1) {
+    const x = 64 + ((i * 97 + 31) % 580);
+    const y = 8 + ((i * 53 + 17) % 170);
+    if ((x > 247 && x < 270) || (x > 452 && x < 476)) continue;
+    out.push([x, y, (i * 2.37) % 6.28, i % 5 === 0 ? 1.5 : 0.9]);
+  }
+  return out;
+})();
+
+function fxSmartWorking(fx: Fx): void {
+  const { c, t, exp, layers } = fx;
+  if (layers.patch) {
+    c.globalCompositeOperation = 'source-over';
+    c.drawImage(layers.patch, 0, 0);
+  }
+  c.globalCompositeOperation = 'screen';
+
+  // twinkling stars
+  for (const [x, y, ph, sz] of STARS) {
+    const tw = 0.5 + 0.5 * Math.sin(t * 1.4 + ph);
+    c.fillStyle = `rgba(215, 232, 255, ${(0.12 + 0.55 * tw * tw).toFixed(3)})`;
+    c.fillRect(x, y, sz, sz);
+  }
+
+  // wave across the sky
+  c.globalCompositeOperation = 'lighter';
+  const env = (x: number) => smoothstep(226, 270, x) * smoothstep(504, 450, x);
+  const k = 0.55 + 0.9 * exp;
+  const w1 = (x: number) => 116 + 15 * k * env(x) * Math.sin(((x - 226) / 280) * Math.PI * 2 * 2.1 + t * 0.9) - 6 * (1 - env(x));
+  strokeWave(c, 226, 504, w1, 3);
+  c.lineJoin = 'round';
+  c.lineWidth = 9;
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.06 + 0.07 * exp);
+  c.stroke();
+  c.lineWidth = 3.4;
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.24 + 0.14 * exp);
+  c.stroke();
+  c.lineWidth = 1.5;
+  c.strokeStyle = 'rgba(210, 250, 255, 0.95)';
+  c.stroke();
+  const w2 = (x: number) => 146 + 6.5 * k * smoothstep(290, 320, x) * smoothstep(440, 410, x) * Math.sin(((x - 290) / 150) * Math.PI * 2 * 1.4 - t * 0.7 + 1);
+  strokeWave(c, 290, 440, w2, 3);
+  c.lineWidth = 3;
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.05 + 0.04 * exp);
+  c.stroke();
+  c.lineWidth = 1.1;
+  c.strokeStyle = rgbaStr([160, 225, 245], 0.35 + 0.15 * exp);
+  c.stroke();
+
+  c.globalCompositeOperation = 'screen';
+  glowAt(c, 365, 112, 150, CYAN_RGB, 0.025 + 0.06 * exp, 0.4);
+  // monitor glow breathes
+  const mg = c.createLinearGradient(0, 158, 0, 245);
+  mg.addColorStop(0, `rgba(120, 175, 255, ${(0.05 + 0.2 * exp).toFixed(3)})`);
+  mg.addColorStop(1, `rgba(120, 175, 255, ${(0.02 + 0.07 * exp).toFixed(3)})`);
+  c.fillStyle = mg;
+  c.fillRect(283, 158, 154, 86);
+  glowAt(c, 360, 250, 150, [120, 175, 255], 0.03 + 0.1 * exp, 0.35);
+  // warm desk lamp
+  glowAt(c, 205, 186, 60, [255, 205, 130], 0.04 + 0.08 * exp, 0.7);
 }
 
-function drawPremiumLayers(
+function drawScene(themeId: OrbThemeId, fx: Fx): void {
+  switch (themeId) {
+    case 'morning-boot':
+      fxMorningBoot(fx);
+      break;
+    case 'pre-meeting-buffer':
+      fxPreMeeting(fx);
+      break;
+    case 'emergency-cooling':
+      fxEmergency(fx);
+      break;
+    case 'incremental-peace':
+      fxPeace(fx);
+      break;
+    case 'smart-working-reset':
+      fxSmartWorking(fx);
+      break;
+  }
+  fx.c.globalCompositeOperation = 'source-over';
+  fx.c.globalAlpha = 1;
+}
+
+function drawMotes(
   ctx: CanvasRenderingContext2D,
-  canvas: HTMLCanvasElement,
-  layers: Layers,
   motes: Mote[],
-  sim: SimState,
-  themeId: OrbThemeId,
+  time: number,
   w: number,
   h: number,
   exp: number,
   dt: number,
   motionScale: number,
 ): void {
-  const minDim = Math.min(w, h);
-
-  // Cover image as a soft dimmed light layer
-  if (layers.backdrop) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.globalAlpha = 0.26;
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(layers.backdrop, 0, 0, w, h);
-    ctx.restore();
-  }
-
-  // Phase colour wash: cyan/champagne on inhale, gold on hold, emerald on exhale
-  const wash = phaseWashColor(themeId, sim.weights);
-  const washGrad = ctx.createRadialGradient(w / 2, h * 0.46, minDim * 0.04, w / 2, h * 0.46, minDim * (0.46 + 0.3 * exp));
-  washGrad.addColorStop(0, rgbaStr(wash, 0.2 + 0.16 * exp));
-  washGrad.addColorStop(0.6, rgbaStr(wash, 0.06 + 0.05 * exp));
-  washGrad.addColorStop(1, rgbaStr(wash, 0));
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  ctx.fillStyle = washGrad;
-  ctx.fillRect(0, 0, w, h);
-  ctx.restore();
-
-  // Bloom: two cascaded downscales of the frame, drawn back additively (cheap gaussian-like glow)
-  const a = layers.bloomA;
-  const b = layers.bloomB;
-  const ac = a.getContext('2d');
-  const bc = b.getContext('2d');
-  if (ac && bc) {
-    ac.setTransform(1, 0, 0, 1, 0, 0);
-    ac.globalCompositeOperation = 'copy';
-    ac.drawImage(canvas, 0, 0, a.width, a.height);
-    bc.setTransform(1, 0, 0, 1, 0, 0);
-    bc.globalCompositeOperation = 'copy';
-    bc.drawImage(a, 0, 0, b.width, b.height);
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
-    ctx.imageSmoothingEnabled = true;
-    ctx.globalAlpha = 0.3 + 0.22 * exp;
-    ctx.drawImage(a, 0, 0, w, h);
-    ctx.globalAlpha = 0.34 + 0.2 * exp;
-    ctx.drawImage(b, 0, 0, w, h);
-    ctx.restore();
-  }
-
-  // Gold motes: slow dust catching the light, lifting faster while the lungs fill
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
   const lift = (0.35 + 0.9 * exp) * motionScale;
   for (const m of motes) {
     m.y -= m.speed * dt * lift;
-    if (m.y < -0.03) {
-      m.y = 1.03;
-    }
-    const px = (m.x + Math.sin(sim.time * 0.35 + m.phase) * m.drift) * w;
+    if (m.y < -0.03) m.y = 1.03;
+    const px = (m.x + Math.sin(time * 0.35 + m.phase) * m.drift) * w;
     const py = m.y * h;
-    const tw = 0.45 + 0.55 * Math.sin(sim.time * 1.3 + m.phase * 2);
-    const alpha = (0.18 + 0.4 * tw) * (0.7 + 0.5 * exp);
-    if (m.size > 1.8) {
-      ctx.fillStyle = rgbaStr(CHAMPAGNE_RGB, alpha * 0.22);
-      ctx.beginPath();
-      ctx.arc(px, py, m.size * 3.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    const tw = 0.45 + 0.55 * Math.sin(time * 1.3 + m.phase * 2);
+    const alpha = (0.14 + 0.32 * tw) * (0.7 + 0.5 * exp);
     ctx.fillStyle = rgbaStr(CHAMPAGNE_RGB, alpha);
     ctx.beginPath();
     ctx.arc(px, py, m.size, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
+}
 
-  // Cached vignette + gold frame
-  ctx.drawImage(layers.overlay, 0, 0, w, h);
+let measureCtx: CanvasRenderingContext2D | null | undefined;
+
+/** Largest font (<= 9.5px) at which the phase word fits the chord of the progress ring at its height. */
+function fitPhaseLabel(label: string, diameter: number): { size: number; spacing: number } {
+  // ring radius in px (svg inset 4 + radius 44% of the rest), minus stroke and a 3px margin
+  const inner = (diameter - 6 - 8) * 0.44 - 1.1 - 3;
+  const labelTop = 17 + 5.5; // distance from the centre to the top corners of the word
+  const half = Math.sqrt(Math.max(1, inner * inner - labelTop * labelTop));
+  const avail = half * 2;
+  let size = 9.5;
+  if (typeof document === 'undefined') return { size, spacing: 1 };
+  if (measureCtx === undefined) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return { size: 8, spacing: 1 };
+  const fam = getComputedStyle(document.documentElement).getPropertyValue('--font-display').trim() || 'sans-serif';
+  measureCtx.font = `600 100px ${fam}`;
+  const per100 = measureCtx.measureText(label).width / 100; // width per px of font size
+  const widthAt = (fs: number) => per100 * fs + label.length * 0.12 * fs;
+  while (size > 6 && widthAt(size) > avail) size -= 0.25;
+  return { size, spacing: 0.12 * size };
 }
 
 export function BreathingOrb({
@@ -2207,16 +1054,13 @@ export function BreathingOrb({
         return layers;
       }
       const cover = coverRef.current;
-      const backdrop =
-        coverReady && cover && cover.id === themeId ? buildBackdrop(cover.img, w, h) : null;
-      const bw = Math.max(8, Math.round((w * dpr) / 4));
-      const bh = Math.max(8, Math.round((h * dpr) / 4));
+      const patch = coverReady && cover && cover.id === themeId ? buildPatch(cover.img, themeId) : null;
       layers = {
         key,
         overlay: buildOverlay(w, h, dpr),
-        backdrop,
-        bloomA: makeCanvas(bw, bh),
-        bloomB: makeCanvas(Math.max(4, Math.round(bw / 4)), Math.max(4, Math.round(bh / 4))),
+        patch,
+        puffWarm: layers?.puffWarm ?? buildPuff([236, 230, 220]),
+        puffCyan: layers?.puffCyan ?? buildPuff([70, 215, 240]),
       };
       return layers;
     };
@@ -2235,7 +1079,7 @@ export function BreathingOrb({
 
       const dt = Math.max(0.001, Math.min(0.1, (now - lastNow) / 1000));
       lastNow = now;
-      sim.time += dt;
+      sim.time += reducedMotion ? dt * 0.25 : dt;
 
       const {
         pattern: curPattern,
@@ -2246,22 +1090,6 @@ export function BreathingOrb({
 
       const breath = computeBreathState(curPattern, curElapsed);
       const isPausedMidway = !isRunning && curElapsed > 0.05;
-      const activeMode: keyof PhaseWeights = isRunning ? breath.key : 'idle';
-
-      // Smooth phase weight blending for atmospheric color transitions
-      const blendRate = 1 - Math.exp(-dt * 4.2);
-      const targetWeights: PhaseWeights = {
-        inhale: activeMode === 'inhale' ? 1 : 0,
-        hold: activeMode === 'hold' ? 1 : 0,
-        exhale: activeMode === 'exhale' ? 1 : 0,
-        rest: activeMode === 'rest' ? 1 : 0,
-        idle: activeMode === 'idle' ? 1 : 0,
-      };
-      sim.weights.inhale += (targetWeights.inhale - sim.weights.inhale) * blendRate;
-      sim.weights.hold += (targetWeights.hold - sim.weights.hold) * blendRate;
-      sim.weights.exhale += (targetWeights.exhale - sim.weights.exhale) * blendRate;
-      sim.weights.rest += (targetWeights.rest - sim.weights.rest) * blendRate;
-      sim.weights.idle += (targetWeights.idle - sim.weights.idle) * blendRate;
 
       // Direct clock-locked expansion (sinusoidal ease from computeBreathState),
       // jumpOffset decays only on start/pause/pattern transitions.
@@ -2286,15 +1114,14 @@ export function BreathingOrb({
       sim.renderedExpansion = clamp01(directTarget + sim.jumpOffset);
 
       // Emergency-cooling thermal curve synced to breath phase & exhale progress
-      const sessionCooldown = isRunning ? 1 - 0.16 * smoothstep(0, 90, curElapsed) : 1;
       let targetHeat = 0.74;
       if (isRunning) {
         if (breath.key === 'inhale') {
-          targetHeat = (0.42 + 0.46 * easeSinusoidal(breath.phaseProgress)) * sessionCooldown;
+          targetHeat = 0.42 + 0.46 * easeSinusoidal(breath.phaseProgress);
         } else if (breath.key === 'hold') {
-          targetHeat = (0.88 + 0.05 * Math.sin(sim.time * 2.6)) * sessionCooldown;
+          targetHeat = 0.88 + 0.05 * Math.sin(sim.time * 2.6);
         } else if (breath.key === 'exhale') {
-          targetHeat = (0.88 - 0.82 * easeSinusoidal(breath.phaseProgress)) * sessionCooldown;
+          targetHeat = 0.88 - 0.82 * easeSinusoidal(breath.phaseProgress);
         } else {
           targetHeat = 0.06;
         }
@@ -2303,45 +1130,46 @@ export function BreathingOrb({
           ? (breath.key === 'exhale' ? 0.88 - 0.82 * breath.phaseProgress : 0.48)
           : 0.72 + 0.14 * Math.sin(sim.time * 1.4);
       }
-
       if (Math.abs(targetHeat - sim.thermalHeat) > 0.25) {
         sim.thermalJumpOffset = sim.thermalHeat - targetHeat;
       }
       sim.thermalJumpOffset *= Math.exp(-dt * 7.5);
       sim.thermalHeat = clamp01(targetHeat + sim.thermalJumpOffset);
 
-      const motionScale = reducedMotion ? 0.28 : 1;
       const { width: w, height: h } = dimsRef.current;
       const dpr = dprRef.current;
       if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
         return; // backing store not updated yet
       }
       const L = ensureLayers(w, h, dpr, themeId);
+      // reduced motion: static photo with a gentle slow glow instead of the full breath swing
+      const exp = reducedMotion ? 0.5 + 0.12 * Math.sin(sim.time * 0.6) : sim.renderedExpansion;
+      const heat = reducedMotion ? 0.55 + 0.1 * Math.sin(sim.time * 0.6) : sim.thermalHeat;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
-      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = '#070D17';
+      ctx.fillRect(0, 0, w, h);
 
-      switch (themeId) {
-        case 'morning-boot':
-          drawMorningBootScene(ctx, w, h, sim, sim.renderedExpansion, dt, motionScale);
-          break;
-        case 'pre-meeting-buffer':
-          drawAcousticWavesScene(ctx, w, h, sim, sim.renderedExpansion, isRunning, curElapsed, dt, motionScale);
-          break;
-        case 'emergency-cooling':
-          drawCoolingProcessorScene(ctx, w, h, sim, sim.renderedExpansion, sim.thermalHeat, dt, motionScale);
-          break;
-        case 'incremental-peace':
-          drawOrganicLotusScene(ctx, w, h, sim, sim.renderedExpansion, dt, motionScale);
-          break;
-        case 'smart-working-reset':
-          drawSpaceEnergySphereScene(ctx, w, h, sim, sim.renderedExpansion, dt, motionScale);
-          break;
+      const cover = coverRef.current;
+      if (cover && cover.id === themeId && cover.img.complete && cover.img.naturalWidth > 0) {
+        // object-fit: cover around a per-scene focal point, with a Ken Burns breath (1.00 -> 1.06)
+        const focal = FOCAL[themeId];
+        const zoom = reducedMotion ? 1.02 : 1 + 0.06 * exp;
+        const s = Math.max(w / IW, h / IH) * zoom;
+        const ox = Math.min(0, Math.max(w - IW * s, w / 2 - focal.x * IW * s));
+        const oy = Math.min(0, Math.max(h - IH * s, h / 2 - focal.y * IH * s));
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
+        ctx.drawImage(cover.img, 0, 0, IW, IH);
+        drawScene(themeId, { c: ctx, t: sim.time, exp, heat, layers: L });
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
 
-      drawPremiumLayers(ctx, canvas, L, motes, sim, themeId, w, h, sim.renderedExpansion, dt, motionScale);
+      drawMotes(ctx, motes, sim.time, w, h, exp, dt, reducedMotion ? 0.28 : 1);
+      ctx.drawImage(L.overlay, 0, 0, w, h);
     };
 
     const start = () => {
@@ -2404,8 +1232,9 @@ export function BreathingOrb({
 
   // Before the first start the button sits exactly on the stage centre (50% / 50%);
   // once breathing it drops low so the scene is unobstructed.
-  const buttonTop = running || isStarted ? '81%' : '50%';
-  const buttonDiameter = running ? 92 : 104;
+  const buttonDiameter = running ? 116 : 104;
+  const buttonTop = running || isStarted ? `calc(100% - ${Math.round(buttonDiameter / 2) + 16}px)` : '50%';
+  const labelFont = fitPhaseLabel(state.label, buttonDiameter);
   const goldRing = 3;
 
   return (
@@ -2529,15 +1358,19 @@ export function BreathingOrb({
               <>
                 <span
                   style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: 'calc(50% - 17px)',
+                    transform: 'translate(-50%, -50%)',
+                    whiteSpace: 'nowrap',
                     fontFamily: 'var(--font-display)',
-                    fontSize: '0.5rem',
+                    fontSize: `${labelFont.size}px`,
                     fontWeight: 600,
-                    letterSpacing: '0.2em',
+                    letterSpacing: `${labelFont.spacing}px`,
                     textTransform: 'uppercase',
                     color: accent.labelColor,
-                    lineHeight: 1.15,
-                    paddingLeft: '0.2em',
-                    marginTop: 4,
+                    lineHeight: 1,
+                    paddingLeft: `${labelFont.spacing}px`,
                     textShadow: `0 0 8px ${accent.glow}`,
                     transition: 'color 0.6s ease',
                   }}
@@ -2547,23 +1380,27 @@ export function BreathingOrb({
                 <span
                   className="mono"
                   style={{
-                    fontSize: '1.6rem',
+                    position: 'absolute',
+                    left: '50%',
+                    top: 'calc(50% + 7px)',
+                    transform: 'translate(-50%, -50%)',
+                    fontSize: '1.7rem',
                     fontWeight: 300,
-                    lineHeight: 1.0,
+                    lineHeight: 1,
                     fontVariantNumeric: 'tabular-nums',
                     color: '#FFFFFF',
-                    marginTop: 1,
                   }}
                 >
                   {state.remainingSec}
                 </span>
                 <span
                   style={{
+                    position: 'absolute',
+                    left: '50%',
+                    top: 'calc(50% + 29px)',
+                    transform: 'translate(-50%, -50%)',
                     display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
                     color: 'rgba(246, 226, 156, 0.72)',
-                    marginTop: 2,
                   }}
                 >
                   <Pause size={11} strokeWidth={2.2} aria-hidden="true" />
