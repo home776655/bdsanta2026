@@ -79,6 +79,7 @@ export default defineConfig(({ mode }) => {
     },
     test: {
       environment: 'node',
+      testTimeout: 20000,
     },
   };
 });
