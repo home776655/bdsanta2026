@@ -124,6 +124,15 @@
 }
 
 /* ---- Zen session player (one screen) ---- */
+/* Desktop: the session has only a min-height, so a percentage height inside the stage resolved to 0
+   (blank canvas). Give the stage a definite size and a sensible, centred max width. */
+.zen-session > .zen-stage { height: clamp(340px, calc(100dvh - 380px), 600px); flex: 0 0 auto; }
+.zen-stage .orb-wrap { height: 100%; }
+.zen-stage .orb-stage-fill { width: min(100%, 640px) !important; }
+@media (max-width: 640px) {
+  .zen-session > .zen-stage { height: auto; }
+  .zen-stage .orb-stage-fill { width: min(100%, 420px) !important; }
+}
 @media (max-width: 640px) {
   .zen-session {
     height: calc(100dvh - var(--chrome-h)) !important;

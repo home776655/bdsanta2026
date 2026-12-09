@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
 import type { BreathPattern } from '../types';
+import { PHASE_LABEL, computeBreathSignal, type BreathPhase } from '../zen/breathSignal';
 
 export interface BreathingOrbProps {
   pattern: BreathPattern;
@@ -19,20 +20,15 @@ type OrbThemeId =
   | 'incremental-peace'
   | 'smart-working-reset';
 
-type PhaseKey = 'inhale' | 'hold' | 'exhale' | 'rest';
-
-type PhaseMeta = {
-  key: PhaseKey;
-  label: 'INSPIRA' | 'TRATTIENI' | 'ESPIRA' | 'PAUSA';
-  duration: number;
-};
+type PhaseKey = BreathPhase;
 
 type BreathState = {
   key: PhaseKey;
-  label: PhaseMeta['label'];
+  label: (typeof PHASE_LABEL)[BreathPhase];
   remainingSec: number;
   phaseProgress: number;
   expansion: number;
+  flow: number;
 };
 
 type Rgb = readonly [number, number, number];
@@ -46,8 +42,7 @@ type SimState = {
   time: number;
   renderedExpansion: number;
   jumpOffset: number;
-  thermalHeat: number;
-  thermalJumpOffset: number;
+  tex: number;
   wasRunning: boolean;
   lastPatternSig: string;
 };
@@ -69,10 +64,6 @@ function clamp01(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
-function easeSinusoidal(p: number): number {
-  return 0.5 - 0.5 * Math.cos(Math.PI * clamp01(p));
-}
-
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = clamp01((x - edge0) / (edge1 - edge0));
   return t * t * (3 - 2 * t);
@@ -90,67 +81,16 @@ function patternSignature(p: BreathPattern): string {
   return `${p.inhaleSec}:${p.holdSec}:${p.exhaleSec}:${p.restSec}`;
 }
 
-/**
- * Pure deterministic mapping from elapsedSec + BreathPattern -> phase, remainingSec, expansion.
- * Used identically for both Canvas 2D motion and the HTML countdown display.
- */
+/** Breath state for the HTML countdown / ring; the level and flow come from src/zen/breathSignal.ts. */
 function computeBreathState(pattern: BreathPattern, elapsedSec: number): BreathState {
-  const rawPhases: PhaseMeta[] = [
-    { key: 'inhale', label: 'INSPIRA', duration: Math.max(0, pattern.inhaleSec) },
-    { key: 'hold', label: 'TRATTIENI', duration: Math.max(0, pattern.holdSec) },
-    { key: 'exhale', label: 'ESPIRA', duration: Math.max(0, pattern.exhaleSec) },
-    { key: 'rest', label: 'PAUSA', duration: Math.max(0, pattern.restSec) },
-  ];
-
-  const phases = rawPhases.filter((p) => p.duration > 0);
-  if (phases.length === 0) {
-    return {
-      key: 'inhale',
-      label: 'INSPIRA',
-      remainingSec: 4,
-      phaseProgress: 0,
-      expansion: 0,
-    };
-  }
-
-  const totalCycle = phases.reduce((acc, item) => acc + item.duration, 0);
-  const safeElapsed = Number.isFinite(elapsedSec) ? Math.max(0, elapsedSec) : 0;
-  const posInCycle = safeElapsed % totalCycle;
-
-  let cursor = 0;
-  let current = phases[phases.length - 1];
-  let elapsedInPhase = 0;
-
-  for (let i = 0; i < phases.length; i += 1) {
-    const phase = phases[i];
-    if (posInCycle < cursor + phase.duration - 1e-9 || i === phases.length - 1) {
-      current = phase;
-      elapsedInPhase = Math.max(0, posInCycle - cursor);
-      break;
-    }
-    cursor += phase.duration;
-  }
-
-  const phaseProgress = clamp01(elapsedInPhase / current.duration);
-  const remainingSec = Math.max(1, Math.ceil(current.duration - elapsedInPhase));
-
-  let expansion = 0;
-  if (current.key === 'inhale') {
-    expansion = easeSinusoidal(phaseProgress);
-  } else if (current.key === 'hold') {
-    expansion = 1;
-  } else if (current.key === 'exhale') {
-    expansion = 1 - easeSinusoidal(phaseProgress);
-  } else {
-    expansion = 0;
-  }
-
+  const sig = computeBreathSignal(pattern, elapsedSec);
   return {
-    key: current.key,
-    label: current.label,
-    remainingSec,
-    phaseProgress,
-    expansion,
+    key: sig.phase,
+    label: PHASE_LABEL[sig.phase],
+    remainingSec: sig.remainingSec,
+    phaseProgress: sig.phaseProgress,
+    expansion: sig.level,
+    flow: sig.flow,
   };
 }
 function createInitialSimState(): SimState {
@@ -158,8 +98,7 @@ function createInitialSimState(): SimState {
     time: 0,
     renderedExpansion: 0.24,
     jumpOffset: 0,
-    thermalHeat: 0.72,
-    thermalJumpOffset: 0,
+    tex: 0,
     wasRunning: false,
     lastPatternSig: '',
   };
@@ -221,25 +160,14 @@ function getButtonAccent(
     }
   }
 
+  // Same colour per phase in every scene: cyan inhale, gold hold, emerald exhale, violet rest
   switch (phaseKey) {
     case 'inhale':
       return {
-        border:
-          themeId === 'incremental-peace' || themeId === 'morning-boot'
-            ? 'rgba(246, 226, 156, 0.72)'
-            : 'rgba(0, 230, 255, 0.72)',
-        glow:
-          themeId === 'emergency-cooling'
-            ? 'rgba(249, 115, 22, 0.34)'
-            : 'rgba(0, 230, 255, 0.32)',
-        labelColor:
-          themeId === 'morning-boot' || themeId === 'incremental-peace'
-            ? '#FEF3C7'
-            : '#CFFAFE',
-        ringColor:
-          themeId === 'morning-boot' || themeId === 'incremental-peace'
-            ? '#F6E29C'
-            : '#00E6FF',
+        border: 'rgba(0, 230, 255, 0.72)',
+        glow: 'rgba(0, 230, 255, 0.32)',
+        labelColor: '#CFFAFE',
+        ringColor: '#00E6FF',
         playColor: '#E2E8F0',
       };
     case 'hold':
@@ -252,31 +180,22 @@ function getButtonAccent(
       };
     case 'exhale':
       return {
-        border:
-          themeId === 'emergency-cooling'
-            ? 'rgba(56, 189, 248, 0.74)'
-            : 'rgba(110, 231, 183, 0.68)',
-        glow:
-          themeId === 'emergency-cooling'
-            ? 'rgba(0, 230, 255, 0.32)'
-            : 'rgba(16, 185, 129, 0.28)',
-        labelColor:
-          themeId === 'emergency-cooling' ? '#BAE6FD' : '#D1FAE5',
-        ringColor:
-          themeId === 'emergency-cooling' ? '#38BDF8' : '#6EE7B7',
+        border: 'rgba(110, 231, 183, 0.68)',
+        glow: 'rgba(16, 185, 129, 0.28)',
+        labelColor: '#D1FAE5',
+        ringColor: '#6EE7B7',
         playColor: '#E2E8F0',
       };
     case 'rest':
       return {
-        border: 'rgba(148, 186, 216, 0.46)',
-        glow: 'rgba(59, 130, 246, 0.2)',
-        labelColor: '#CBD5E1',
-        ringColor: '#94A3B8',
-        playColor: '#CBD5E1',
+        border: 'rgba(167, 139, 250, 0.6)',
+        glow: 'rgba(139, 92, 246, 0.3)',
+        labelColor: '#DDD6FE',
+        ringColor: '#A78BFA',
+        playColor: '#DDD6FE',
       };
   }
 }
-
 
 /* ============================================================================
  * Cover-photo scenes: each session animates ITS cover image (public/assets/zen/<id>.jpg).
@@ -330,9 +249,16 @@ type Layers = {
 
 type Fx = {
   c: CanvasRenderingContext2D;
+  /** Texture clock: advances only with |flow|, so HOLD and REST are almost still. */
   t: number;
-  exp: number;
-  heat: number;
+  /** Breath level b (0..1): drives light, alpha, colour. */
+  b: number;
+  /** Shape level: = b, or a fixed mid value with reduced motion (no geometry swing). */
+  g: number;
+  /** Signed flow in [-1, 1]: + inhale, - exhale, 0 on hold / rest. */
+  flow: number;
+  /** 0 with reduced motion (no travelling elements), else 1. */
+  motion: number;
   layers: Layers;
 };
 
@@ -532,7 +458,7 @@ function puffStream(
   sprite: HTMLCanvasElement,
   curve: [number, number, number, number, number, number],
   count: number,
-  speed: number,
+  travel: number,
   size0: number,
   size1: number,
   alpha: number,
@@ -542,7 +468,7 @@ function puffStream(
   const { c, t } = fx;
   const [x0, y0, x1, y1, x2, y2] = curve;
   for (let i = 0; i < count; i += 1) {
-    const p = frac(t * speed + i / count + seed * 0.137);
+    const p = frac(travel + i / count + seed * 0.137);
     const q = 1 - p;
     let x = q * q * x0 + 2 * q * p * x1 + p * p * x2;
     let y = q * q * y0 + 2 * q * p * y1 + p * p * y2;
@@ -572,20 +498,26 @@ function strokeWave(
   }
 }
 
+/* All scene effects are driven by the breath signal: b (level), flow (signed velocity), t (clock
+ * advanced by |flow|). Nothing runs on free time, so HOLD and REST look suspended. */
+const mix = (a: number, b: number, k: number) => a + (b - a) * k;
+const mixRgb = (a: Rgb, b: Rgb, k: number): Rgb => [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)];
+
 /* ---------------------------------------------------------------- morning-boot */
 function fxMorningBoot(fx: Fx): void {
-  const { c, t, exp, layers } = fx;
+  const { c, t, b, g, layers, motion } = fx;
   c.globalCompositeOperation = 'screen';
 
-  // Dawn light through the window warms with the inhale
-  glowAt(c, 580, 80, 190, [255, 186, 112], 0.05 + 0.2 * exp, 0.85);
-  glowAt(c, 600, 160, 120, [255, 214, 160], 0.03 + 0.1 * exp, 0.7);
-  // lamp-like glow on the table around the cup
-  glowAt(c, 250, 250, 90, [255, 170, 90], 0.03 + 0.07 * exp, 0.4);
+  // Dawn light warms with the inhale and cools on the exhale (cool blue-grey -> amber)
+  const dawn = mixRgb([150, 175, 220], [255, 186, 112], b);
+  glowAt(c, 580, 80, 190, dawn, 0.03 + 0.22 * b, 0.85);
+  glowAt(c, 600, 160, 120, mixRgb([170, 190, 230], [255, 214, 160], b), 0.02 + 0.11 * b, 0.7);
+  glowAt(c, 250, 250, 90, [255, 170, 90], 0.02 + 0.08 * b, 0.4);
 
-  // Steam wisps rising from the cup
-  puffStream(fx, layers.puffWarm, [252, 244, 236, 150, 264, 36], 22, 0.075 + 0.04 * exp, 7, 30, 0.16 + 0.1 * exp, 26, 1);
-  puffStream(fx, layers.puffWarm, [246, 244, 262, 170, 244, 70], 14, 0.06 + 0.03 * exp, 5, 20, 0.1 + 0.08 * exp, 18, 2);
+  // Steam rises and thickens on the inhale, hovers on hold, drifts away and thins on the exhale
+  const thick = 0.12 + 0.88 * b;
+  puffStream(fx, layers.puffWarm, [252, 244, 236, 150, 264, 36], 22, t * 0.09 * motion, 7 + 3 * b, 30, 0.04 + 0.26 * thick, 26, 1);
+  puffStream(fx, layers.puffWarm, [246, 244, 262, 170, 244, 70], 14, t * 0.07 * motion, 5 + 2 * b, 20, 0.03 + 0.2 * thick, 18, 2);
 
   // Oscilloscope: repaint the glass, redraw the trace live
   const sx = 390;
@@ -616,43 +548,45 @@ function fxMorningBoot(fx: Fx): void {
   }
   c.stroke();
   c.globalCompositeOperation = 'lighter';
-  const amp = 11 + 30 * exp;
-  const wave = (x: number) =>
-    227 - amp * Math.sin(((x - 412) / 65) * Math.PI * 2 + t * 1.1 + 1.57) * (1 + 0.08 * Math.sin(t * 2.3 + x * 0.05));
-  const glowA = 0.12 + 0.2 * exp;
-  c.strokeStyle = rgbaStr(CYAN_RGB, glowA);
+  // amplitude: almost flat at rest, full at the top of the breath, damped back down on the exhale
+  const amp = 1.2 + 40 * Math.pow(g, 1.3);
+  const wave = (x: number) => 227 - amp * Math.sin(((x - 412) / 65) * Math.PI * 2 + t * 2.2 + 1.57);
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.05 + 0.25 * b);
   c.lineWidth = 7;
   c.lineJoin = 'round';
   strokeWave(c, 395, 527, wave, 2);
   c.stroke();
-  c.strokeStyle = rgbaStr(CYAN_RGB, 0.3 + 0.25 * exp);
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.22 + 0.33 * b);
   c.lineWidth = 3.4;
   c.stroke();
-  c.strokeStyle = 'rgba(190, 252, 255, 0.95)';
+  c.strokeStyle = `rgba(190, 252, 255, ${(0.55 + 0.4 * b).toFixed(3)})`;
   c.lineWidth = 1.5;
   c.stroke();
   c.restore();
 
   c.globalCompositeOperation = 'screen';
-  glowAt(c, 460, 228, 120, CYAN_RGB, 0.04 + 0.11 * exp, 0.7);
+  glowAt(c, 460, 228, 120, CYAN_RGB, 0.02 + 0.14 * b, 0.7);
 }
 
 /* ------------------------------------------------------------ pre-meeting-buffer */
 function fxPreMeeting(fx: Fx): void {
-  const { c, t, exp } = fx;
+  const { c, t, b, g } = fx;
   c.globalCompositeOperation = 'screen';
   const cx = 493;
   const cy = 324;
 
-  glowAt(c, cx, cy, 120, CYAN_RGB, 0.07 + 0.16 * exp, 0.3);
-  glowAt(c, cx, cy - 22, 26, [255, 226, 150], 0.04 + 0.09 * exp, 1);
+  glowAt(c, cx, cy, 120, CYAN_RGB, 0.05 + 0.2 * b, 0.3);
+  glowAt(c, cx, cy - 22, 26, [255, 226, 150], 0.03 + 0.1 * b, 1);
 
-  // Ripple rings: expand on the inhale, contract and fade on the exhale
+  // Rings leave the duck on the inhale (staggered), sit at max radius on hold, and
+  // contract back into the duck on the exhale; at rest only the base ring is left.
   const bases = [40, 62, 84, 106];
   for (let i = 0; i < bases.length; i += 1) {
-    const wob = 1 + 0.025 * Math.sin(t * 1.6 + i * 1.4);
-    const r = bases[i] * (0.56 + 0.62 * exp) * wob;
-    const a = (0.7 - i * 0.12) * (0.35 + 0.65 * exp);
+    const local = clamp01(g * 1.3 - i * 0.1);
+    const wob = 1 + 0.012 * Math.sin(t * 1.6 + i * 1.4);
+    const r = (i === 0 ? mix(34, 40, g) : mix(bases[0], bases[i], local)) * wob;
+    const a = i === 0 ? 0.5 + 0.3 * b : (0.72 - i * 0.12) * clamp01(b * 1.3 - i * 0.1) ;
+    if (a < 0.004) continue;
     c.save();
     c.translate(cx, cy);
     c.scale(1, 0.235);
@@ -669,69 +603,66 @@ function fxPreMeeting(fx: Fx): void {
     c.restore();
   }
 
-  // Soft glow on the headphones: cups and golden slider
-  glowAt(c, 292, 262, 70, CYAN_RGB, 0.025 + 0.085 * exp, 0.9);
-  glowAt(c, 215, 245, 52, CYAN_RGB, 0.02 + 0.06 * exp, 0.9);
-  glowAt(c, 312, 275, 22, [255, 220, 140], 0.03 + 0.12 * exp * (0.7 + 0.3 * Math.sin(t * 1.3)), 0.8);
+  glowAt(c, 292, 262, 70, CYAN_RGB, 0.02 + 0.09 * b, 0.9);
+  glowAt(c, 215, 245, 52, CYAN_RGB, 0.015 + 0.065 * b, 0.9);
+  glowAt(c, 312, 275, 22, [255, 220, 140], 0.02 + 0.12 * b, 0.8);
 }
 
 /* -------------------------------------------------------------- emergency-cooling */
 function fxEmergency(fx: Fx): void {
-  const { c, t, exp, heat, layers } = fx;
+  const { c, t, b, g, layers, motion } = fx;
+  const heat = 0.06 + 0.84 * b; // the tube heats on the inhale, stays hot on hold, cools on the exhale
   const cold = 1 - heat;
-  // Cooling: dim the tube's own orange before adding the live glow
   c.globalCompositeOperation = 'source-over';
   for (const [gx, gy, gr] of [
     [238, 124, 24],
     [236, 184, 30],
   ] as const) {
-    const g = c.createRadialGradient(gx, gy, 0, gx, gy, gr);
-    g.addColorStop(0, `rgba(6, 12, 20, ${(0.62 * cold).toFixed(3)})`);
-    g.addColorStop(1, 'rgba(6, 12, 20, 0)');
-    c.fillStyle = g;
+    const gr2 = c.createRadialGradient(gx, gy, 0, gx, gy, gr);
+    gr2.addColorStop(0, `rgba(6, 12, 20, ${(0.62 * cold).toFixed(3)})`);
+    gr2.addColorStop(1, 'rgba(6, 12, 20, 0)');
+    c.fillStyle = gr2;
     c.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
   }
   c.globalCompositeOperation = 'screen';
-  const flick = 1 + 0.05 * Math.sin(t * 7.3) + 0.03 * Math.sin(t * 11.1);
+  const flick = 1 + 0.03 * Math.sin(t * 7.3) * Math.abs(fx.flow);
   glowAt(c, 238, 130, 85, ORANGE_RGB, (0.05 + 0.5 * heat) * flick, 1.25);
   glowAt(c, 236, 182, 70, ORANGE_RGB, (0.04 + 0.42 * heat) * flick, 1);
   glowAt(c, 238, 126, 22, [255, 220, 150], 0.7 * heat * heat * flick, 1);
   glowAt(c, 238, 128, 95, COOL_RGB, 0.03 + 0.2 * cold, 1.3);
-  // heated fins
   glowAt(c, 330, 175, 90, [255, 150, 70], 0.02 + 0.1 * heat, 0.6);
 
-  // Cyan smoke flowing: faster and thicker while cooling
-  const flow = 0.045 + 0.03 * (1 - heat);
-  const dens = 0.1 + 0.07 * (1 - heat) + 0.03 * exp;
-  puffStream(fx, layers.puffCyan, [300, 250, 340, 60, 470, 70], 22, flow, 16, 46, dens, 40, 1);
-  puffStream(fx, layers.puffCyan, [340, 290, 560, 190, 650, 262], 22, flow * 0.9, 14, 40, dens, 30, 2);
-  puffStream(fx, layers.puffCyan, [120, 210, 200, 70, 290, 40], 16, flow * 1.1, 14, 38, dens * 0.9, 34, 3);
-  puffStream(fx, layers.puffCyan, [420, 300, 500, 200, 520, 110], 14, flow, 12, 34, dens * 0.8, 26, 4);
+  // Smoke is pulled in toward the tube on the inhale (travel falls with b) and flows
+  // out, away from the heatsink, on the exhale (travel rises as b falls back).
+  const travel = -1.1 * g * motion;
+  const dens = 0.05 + 0.1 * b + 0.05 * cold * (1 - b);
+  puffStream(fx, layers.puffCyan, [300, 250, 340, 60, 470, 70], 22, travel, 16, 46, dens, 40, 1);
+  puffStream(fx, layers.puffCyan, [340, 290, 560, 190, 650, 262], 22, travel * 0.9, 14, 40, dens, 30, 2);
+  puffStream(fx, layers.puffCyan, [120, 210, 200, 70, 290, 40], 16, travel * 1.1, 14, 38, dens * 0.9, 34, 3);
+  puffStream(fx, layers.puffCyan, [420, 300, 500, 200, 520, 110], 14, travel, 12, 34, dens * 0.8, 26, 4);
 
-  // glint on the gold figurine
-  const gl = Math.pow(Math.max(0, Math.sin(t * 1.1)), 6);
-  glowAt(c, 452, 300, 24, [255, 226, 150], 0.05 + 0.3 * gl + 0.05 * exp, 1.2);
+  // glint on the gold figurine follows the breath
+  glowAt(c, 452, 300, 24, [255, 226, 150], 0.04 + 0.25 * b, 1.2);
 }
 
 /* ------------------------------------------------------------ incremental-peace */
 function fxPeace(fx: Fx): void {
-  const { c, t, exp, layers } = fx;
+  const { c, t, b, g, layers } = fx;
   if (layers.patch) {
     c.globalCompositeOperation = 'source-over';
     c.drawImage(layers.patch, 0, 0);
   }
   c.globalCompositeOperation = 'lighter';
-  const A = 38 + 46 * exp;
+  const A = 3 + 82 * g; // grows with the inhale, still at max on hold, flattens on the exhale
   const y0 = 205;
   const lines = 10;
-  // brighter at the lobes, dim across the stones (the cover's own lines stay visible there)
   const fadeGrad = (edge: number, mid: number) => {
-    const g = c.createLinearGradient(158, 0, 562, 0);
-    g.addColorStop(0, rgbaStr([120, 242, 255], edge));
-    g.addColorStop(0.3, rgbaStr([120, 242, 255], mid));
-    g.addColorStop(0.7, rgbaStr([120, 242, 255], mid));
-    g.addColorStop(1, rgbaStr([120, 242, 255], edge));
-    return g;
+    const gr = c.createLinearGradient(158, 0, 562, 0);
+    gr.addColorStop(0, rgbaStr([120, 242, 255], edge));
+    gr.addColorStop(0.3, rgbaStr([120, 242, 255], mid));
+    gr.addColorStop(0.7, rgbaStr([120, 242, 255], mid));
+    gr.addColorStop(1, rgbaStr([120, 242, 255], edge));
+    return gr;
   };
   const amp = (s: number) => {
     const a = Math.abs(s);
@@ -742,44 +673,47 @@ function fxPeace(fx: Fx): void {
     const off = k * 0.2;
     const wave = (x: number) => {
       const s = (x - 360) / 200;
-      return y0 + A * amp(s) * Math.sin(phase(s) + t * 1.0 + off) * (1 - k * 0.035);
+      return y0 + A * amp(s) * Math.sin(phase(s) + t * 2 + off) * (1 - k * 0.035);
     };
     strokeWave(c, 158, 562, wave, 5);
     if (k % 3 === 0) {
       c.lineWidth = 4.2;
-      c.strokeStyle = fadeGrad(0.07 + 0.05 * exp, 0.02);
+      c.strokeStyle = fadeGrad(0.03 + 0.09 * b, 0.01 + 0.02 * b);
       c.stroke();
     }
     c.lineWidth = 0.85;
-    c.strokeStyle = fadeGrad(0.55 + 0.2 * exp, 0.16);
+    c.strokeStyle = fadeGrad(0.3 + 0.45 * b, 0.1 + 0.08 * b);
     c.stroke();
   }
   c.globalCompositeOperation = 'screen';
-  glowAt(c, 165, 205, 60, CYAN_RGB, 0.03 + 0.06 * exp, 1.2);
-  glowAt(c, 555, 205, 60, CYAN_RGB, 0.03 + 0.06 * exp, 1.2);
+  glowAt(c, 165, 205, 60, CYAN_RGB, 0.02 + 0.08 * b, 1.2);
+  glowAt(c, 555, 205, 60, CYAN_RGB, 0.02 + 0.08 * b, 1.2);
 
-  // Gold rings: a glint sweeps across each of them
+  // Gold rings light up one by one, bottom -> top, as b rises; dim top -> bottom as it falls
   const rings: Array<[number, number, number, number]> = [
-    [306, 133, 105, 23],
+    [284, 258, 153, 32], // bottom
     [306, 196, 105, 19],
-    [284, 258, 153, 32],
+    [306, 133, 105, 23], // top
   ];
-  for (let i = 0; i < rings.length; i += 1) {
-    const [rx, ry, rw, rh] = rings[i];
-    const pos = frac(t * 0.16 + i * 0.37);
+  for (let j = 0; j < rings.length; j += 1) {
+    const [rx, ry, rw, rh] = rings[j];
+    const lit = smoothstep(0, 1, clamp01(b * 3 - j));
+    if (lit <= 0.003) continue;
+    const pos = frac(t * 0.22 + j * 0.37);
     const gx = rx - 20 + (rw + 40) * pos;
-    const g = c.createLinearGradient(gx - 18, 0, gx + 18, 0);
-    g.addColorStop(0, 'rgba(255, 240, 190, 0)');
-    g.addColorStop(0.5, rgbaStr(CHAMPAGNE_RGB, 0.34 + 0.4 * exp));
-    g.addColorStop(1, 'rgba(255, 240, 190, 0)');
+    const gg = c.createLinearGradient(gx - 18, 0, gx + 18, 0);
+    gg.addColorStop(0, 'rgba(255, 240, 190, 0)');
+    gg.addColorStop(0.5, rgbaStr(CHAMPAGNE_RGB, 0.15 + 0.6 * lit));
+    gg.addColorStop(1, 'rgba(255, 240, 190, 0)');
     c.save();
     c.beginPath();
     c.rect(rx, ry, rw, rh);
     c.clip();
-    c.fillStyle = g;
+    c.globalAlpha = lit;
+    c.fillStyle = gg;
     c.fillRect(rx, ry, rw, rh);
     c.restore();
-    glowAt(c, rx + rw / 2, ry + rh / 2, rw * 0.6, GOLD_RGB, 0.025 + 0.07 * exp, 0.3);
+    glowAt(c, rx + rw / 2, ry + rh / 2, rw * 0.6, GOLD_RGB, 0.1 * lit, 0.3);
   }
 }
 
@@ -796,56 +730,58 @@ const STARS: Array<[number, number, number, number]> = (() => {
 })();
 
 function fxSmartWorking(fx: Fx): void {
-  const { c, t, exp, layers } = fx;
+  const { c, t, b, g, layers } = fx;
   if (layers.patch) {
     c.globalCompositeOperation = 'source-over';
     c.drawImage(layers.patch, 0, 0);
   }
   c.globalCompositeOperation = 'screen';
 
-  // twinkling stars
+  // stars brighten with the breath (tiny twinkle, scaled by the flow clock)
   for (const [x, y, ph, sz] of STARS) {
     const tw = 0.5 + 0.5 * Math.sin(t * 1.4 + ph);
-    c.fillStyle = `rgba(215, 232, 255, ${(0.12 + 0.55 * tw * tw).toFixed(3)})`;
+    c.fillStyle = `rgba(215, 232, 255, ${(0.05 + 0.6 * b * (0.65 + 0.35 * tw)).toFixed(3)})`;
     c.fillRect(x, y, sz, sz);
   }
 
-  // wave across the sky
+  // sky wave: rises and grows on the inhale, lowers and flattens on the exhale
   c.globalCompositeOperation = 'lighter';
   const env = (x: number) => smoothstep(226, 270, x) * smoothstep(504, 450, x);
-  const k = 0.55 + 0.9 * exp;
-  const w1 = (x: number) => 116 + 15 * k * env(x) * Math.sin(((x - 226) / 280) * Math.PI * 2 * 2.1 + t * 0.9) - 6 * (1 - env(x));
+  const k = 0.1 + 1.35 * g;
+  const lift = 16 * (1 - g);
+  const w1 = (x: number) =>
+    116 + lift + 15 * k * env(x) * Math.sin(((x - 226) / 280) * Math.PI * 2 * 2.1 + t * 1.8) - 6 * (1 - env(x)) * g;
   strokeWave(c, 226, 504, w1, 3);
   c.lineJoin = 'round';
   c.lineWidth = 9;
-  c.strokeStyle = rgbaStr(CYAN_RGB, 0.06 + 0.07 * exp);
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.03 + 0.1 * b);
   c.stroke();
   c.lineWidth = 3.4;
-  c.strokeStyle = rgbaStr(CYAN_RGB, 0.24 + 0.14 * exp);
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.12 + 0.28 * b);
   c.stroke();
   c.lineWidth = 1.5;
-  c.strokeStyle = 'rgba(210, 250, 255, 0.95)';
+  c.strokeStyle = `rgba(210, 250, 255, ${(0.5 + 0.45 * b).toFixed(3)})`;
   c.stroke();
-  const w2 = (x: number) => 146 + 6.5 * k * smoothstep(290, 320, x) * smoothstep(440, 410, x) * Math.sin(((x - 290) / 150) * Math.PI * 2 * 1.4 - t * 0.7 + 1);
+  const w2 = (x: number) =>
+    146 + lift * 0.6 + 6.5 * k * smoothstep(290, 320, x) * smoothstep(440, 410, x) * Math.sin(((x - 290) / 150) * Math.PI * 2 * 1.4 - t * 1.4 + 1);
   strokeWave(c, 290, 440, w2, 3);
   c.lineWidth = 3;
-  c.strokeStyle = rgbaStr(CYAN_RGB, 0.05 + 0.04 * exp);
+  c.strokeStyle = rgbaStr(CYAN_RGB, 0.03 + 0.06 * b);
   c.stroke();
   c.lineWidth = 1.1;
-  c.strokeStyle = rgbaStr([160, 225, 245], 0.35 + 0.15 * exp);
+  c.strokeStyle = rgbaStr([160, 225, 245], 0.2 + 0.3 * b);
   c.stroke();
 
   c.globalCompositeOperation = 'screen';
-  glowAt(c, 365, 112, 150, CYAN_RGB, 0.025 + 0.06 * exp, 0.4);
-  // monitor glow breathes
+  glowAt(c, 365, 112, 150, CYAN_RGB, 0.015 + 0.08 * b, 0.4);
+  // monitor glow follows the breath
   const mg = c.createLinearGradient(0, 158, 0, 245);
-  mg.addColorStop(0, `rgba(120, 175, 255, ${(0.05 + 0.2 * exp).toFixed(3)})`);
-  mg.addColorStop(1, `rgba(120, 175, 255, ${(0.02 + 0.07 * exp).toFixed(3)})`);
+  mg.addColorStop(0, `rgba(120, 175, 255, ${(0.02 + 0.24 * b).toFixed(3)})`);
+  mg.addColorStop(1, `rgba(120, 175, 255, ${(0.01 + 0.09 * b).toFixed(3)})`);
   c.fillStyle = mg;
   c.fillRect(283, 158, 154, 86);
-  glowAt(c, 360, 250, 150, [120, 175, 255], 0.03 + 0.1 * exp, 0.35);
-  // warm desk lamp
-  glowAt(c, 205, 186, 60, [255, 205, 130], 0.04 + 0.08 * exp, 0.7);
+  glowAt(c, 360, 250, 150, [120, 175, 255], 0.02 + 0.12 * b, 0.35);
+  glowAt(c, 205, 186, 60, [255, 205, 130], 0.03 + 0.09 * b, 0.7);
 }
 
 function drawScene(themeId: OrbThemeId, fx: Fx): void {
@@ -878,18 +814,19 @@ function drawMotes(
   h: number,
   exp: number,
   dt: number,
+  flowAbs: number,
   motionScale: number,
 ): void {
   ctx.save();
   ctx.globalCompositeOperation = 'screen';
-  const lift = (0.35 + 0.9 * exp) * motionScale;
+  const lift = (0.02 + 1.3 * flowAbs) * motionScale; // dust only drifts while the breath moves
   for (const m of motes) {
     m.y -= m.speed * dt * lift;
     if (m.y < -0.03) m.y = 1.03;
     const px = (m.x + Math.sin(time * 0.35 + m.phase) * m.drift) * w;
     const py = m.y * h;
     const tw = 0.45 + 0.55 * Math.sin(time * 1.3 + m.phase * 2);
-    const alpha = (0.14 + 0.32 * tw) * (0.7 + 0.5 * exp);
+    const alpha = (0.08 + 0.3 * tw) * (0.35 + 0.8 * exp);
     ctx.fillStyle = rgbaStr(CHAMPAGNE_RGB, alpha);
     ctx.beginPath();
     ctx.arc(px, py, m.size, 0, Math.PI * 2);
@@ -1079,7 +1016,7 @@ export function BreathingOrb({
 
       const dt = Math.max(0.001, Math.min(0.1, (now - lastNow) / 1000));
       lastNow = now;
-      sim.time += reducedMotion ? dt * 0.25 : dt;
+      sim.time += dt;
 
       const {
         pattern: curPattern,
@@ -1113,28 +1050,15 @@ export function BreathingOrb({
       }
       sim.renderedExpansion = clamp01(directTarget + sim.jumpOffset);
 
-      // Emergency-cooling thermal curve synced to breath phase & exhale progress
-      let targetHeat = 0.74;
-      if (isRunning) {
-        if (breath.key === 'inhale') {
-          targetHeat = 0.42 + 0.46 * easeSinusoidal(breath.phaseProgress);
-        } else if (breath.key === 'hold') {
-          targetHeat = 0.88 + 0.05 * Math.sin(sim.time * 2.6);
-        } else if (breath.key === 'exhale') {
-          targetHeat = 0.88 - 0.82 * easeSinusoidal(breath.phaseProgress);
-        } else {
-          targetHeat = 0.06;
-        }
-      } else {
-        targetHeat = isPausedMidway
-          ? (breath.key === 'exhale' ? 0.88 - 0.82 * breath.phaseProgress : 0.48)
-          : 0.72 + 0.14 * Math.sin(sim.time * 1.4);
-      }
-      if (Math.abs(targetHeat - sim.thermalHeat) > 0.25) {
-        sim.thermalJumpOffset = sim.thermalHeat - targetHeat;
-      }
-      sim.thermalJumpOffset *= Math.exp(-dt * 7.5);
-      sim.thermalHeat = clamp01(targetHeat + sim.thermalJumpOffset);
+      // Flow (signed, normalised velocity): from the breath signal while running, 0 when paused
+      // midway; in idle preview it follows the idle wave.
+      const flow = isRunning
+        ? breath.flow
+        : isPausedMidway
+          ? 0
+          : Math.cos(sim.time * 0.72 - Math.PI / 2) * 0.6;
+      // Texture clock advances with |flow| only (tiny floor), so HOLD and REST look still
+      sim.tex += dt * (0.03 + 1.1 * Math.abs(flow)) * (reducedMotion ? 0 : 1);
 
       const { width: w, height: h } = dimsRef.current;
       const dpr = dprRef.current;
@@ -1142,9 +1066,9 @@ export function BreathingOrb({
         return; // backing store not updated yet
       }
       const L = ensureLayers(w, h, dpr, themeId);
-      // reduced motion: static photo with a gentle slow glow instead of the full breath swing
-      const exp = reducedMotion ? 0.5 + 0.12 * Math.sin(sim.time * 0.6) : sim.renderedExpansion;
-      const heat = reducedMotion ? 0.55 + 0.1 * Math.sin(sim.time * 0.6) : sim.thermalHeat;
+      // reduced motion: no geometry swing or travel, only a gentle glow that follows b
+      const exp = sim.renderedExpansion;
+      const shape = reducedMotion ? 0.5 : exp;
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.globalCompositeOperation = 'source-over';
@@ -1156,7 +1080,7 @@ export function BreathingOrb({
       if (cover && cover.id === themeId && cover.img.complete && cover.img.naturalWidth > 0) {
         // object-fit: cover around a per-scene focal point, with a Ken Burns breath (1.00 -> 1.06)
         const focal = FOCAL[themeId];
-        const zoom = reducedMotion ? 1.02 : 1 + 0.06 * exp;
+        const zoom = reducedMotion ? 1.02 : 1 + 0.06 * exp; // in on inhale, steady on hold, out on exhale
         const s = Math.max(w / IW, h / IH) * zoom;
         const ox = Math.min(0, Math.max(w - IW * s, w / 2 - focal.x * IW * s));
         const oy = Math.min(0, Math.max(h - IH * s, h / 2 - focal.y * IH * s));
@@ -1164,11 +1088,11 @@ export function BreathingOrb({
         ctx.imageSmoothingQuality = 'high';
         ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
         ctx.drawImage(cover.img, 0, 0, IW, IH);
-        drawScene(themeId, { c: ctx, t: sim.time, exp, heat, layers: L });
+        drawScene(themeId, { c: ctx, t: sim.tex, b: exp, g: shape, flow, motion: reducedMotion ? 0 : 1, layers: L });
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
 
-      drawMotes(ctx, motes, sim.time, w, h, exp, dt, reducedMotion ? 0.28 : 1);
+      drawMotes(ctx, motes, sim.tex, w, h, exp, dt, Math.abs(flow), reducedMotion ? 0 : 1);
       ctx.drawImage(L.overlay, 0, 0, w, h);
     };
 
@@ -1239,6 +1163,7 @@ export function BreathingOrb({
 
   return (
     <div
+      className="orb-wrap"
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -1250,6 +1175,7 @@ export function BreathingOrb({
     >
       <div
         ref={stageRef}
+        className={fill ? 'orb-stage orb-stage-fill' : 'orb-stage'}
         style={{
           position: 'relative',
           width: 'min(100%, 420px)',
