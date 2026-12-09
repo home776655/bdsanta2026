@@ -1,18 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
+import * as THREE from 'three';
 import {
   ArrowDown,
   ArrowLeft,
+  ArrowRight,
   ArrowUp,
+  ChevronLeft,
+  ChevronRight,
   Crown,
   Maximize2,
   Minimize2,
+  Pause,
   Play,
   RotateCcw,
   Sparkles,
   Trophy,
   Volume2,
   VolumeX,
+  Zap,
 } from 'lucide-react';
 import {
   CEO_BYPASS_BANNER_TEXT,
@@ -22,115 +28,139 @@ import {
   SMORZA_BYPASS_SUBTITLES,
   SMORZA_COLLECTIBLES,
   SMORZA_GAMEOVER_QUOTES,
+  SMORZA_LEVELS,
   SMORZA_OBSTACLE_BLUEPRINTS,
+  getLevelForDistance,
 } from '../data/smorzaData';
 import type {
   CollectibleKind,
   ObstacleBlueprint,
+  ObstacleCategory,
+  SmorzaLevelConfig,
   SmorzaQuoteItem,
 } from '../data/smorzaData';
 import { pickWithoutRecentRepeat } from '../utils/antiRepeat';
 import {
   isGlobalAudioMuted,
   subscribeGlobalAudioMuted,
+  toggleGlobalAudioMuted,
 } from '../utils/audioSettings';
+import { AdaptiveQualityMonitor } from '../utils/adaptiveQuality';
 
 export interface SmorzaUseiViewProps {
   onBack: () => void;
 }
 
-type GamePhase = 'ready' | 'playing' | 'gameover';
+type GamePhase = 'ready' | 'playing' | 'paused' | 'gameover';
+type LaneIndex = -1 | 0 | 1;
 
 interface ObstacleEntity {
   id: number;
   blueprint: ObstacleBlueprint;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  phase: number;
+  lane: LaneIndex;
+  laneX: number;
+  z: number;
+  mesh: THREE.Group;
   smashed: boolean;
 }
 
 interface CollectibleEntity {
   id: number;
   kind: CollectibleKind;
-  x: number;
+  lane: LaneIndex;
+  laneX: number;
   baseY: number;
-  radius: number;
+  z: number;
   phase: number;
+  mesh: THREE.Group;
   collected: boolean;
 }
 
-interface Particle {
-  x: number;
-  y: number;
+interface Particle3D {
+  mesh: THREE.Mesh;
+  active: boolean;
   vx: number;
   vy: number;
-  size: number;
+  vz: number;
+  vRotX: number;
+  vRotY: number;
   life: number;
   maxLife: number;
-  color: string;
-  shape: 'circle' | 'feather' | 'shard' | 'ring';
-  rotation: number;
-  vRot: number;
+  baseScale: number;
 }
 
-interface FloatingText {
-  x: number;
-  y: number;
-  vy: number;
+interface EqPillar {
+  mesh: THREE.Mesh;
+  cap: THREE.Mesh;
+  baseX: number;
+  phase: number;
+  rowOffset: number;
+}
+
+interface FloatingToast {
+  id: number;
   text: string;
   color: string;
-  life: number;
-  maxLife: number;
-  scale: number;
 }
 
-interface BokehLight {
-  x: number;
-  y: number;
-  r: number;
-  speed: number;
-  alpha: number;
-  hue: 'gold' | 'cyan';
+interface LevelBannerState {
+  level: number;
+  name: string;
+  subtitle: string;
+  accent: string;
 }
 
 interface HudSnapshot {
   score: number;
   best: number;
   distance: number;
-  speedMult: number;
+  level: number;
+  levelName: string;
+  levelAccent: string;
+  levelProgress: number;
+  scoreMultiplier: number;
+  combo: number;
   bypassRemaining: number;
-  collectiblesCount: number;
   smashedCount: number;
   isNewBest: boolean;
 }
 
+interface BirdRig {
+  root: THREE.Group;
+  bodyGroup: THREE.Group;
+  leftWing: THREE.Group;
+  rightWing: THREE.Group;
+  leftLeg: THREE.Group;
+  rightLeg: THREE.Group;
+  tailGroup: THREE.Group;
+  haloRing: THREE.Mesh;
+  bypassLight: THREE.PointLight;
+  shadowDisc: THREE.Mesh;
+  bodyMat: THREE.MeshStandardMaterial;
+  headphoneGlowMat: THREE.MeshStandardMaterial;
+}
+
 /* ============================================================================
-   Game Constants (2:1 Logical World Space)
+   3D World & Physics Constants
    ============================================================================ */
 
-const WORLD_W = 920;
-const WORLD_H = 460;
-const GROUND_Y = 368;
-const BIRD_X = 164;
+const LANE_WIDTH = 2.6;
+const LANE_XS: Record<LaneIndex, number> = {
+  [-1]: -LANE_WIDTH,
+  0: 0,
+  1: LANE_WIDTH,
+};
 
-const BIRD_STAND_W = 54;
-const BIRD_STAND_H = 60;
-const BIRD_DUCK_W = 64;
-const BIRD_DUCK_H = 34;
-
-const GRAVITY = 2350;
-const JUMP_VELOCITY = -760;
-const DOUBLE_JUMP_VELOCITY = -680;
-const FAST_FALL_VELOCITY = 860;
-const COYOTE_TIME_SEC = 0.09;
-const JUMP_BUFFER_SEC = 0.1;
-
-const BASE_SPEED = 335;
-const MAX_SPEED = 665;
-const FLYING_CLEARANCE_PX = 46;
+const SPAWN_Z = -112;
+const DESPAWN_Z = 14;
+const JUMP_VELOCITY = 14.2;
+const GRAVITY = 39.5;
+const FAST_FALL_VELOCITY = -24;
+const SLIDE_DURATION_SEC = 0.68;
+const COYOTE_TIME_SEC = 0.08;
+const JUMP_BUFFER_SEC = 0.11;
+const COMBO_WINDOW_SEC = 4.5;
+const PARTICLE_POOL_SIZE = 72;
 
 /* ============================================================================
    Local Storage Best Score Helpers (Exact Key: andrea-dsp-smorza-best)
@@ -153,7 +183,7 @@ function saveBestScore(score: number): void {
     if (typeof window === 'undefined' || !window.localStorage) return;
     window.localStorage.setItem(SMORZA_BEST_STORAGE_KEY, String(Math.floor(score)));
   } catch {
-    // Ignore storage quota or private-mode errors
+    // Ignore storage errors
   }
 }
 
@@ -184,6 +214,35 @@ class SmorzaRunnerSfx {
     return this.ctx;
   }
 
+  public playLaneSwitch(muted: boolean, dir: -1 | 1): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const startFreq = dir < 0 ? 340 : 390;
+    const endFreq = dir < 0 ? 480 : 540;
+    osc.frequency.setValueAtTime(startFreq, t);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, t + 0.065);
+
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(900, t);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.055, t + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.09);
+  }
+
   public playJump(muted: boolean): void {
     if (muted) return;
     const ctx = this.ensureContext();
@@ -194,45 +253,19 @@ class SmorzaRunnerSfx {
     const gain = ctx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(260, t);
-    osc.frequency.exponentialRampToValueAtTime(560, t + 0.095);
+    osc.frequency.exponentialRampToValueAtTime(610, t + 0.11);
 
     gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(0.085, t + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
+    gain.gain.linearRampToValueAtTime(0.085, t + 0.014);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.14);
+    osc.stop(t + 0.16);
   }
 
-  public playDoubleJump(muted: boolean): void {
-    if (muted) return;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const t = ctx.currentTime;
-
-    const freqs = [440, 680];
-    freqs.forEach((f, idx) => {
-      const start = t + idx * 0.042;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, start);
-      osc.frequency.exponentialRampToValueAtTime(f * 1.38, start + 0.08);
-
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.075, start + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.12);
-
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.13);
-    });
-  }
-
-  public playDuck(muted: boolean): void {
+  public playSlide(muted: boolean): void {
     if (muted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -241,45 +274,72 @@ class SmorzaRunnerSfx {
     const osc = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(240, t);
-    osc.frequency.exponentialRampToValueAtTime(110, t + 0.07);
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(230, t);
+    osc.frequency.exponentialRampToValueAtTime(92, t + 0.11);
 
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(600, t);
+    filter.frequency.setValueAtTime(520, t);
+    filter.frequency.exponentialRampToValueAtTime(190, t + 0.12);
 
-    gain.gain.setValueAtTime(0.04, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.08);
+    gain.gain.setValueAtTime(0.048, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
 
     osc.connect(filter);
     filter.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.09);
+    osc.stop(t + 0.14);
   }
 
-  public playCollect(muted: boolean, isGold: boolean): void {
+  public playCollect(muted: boolean, isGold: boolean, combo = 1): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const pitchBoost = Math.min(1.45, 1 + (combo - 1) * 0.05);
+
+    const notes = isGold ? [659.25, 880, 1174.66] : [587.33, 880];
+    notes.forEach((freq, idx) => {
+      const start = t + idx * 0.045;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = isGold ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq * pitchBoost, start);
+
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.072, start + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.18);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.2);
+    });
+  }
+
+  public playLevelUp(muted: boolean): void {
     if (muted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
 
-    const notes = isGold ? [659.25, 880, 1174.66] : [587.33, 880];
+    const notes = [523.25, 659.25, 783.99, 1046.5];
     notes.forEach((freq, idx) => {
-      const start = t + idx * 0.048;
+      const start = t + idx * 0.065;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = isGold ? 'triangle' : 'sine';
+      osc.type = idx === notes.length - 1 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.072, start + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.19);
+      gain.gain.linearRampToValueAtTime(0.08, start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.36);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.21);
+      osc.stop(start + 0.38);
     });
   }
 
@@ -289,23 +349,22 @@ class SmorzaRunnerSfx {
     if (!ctx) return;
     const t = ctx.currentTime;
 
-    // Radiant champagne-gold Cmaj9 arpeggio
     const notes = [523.25, 659.25, 783.99, 987.77, 1174.66];
     notes.forEach((freq, idx) => {
-      const start = t + idx * 0.045;
+      const start = t + idx * 0.042;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(freq, start);
 
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.068, start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.62);
+      gain.gain.linearRampToValueAtTime(0.068, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.58);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.66);
+      osc.stop(start + 0.62);
     });
   }
 
@@ -319,42 +378,38 @@ class SmorzaRunnerSfx {
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(220, t);
-    osc.frequency.exponentialRampToValueAtTime(75, t + 0.11);
-
-    gain.gain.setValueAtTime(0.07, t);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.13);
-
+    osc.frequency.exponentialRampToValueAtTime(70, t + 0.12);
+    gain.gain.setValueAtTime(0.075, t);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.14);
+    osc.stop(t + 0.15);
 
-    // Golden sparkle overtone
     const chime = ctx.createOscillator();
     const chimeGain = ctx.createGain();
     chime.type = 'sine';
     chime.frequency.setValueAtTime(1046.5, t + 0.01);
-    chime.frequency.exponentialRampToValueAtTime(1318.5, t + 0.14);
-    chimeGain.gain.setValueAtTime(0.048, t + 0.01);
-    chimeGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.17);
+    chime.frequency.exponentialRampToValueAtTime(1396.9, t + 0.15);
+    chimeGain.gain.setValueAtTime(0.05, t + 0.01);
+    chimeGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
     chime.connect(chimeGain);
     chimeGain.connect(ctx.destination);
     chime.start(t + 0.01);
-    chime.stop(t + 0.18);
+    chime.stop(t + 0.19);
   }
 
-  public playCollisionThud(muted: boolean): void {
+  public playCrash(muted: boolean): void {
     if (muted) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
 
-    // Low impact thud
     const sub = ctx.createOscillator();
     const subGain = ctx.createGain();
     sub.type = 'sine';
     sub.frequency.setValueAtTime(145, t);
-    sub.frequency.exponentialRampToValueAtTime(42, t + 0.24);
+    sub.frequency.exponentialRampToValueAtTime(40, t + 0.25);
     subGain.gain.setValueAtTime(0.14, t);
     subGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
     sub.connect(subGain);
@@ -362,17 +417,16 @@ class SmorzaRunnerSfx {
     sub.start(t);
     sub.stop(t + 0.3);
 
-    // Gentle descending "reality check" tone
     const tone = ctx.createOscillator();
     const filter = ctx.createBiquadFilter();
     const toneGain = ctx.createGain();
     tone.type = 'sawtooth';
-    tone.frequency.setValueAtTime(300, t + 0.02);
-    tone.frequency.exponentialRampToValueAtTime(125, t + 0.28);
+    tone.frequency.setValueAtTime(290, t + 0.02);
+    tone.frequency.exponentialRampToValueAtTime(115, t + 0.28);
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(900, t + 0.02);
-    filter.frequency.exponentialRampToValueAtTime(220, t + 0.28);
-    toneGain.gain.setValueAtTime(0.055, t + 0.02);
+    filter.frequency.setValueAtTime(860, t + 0.02);
+    filter.frequency.exponentialRampToValueAtTime(210, t + 0.28);
+    toneGain.gain.setValueAtTime(0.058, t + 0.02);
     toneGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
 
     tone.connect(filter);
@@ -391,1046 +445,688 @@ class SmorzaRunnerSfx {
 }
 
 /* ============================================================================
-   Canvas Drawing Helpers
+   Procedural Canvas Textures for Three.js
    ============================================================================ */
 
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
-}
-
-function drawPillLabel(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  text: string,
-  bg: string,
-  border: string,
-  fg: string,
-  fontSize = 11,
-): void {
-  ctx.save();
-  ctx.font = `800 ${fontSize}px 'JetBrains Mono', monospace`;
-  const metrics = ctx.measureText(text);
-  const padX = 8;
-  const pillW = Math.ceil(metrics.width + padX * 2);
-  const pillH = fontSize + 9;
-  const rx = cx - pillW / 2;
-  const ry = cy - pillH / 2;
-
-  ctx.fillStyle = bg;
-  drawRoundedRect(ctx, rx, ry, pillW, pillH, 6);
-  ctx.fill();
-  ctx.strokeStyle = border;
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-
-  ctx.fillStyle = fg;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, cx, cy + 0.5);
-  ctx.restore();
-}
-
-function drawBackground(
-  ctx: CanvasRenderingContext2D,
-  time: number,
-  scrollDist: number,
-  bypassBlend: number,
-  reducedMotion: boolean,
-  bokeh: BokehLight[],
-): void {
-  // Deep studio console sky gradient
-  const sky = ctx.createLinearGradient(0, 0, 0, GROUND_Y);
-  if (bypassBlend > 0.05) {
-    sky.addColorStop(0, '#090F1E');
-    sky.addColorStop(0.55, '#131C2E');
-    sky.addColorStop(1, '#231D15');
-  } else {
-    sky.addColorStop(0, '#060B15');
-    sky.addColorStop(0.58, '#0C1628');
-    sky.addColorStop(1, '#122036');
-  }
-  ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, WORLD_W, GROUND_Y);
-
-  // Warm ambient studio top glow
-  const ambGlow = ctx.createRadialGradient(
-    WORLD_W * 0.5,
-    GROUND_Y * 0.72,
-    24,
-    WORLD_W * 0.5,
-    GROUND_Y * 0.72,
-    WORLD_W * 0.62,
-  );
-  if (bypassBlend > 0.05) {
-    ambGlow.addColorStop(0, `rgba(246, 226, 156, ${0.14 + bypassBlend * 0.14})`);
-    ambGlow.addColorStop(0.6, 'rgba(212, 175, 55, 0.06)');
-    ambGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  } else {
-    ambGlow.addColorStop(0, 'rgba(212, 175, 55, 0.09)');
-    ambGlow.addColorStop(0.55, 'rgba(0, 230, 255, 0.04)');
-    ambGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-  }
-  ctx.fillStyle = ambGlow;
-  ctx.fillRect(0, 0, WORLD_W, GROUND_Y);
-
-  // Far parallax bokeh studio lights
-  for (let i = 0; i < bokeh.length; i += 1) {
-    const b = bokeh[i];
-    const motion = reducedMotion ? 0.25 : 1;
-    const bx =
-      (((b.x - scrollDist * b.speed * motion) % (WORLD_W + 120)) +
-        (WORLD_W + 120)) %
-        (WORLD_W + 120) -
-      60;
-    const grad = ctx.createRadialGradient(bx, b.y, 0, bx, b.y, b.r);
-    const isGold = b.hue === 'gold' || bypassBlend > 0.3;
-    const col = isGold ? '245, 196, 81' : '0, 230, 255';
-    grad.addColorStop(0, `rgba(${col}, ${b.alpha})`);
-    grad.addColorStop(1, `rgba(${col}, 0)`);
+function createTrackTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Dark brushed-metal studio highway deck
+    const grad = ctx.createLinearGradient(0, 0, 512, 0);
+    grad.addColorStop(0, '#0B1322');
+    grad.addColorStop(0.16, '#131F33');
+    grad.addColorStop(0.5, '#17253B');
+    grad.addColorStop(0.84, '#131F33');
+    grad.addColorStop(1, '#0B1322');
     ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(bx, b.y, b.r, 0, Math.PI * 2);
-    ctx.fill();
-  }
+    ctx.fillRect(0, 0, 512, 512);
 
-  // Distant parallax studio rack grid lines
-  ctx.save();
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.045)';
-  ctx.lineWidth = 1;
-  const gridOffset = (scrollDist * 0.16) % 92;
-  for (let gx = -gridOffset; gx < WORLD_W; gx += 92) {
-    ctx.beginPath();
-    ctx.moveTo(gx, 0);
-    ctx.lineTo(gx, GROUND_Y);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Distant audio spectrum analyzer bars (mid-far parallax)
-  const barCount = 34;
-  const barSpacing = WORLD_W / barCount;
-  const specOffset = (scrollDist * 0.24) % barSpacing;
-  const animT = reducedMotion ? time * 0.35 : time;
-
-  for (let i = -1; i <= barCount + 1; i += 1) {
-    const idx = i + Math.floor((scrollDist * 0.24) / barSpacing);
-    const bx = i * barSpacing - specOffset + 3;
-    const bw = barSpacing - 7;
-    const wave1 = Math.sin(idx * 0.45 + animT * 2.1);
-    const wave2 = Math.cos(idx * 0.9 - animT * 1.45);
-    const wave3 = Math.sin(idx * 0.22 + animT * 0.7);
-    const norm = Math.max(0.12, (wave1 * 0.42 + wave2 * 0.33 + wave3 * 0.25 + 1) * 0.46);
-    const bh = 28 + norm * (108 + bypassBlend * 26);
-    const by = GROUND_Y - bh;
-
-    const barGrad = ctx.createLinearGradient(0, by, 0, GROUND_Y);
-    if (bypassBlend > 0.2) {
-      barGrad.addColorStop(0, 'rgba(246, 226, 156, 0.32)');
-      barGrad.addColorStop(0.55, 'rgba(212, 175, 55, 0.15)');
-      barGrad.addColorStop(1, 'rgba(212, 175, 55, 0.02)');
-    } else {
-      const isCyanBar = Math.abs(idx) % 4 === 0;
-      barGrad.addColorStop(
-        0,
-        isCyanBar ? 'rgba(0, 230, 255, 0.22)' : 'rgba(212, 175, 55, 0.2)',
-      );
-      barGrad.addColorStop(
-        0.6,
-        isCyanBar ? 'rgba(0, 230, 255, 0.08)' : 'rgba(212, 175, 55, 0.08)',
-      );
-      barGrad.addColorStop(1, 'rgba(15, 23, 42, 0.02)');
-    }
-    ctx.fillStyle = barGrad;
-    drawRoundedRect(ctx, bx, by, bw, bh, 3);
-    ctx.fill();
-
-    // Subtle peak LED cap
-    ctx.fillStyle =
-      bypassBlend > 0.2
-        ? 'rgba(246, 226, 156, 0.65)'
-        : Math.abs(idx) % 4 === 0
-          ? 'rgba(0, 230, 255, 0.48)'
-          : 'rgba(245, 196, 81, 0.48)';
-    ctx.fillRect(bx, by - 4, bw, 2.2);
-  }
-
-  // Glowing golden audio waveform horizon (matching card_smorza_usei.jpg!)
-  const horizonY = GROUND_Y - 94;
-  ctx.save();
-  ctx.beginPath();
-  for (let x = 0; x <= WORLD_W; x += 6) {
-    const nx = x * 0.014 + scrollDist * 0.008;
-    const env =
-      0.55 +
-      0.45 * Math.sin(x * 0.009 - animT * 1.1) * Math.cos(x * 0.004 + animT * 0.5);
-    const amp = (18 + bypassBlend * 12) * env;
-    const wy =
-      horizonY +
-      Math.sin(nx * 2.2 - animT * 3.1) * amp +
-      Math.sin(nx * 4.8 + animT * 2.2) * (amp * 0.38);
-    if (x === 0) ctx.moveTo(x, wy);
-    else ctx.lineTo(x, wy);
-  }
-  ctx.strokeStyle =
-    bypassBlend > 0.1
-      ? 'rgba(255, 234, 158, 0.65)'
-      : 'rgba(245, 184, 52, 0.42)';
-  ctx.lineWidth = bypassBlend > 0.1 ? 3 : 2.2;
-  ctx.shadowColor = 'rgba(245, 180, 48, 0.85)';
-  ctx.shadowBlur = bypassBlend > 0.1 ? 18 : 12;
-  ctx.stroke();
-  ctx.restore();
-
-  // Brushed dark metal 2.5D ground track
-  const trackGrad = ctx.createLinearGradient(0, GROUND_Y, 0, WORLD_H);
-  trackGrad.addColorStop(0, '#1B283C');
-  trackGrad.addColorStop(0.12, '#121C2D');
-  trackGrad.addColorStop(0.55, '#0C1422');
-  trackGrad.addColorStop(1, '#070C15');
-  ctx.fillStyle = trackGrad;
-  ctx.fillRect(0, GROUND_Y, WORLD_W, WORLD_H - GROUND_Y);
-
-  // Subtle horizontal brushed-metal grooves
-  ctx.strokeStyle = 'rgba(226, 232, 240, 0.04)';
-  ctx.lineWidth = 1;
-  for (let gy = GROUND_Y + 14; gy < WORLD_H; gy += 16) {
-    ctx.beginPath();
-    ctx.moveTo(0, gy);
-    ctx.lineTo(WORLD_W, gy);
-    ctx.stroke();
-  }
-
-  // Animated 2.5D perspective tick marks & studio dB markers
-  const tickStep = 72;
-  const tickOffset = scrollDist % tickStep;
-  const baseIdx = Math.floor(scrollDist / tickStep);
-  const centerPerspectiveX = WORLD_W * 0.38;
-
-  for (let i = -2; i <= Math.ceil(WORLD_W / tickStep) + 2; i += 1) {
-    const tx = i * tickStep - tickOffset;
-    const isMajor = (baseIdx + i) % 4 === 0;
-    const slant = (tx - centerPerspectiveX) * 0.16;
-
-    ctx.beginPath();
-    ctx.moveTo(tx, GROUND_Y + 2);
-    ctx.lineTo(tx + slant, isMajor ? WORLD_H : GROUND_Y + 26);
-    ctx.strokeStyle = isMajor
-      ? bypassBlend > 0.15
-        ? 'rgba(246, 226, 156, 0.22)'
-        : 'rgba(0, 230, 255, 0.16)'
-      : 'rgba(148, 163, 184, 0.12)';
-    ctx.lineWidth = isMajor ? 1.6 : 1;
-    ctx.stroke();
-
-    if (isMajor) {
-      ctx.save();
-      ctx.font = "600 9px 'JetBrains Mono', monospace";
-      ctx.fillStyle =
-        bypassBlend > 0.15
-          ? 'rgba(246, 226, 156, 0.36)'
-          : 'rgba(148, 163, 184, 0.28)';
-      ctx.fillText('0dB', tx + 8, GROUND_Y + 20);
-      ctx.restore();
-    }
-  }
-
-  // Glowing top track rail (cyan normally, champagne-gold during CEO Bypass)
-  ctx.save();
-  const railColor = bypassBlend > 0.15 ? '#F6E29C' : '#00E6FF';
-  ctx.strokeStyle = railColor;
-  ctx.lineWidth = 2.4;
-  ctx.shadowColor = railColor;
-  ctx.shadowBlur = bypassBlend > 0.15 ? 16 : 11;
-  ctx.beginPath();
-  ctx.moveTo(0, GROUND_Y);
-  ctx.lineTo(WORLD_W, GROUND_Y);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function drawBirdHero(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  feetY: number,
-  vy: number,
-  onGround: boolean,
-  duckBlend: number,
-  runPhase: number,
-  wingFlap: number,
-  bypassActive: boolean,
-  isGameOver: boolean,
-  time: number,
-): void {
-  const heightAboveGround = Math.max(0, GROUND_Y - feetY);
-  const shadowScale = Math.max(0.32, 1 - heightAboveGround / 260);
-
-  // Soft 2.5D ground contact shadow
-  ctx.save();
-  ctx.fillStyle = bypassActive
-    ? `rgba(246, 226, 156, ${0.24 * shadowScale})`
-    : `rgba(2, 6, 14, ${0.52 * shadowScale})`;
-  ctx.beginPath();
-  ctx.ellipse(x, GROUND_Y + 6, 27 * shadowScale, 6.5 * shadowScale, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Body geometry interpolated smoothly for ducking
-  const bodyRx = 25 + duckBlend * 6;
-  const bodyRy = 24 - duckBlend * 8.5;
-  const bounce = onGround && !isGameOver ? Math.abs(Math.sin(runPhase)) * 3.2 : 0;
-  const centerY = feetY - (bodyRy + 9 - duckBlend * 4) - bounce;
-
-  // Pitch tilt based on vertical velocity or ducking
-  let tilt = 0;
-  if (isGameOver) {
-    tilt = -0.28;
-  } else if (!onGround) {
-    tilt = Math.max(-0.32, Math.min(0.36, vy * 0.00042));
-  } else {
-    tilt = duckBlend * 0.18 + Math.sin(runPhase * 2) * 0.03;
-  }
-
-  ctx.save();
-  ctx.translate(x, centerY);
-
-  // Radiant champagne-gold CEO Bypass aura
-  if (bypassActive) {
-    const pulse = 1 + Math.sin(time * 12) * 0.08;
-    const aura = ctx.createRadialGradient(0, 0, 14, 0, 0, 56 * pulse);
-    aura.addColorStop(0, 'rgba(255, 240, 175, 0.45)');
-    aura.addColorStop(0.55, 'rgba(212, 175, 55, 0.22)');
-    aura.addColorStop(1, 'rgba(212, 175, 55, 0)');
-    ctx.fillStyle = aura;
-    ctx.beginPath();
-    ctx.arc(0, 0, 56 * pulse, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Orbiting golden ring
-    ctx.strokeStyle = 'rgba(246, 226, 156, 0.55)';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(0, 2, 39 * pulse, 28 * pulse, -0.15, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  ctx.rotate(tilt);
-
-  // 1. Orange legs & claws (animated running stride or tucked in air)
-  const legSpread = onGround && !isGameOver ? Math.sin(runPhase) * 10 : 0;
-  const legDrop = bodyRy + 9 - duckBlend * 4;
-  const drawFoot = (lx: number, ly: number, strideAngle: number) => {
-    ctx.save();
-    ctx.translate(lx, ly - 8);
-    ctx.rotate(strideAngle);
-    ctx.strokeStyle = '#EA7A1E';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, 9);
-    ctx.stroke();
-    // Three-toe claw
-    ctx.beginPath();
-    ctx.moveTo(-4, 9);
-    ctx.lineTo(6.5, 9);
-    ctx.moveTo(2, 9);
-    ctx.lineTo(7, 11.5);
-    ctx.stroke();
-    ctx.restore();
-  };
-
-  if (onGround) {
-    drawFoot(-6 + legSpread * 0.45, legDrop, -legSpread * 0.05);
-    drawFoot(7 - legSpread * 0.45, legDrop, legSpread * 0.05);
-  } else {
-    // Tucked feet in flight
-    drawFoot(-6, legDrop - 4, 0.45);
-    drawFoot(5, legDrop - 5, 0.55);
-  }
-
-  // 2. Fanned golden tail feathers sticking out behind
-  const tailWag = Math.sin(runPhase * 1.5 + time * 4) * 0.08 + (onGround ? 0 : 0.14);
-  ctx.save();
-  ctx.translate(-bodyRx + 3, 5);
-  ctx.rotate(tailWag);
-  const tailFeathers = [
-    { angle: -0.35, len: 22, w: 6.5, col: '#D98A12' },
-    { angle: -0.12, len: 26, w: 7, col: '#F5B324' },
-    { angle: 0.14, len: 21, w: 6, col: '#FFD563' },
-  ];
-  tailFeathers.forEach((tf) => {
-    ctx.save();
-    ctx.rotate(tf.angle);
-    ctx.fillStyle = tf.col;
-    ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.quadraticCurveTo(-tf.len * 0.55, -tf.w * 0.7, -tf.len, 0);
-    ctx.quadraticCurveTo(-tf.len * 0.55, tf.w * 0.7, 0, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  });
-  ctx.restore();
-
-  // 3. Plump fluffy golden-yellow body with rich 2.5D shading
-  const bodyGrad = ctx.createRadialGradient(
-    5,
-    -bodyRy * 0.45,
-    4,
-    0,
-    2,
-    bodyRx * 1.25,
-  );
-  bodyGrad.addColorStop(0, bypassActive ? '#FFF9C8' : '#FFE885');
-  bodyGrad.addColorStop(0.5, bypassActive ? '#FCD34D' : '#F4B425');
-  bodyGrad.addColorStop(0.88, '#D48110');
-  bodyGrad.addColorStop(1, '#9E5606');
-
-  ctx.fillStyle = bodyGrad;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, bodyRx, bodyRy, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Subtle fluffy chest highlight
-  ctx.fillStyle = 'rgba(255, 245, 190, 0.32)';
-  ctx.beginPath();
-  ctx.ellipse(6, 6, bodyRx * 0.56, bodyRy * 0.48, -0.18, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 4. Spiky golden crest feathers on top of head (like card_smorza_usei.jpg)
-  ctx.save();
-  ctx.translate(2, -bodyRy + 2);
-  ctx.rotate(-duckBlend * 0.35);
-  ctx.fillStyle = '#FFD966';
-  ctx.beginPath();
-  ctx.moveTo(-6, 3);
-  ctx.lineTo(-2, -11);
-  ctx.lineTo(3, 1);
-  ctx.lineTo(9, -13);
-  ctx.lineTo(10, 1);
-  ctx.lineTo(16, -6);
-  ctx.lineTo(12, 4);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // 5. Animated fluffy wing
-  const flapAngle =
-    !onGround
-      ? -0.65 + Math.sin(wingFlap * 14) * 0.75
-      : duckBlend > 0.2
-        ? -0.25
-        : Math.sin(runPhase) * 0.14;
-  ctx.save();
-  ctx.translate(-4, 4);
-  ctx.rotate(flapAngle);
-  const wingGrad = ctx.createLinearGradient(-14, -8, 12, 12);
-  wingGrad.addColorStop(0, '#FFD45E');
-  wingGrad.addColorStop(0.6, '#E89B16');
-  wingGrad.addColorStop(1, '#B46709');
-  ctx.fillStyle = wingGrad;
-  ctx.beginPath();
-  ctx.ellipse(-2, 4, 15, 9.5, -0.2, 0, Math.PI * 2);
-  ctx.fill();
-  // Wing feather strokes
-  ctx.strokeStyle = 'rgba(130, 68, 4, 0.48)';
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.moveTo(-10, 5);
-  ctx.lineTo(-2, 9);
-  ctx.moveTo(-4, 3);
-  ctx.lineTo(4, 8);
-  ctx.stroke();
-  ctx.restore();
-
-  // 6. Big Champagne-Gold Studio Headphones (matching artwork!)
-  // Dark padded headband arching over head
-  ctx.save();
-  ctx.strokeStyle = '#1E293B';
-  ctx.lineWidth = 5.5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(0, -3, bodyRx - 1, Math.PI * 1.06, Math.PI * 1.92);
-  ctx.stroke();
-
-  // Subtle gold metallic highlight on headband
-  ctx.strokeStyle = '#F6E29C';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.arc(0, -3.5, bodyRx + 0.5, Math.PI * 1.18, Math.PI * 1.78);
-  ctx.stroke();
-
-  // Near-side headphone earcup (champagne-gold rim + dark studio cup + LED)
-  const cupX = -8;
-  const cupY = -3;
-  // Gold yoke connector
-  ctx.fillStyle = '#D4AF37';
-  drawRoundedRect(ctx, cupX - 3, cupY - 14, 6, 8, 2);
-  ctx.fill();
-  // Outer cushion
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.ellipse(cupX, cupY, 10, 12.5, -0.1, 0, Math.PI * 2);
-  ctx.fill();
-  // Metallic champagne-gold shell
-  const cupGrad = ctx.createLinearGradient(cupX - 8, cupY - 10, cupX + 8, cupY + 10);
-  cupGrad.addColorStop(0, '#FFF1B8');
-  cupGrad.addColorStop(0.45, '#D4AF37');
-  cupGrad.addColorStop(1, '#7D5B12');
-  ctx.fillStyle = cupGrad;
-  ctx.beginPath();
-  ctx.ellipse(cupX - 1.5, cupY, 7.8, 10.2, -0.1, 0, Math.PI * 2);
-  ctx.fill();
-  // Glossy dark center cap
-  ctx.fillStyle = '#0B1220';
-  ctx.beginPath();
-  ctx.ellipse(cupX - 2.5, cupY, 5, 6.8, -0.1, 0, Math.PI * 2);
-  ctx.fill();
-  // Tiny status LED (gold in CEO bypass, cyan normally)
-  ctx.fillStyle = bypassActive ? '#FDE68A' : '#00E6FF';
-  ctx.beginPath();
-  ctx.arc(cupX - 2.5, cupY + 2, 1.8, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // 7. Expressive Face (Eyes, Eyebrows & Orange Beak)
-  const eyeX = 12;
-  const eyeY = -5 + duckBlend * 1.5;
-
-  // White sclera
-  ctx.fillStyle = '#F8FAFC';
-  ctx.beginPath();
-  ctx.ellipse(eyeX, eyeY, 6.8, 6.2, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Pupil
-  ctx.fillStyle = '#0F172A';
-  ctx.beginPath();
-  ctx.arc(eyeX + 2, eyeY + (isGameOver ? 0 : 0.6), isGameOver ? 2.1 : 3.2, 0, Math.PI * 2);
-  ctx.fill();
-  // Specular glint
-  ctx.fillStyle = '#FFFFFF';
-  ctx.beginPath();
-  ctx.arc(eyeX + 3.1, eyeY - 1.1, 1.2, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (bypassActive) {
-    // Happy lifted golden eyebrow!
-    ctx.strokeStyle = '#9A5B06';
-    ctx.lineWidth = 2.6;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(eyeX - 6, eyeY - 7.5);
-    ctx.quadraticCurveTo(eyeX + 1, eyeY - 11.5, eyeX + 7.5, eyeY - 7.5);
-    ctx.stroke();
-  } else if (isGameOver) {
-    // Surprised raised brows
-    ctx.strokeStyle = '#9A5B06';
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(eyeX - 6, eyeY - 9);
-    ctx.lineTo(eyeX + 6, eyeY - 8);
-    ctx.stroke();
-  } else {
-    // Classic sceptical half-lidded grumpy eyelid + furrowed golden eyebrow!
-    ctx.fillStyle = '#F4B425';
-    ctx.beginPath();
-    ctx.moveTo(eyeX - 8, eyeY - 7);
-    ctx.lineTo(eyeX + 8.5, eyeY - 3.5);
-    ctx.lineTo(eyeX + 8.5, eyeY - 9);
-    ctx.lineTo(eyeX - 8, eyeY - 9);
-    ctx.closePath();
-    ctx.fill();
-
-    // Furrowed grumpy brow line
-    ctx.strokeStyle = '#7C3E04';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(eyeX - 7.5, eyeY - 6.8);
-    ctx.lineTo(eyeX + 8, eyeY - 2.6);
-    ctx.stroke();
-  }
-
-  // Orange Beak
-  const beakX = bodyRx - 2;
-  const beakY = 1 + duckBlend * 1.5;
-  const beakGrad = ctx.createLinearGradient(beakX - 4, beakY - 5, beakX + 12, beakY + 6);
-  beakGrad.addColorStop(0, '#FB923C');
-  beakGrad.addColorStop(1, '#C2410C');
-  ctx.fillStyle = beakGrad;
-
-  ctx.beginPath();
-  if (bypassActive) {
-    // Cheerful smiling open beak!
-    ctx.moveTo(beakX - 3, beakY - 4);
-    ctx.lineTo(beakX + 12, beakY - 1);
-    ctx.lineTo(beakX - 1, beakY + 5);
-    ctx.closePath();
-    ctx.fill();
-
-    // Smile crease
-    ctx.strokeStyle = '#7C2D12';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(beakX - 2, beakY + 0.5);
-    ctx.quadraticCurveTo(beakX + 4, beakY + 3.2, beakX + 9.5, beakY - 0.5);
-    ctx.stroke();
-  } else {
-    // Classic sceptical/unimpressed downturned beak
-    ctx.moveTo(beakX - 3, beakY - 4.5);
-    ctx.lineTo(beakX + 11, beakY + 1);
-    ctx.lineTo(beakX - 2, beakY + 4.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = '#7C2D12';
-    ctx.lineWidth = 1.3;
-    ctx.beginPath();
-    ctx.moveTo(beakX - 2, beakY + 2);
-    ctx.quadraticCurveTo(beakX + 4, beakY - 0.2, beakX + 9.5, beakY + 1.4);
-    ctx.stroke();
-  }
-
-  ctx.restore();
-}
-
-function drawObstacle(
-  ctx: CanvasRenderingContext2D,
-  obs: ObstacleEntity,
-  time: number,
-  bypassActive: boolean,
-): void {
-  const { x, y, w, h, blueprint } = obs;
-  const cx = x + w / 2;
-
-  ctx.save();
-  if (bypassActive) {
-    // Subtle golden vulnerability shimmer during CEO Bypass
-    ctx.shadowColor = 'rgba(246, 226, 156, 0.35)';
-    ctx.shadowBlur = 10;
-  }
-
-  // Ground contact shadow for ground obstacles
-  if (blueprint.lane === 'ground') {
-    ctx.fillStyle = 'rgba(2, 6, 14, 0.48)';
-    ctx.beginPath();
-    ctx.ellipse(cx, GROUND_Y + 5, w * 0.52, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  switch (blueprint.kind) {
-    case 'five_min': {
-      // Amber road-sign barrier
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(x + 12, y + h - 18, 6, 18);
-      ctx.fillRect(x + w - 18, y + h - 18, 6, 18);
-
-      const boardH = h - 14;
-      const grad = ctx.createLinearGradient(x, y, x, y + boardH);
-      grad.addColorStop(0, '#F59E0B');
-      grad.addColorStop(1, '#B45309');
-      ctx.fillStyle = grad;
-      drawRoundedRect(ctx, x, y, w, boardH, 8);
-      ctx.fill();
-      ctx.strokeStyle = '#FDE68A';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      // Warning stripe top bar
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-      drawRoundedRect(ctx, x + 4, y + 4, w - 8, 12, 4);
-      ctx.fill();
-      ctx.fillStyle = '#FDE68A';
-      ctx.font = "800 8px 'JetBrains Mono', monospace";
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('⏱ EASY?', cx, y + 10.5);
-
-      ctx.fillStyle = '#0F172A';
-      ctx.font = "900 11px 'JetBrains Mono', monospace";
-      ctx.fillText('5 MINUTI!', cx, y + 32);
-      break;
+    // Subtle brushed longitudinal streaks
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.028)';
+    for (let x = 0; x < 512; x += 6) {
+      ctx.fillRect(x, 0, 2, 512);
     }
 
-    case 'deadline_ieri': {
-      // Red hazard pylon with flashing beacon
-      const blink = Math.sin(time * 12 + obs.phase) > 0;
-
-      // Base plate
-      ctx.fillStyle = '#1E293B';
-      drawRoundedRect(ctx, x + 2, y + h - 10, w - 4, 10, 3);
-      ctx.fill();
-
-      // Trapezoid cone body
-      const coneGrad = ctx.createLinearGradient(x, y + 12, x + w, y + h - 10);
-      coneGrad.addColorStop(0, '#EF4444');
-      coneGrad.addColorStop(1, '#991B1B');
-      ctx.fillStyle = coneGrad;
-      ctx.beginPath();
-      ctx.moveTo(cx - 11, y + 12);
-      ctx.lineTo(cx + 11, y + 12);
-      ctx.lineTo(x + w - 7, y + h - 10);
-      ctx.lineTo(x + 7, y + h - 10);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = '#FCA5A5';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-
-      // Reflective white stripe
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.88)';
-      ctx.beginPath();
-      ctx.moveTo(cx - 14, y + 28);
-      ctx.lineTo(cx + 14, y + 28);
-      ctx.lineTo(cx + 17, y + 40);
-      ctx.lineTo(cx - 17, y + 40);
-      ctx.closePath();
-      ctx.fill();
-
-      // Top beacon light
-      ctx.fillStyle = blink ? '#FEF08A' : '#DC2626';
-      ctx.shadowColor = '#EF4444';
-      ctx.shadowBlur = blink ? 16 : 6;
-      ctx.beginPath();
-      ctx.arc(cx, y + 8, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-
-      drawPillLabel(
-        ctx,
-        cx,
-        y - 12,
-        'DEADLINE IERI',
-        'rgba(127, 29, 29, 0.92)',
-        'rgba(252, 165, 165, 0.7)',
-        '#FEE2E2',
-        9.5,
-      );
-      break;
+    // Horizontal studio console calibration grooves
+    for (let y = 0; y < 512; y += 64) {
+      ctx.fillStyle = y % 128 === 0 ? 'rgba(0, 230, 255, 0.14)' : 'rgba(148, 163, 184, 0.07)';
+      ctx.fillRect(16, y, 480, y % 128 === 0 ? 3 : 1.5);
     }
 
-    case 'zero_req': {
-      // Metallic industrial crate
-      const crateGrad = ctx.createLinearGradient(x, y, x, y + h);
-      crateGrad.addColorStop(0, '#475569');
-      crateGrad.addColorStop(0.5, '#334155');
-      crateGrad.addColorStop(1, '#1E293B');
-      ctx.fillStyle = crateGrad;
-      drawRoundedRect(ctx, x, y, w, h, 7);
-      ctx.fill();
-      ctx.strokeStyle = '#94A3B8';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      // Recessed inner frame + cross brace
-      ctx.strokeStyle = 'rgba(15, 23, 42, 0.65)';
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x + 6, y + 6, w - 12, h - 12);
-
-      // Corner bolts
-      ctx.fillStyle = '#CBD5E1';
-      [
-        [x + 10, y + 10],
-        [x + w - 10, y + 10],
-        [x + 10, y + h - 10],
-        [x + w - 10, y + h - 10],
-      ].forEach(([bx, by]) => {
-        ctx.beginPath();
-        ctx.arc(bx, by, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-      });
-
-      ctx.fillStyle = '#F8FAFC';
-      ctx.font = "800 9.5px 'JetBrains Mono', monospace";
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('ZERO', cx, y + h * 0.4);
-      ctx.fillStyle = '#93C5FD';
-      ctx.fillText('REQUISITI', cx, y + h * 0.66);
-      break;
-    }
-
-    case 'big_bang': {
-      // Tall imposing monolith barrier
-      const monoGrad = ctx.createLinearGradient(x, y, x + w, y + h);
-      monoGrad.addColorStop(0, '#292524');
-      monoGrad.addColorStop(0.5, '#1C1917');
-      monoGrad.addColorStop(1, '#0C0A09');
-      ctx.fillStyle = monoGrad;
-      drawRoundedRect(ctx, x, y, w, h, 8);
-      ctx.fill();
-      ctx.strokeStyle = '#F97316';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      // Glowing server heat-bars
-      for (let i = 0; i < 3; i += 1) {
-        const barY = y + 12 + i * 11;
-        ctx.fillStyle = i === 0 ? '#EF4444' : '#F97316';
-        drawRoundedRect(ctx, x + 10, barY, w - 20, 5, 2);
-        ctx.fill();
+    // Center-lane subtle audio dB dashes
+    ctx.fillStyle = 'rgba(246, 226, 156, 0.11)';
+    const laneCenters = [92, 256, 420];
+    for (const cx of laneCenters) {
+      for (let y = 24; y < 512; y += 128) {
+        ctx.fillRect(cx - 18, y, 36, 4);
       }
-
-      ctx.fillStyle = '#FED7AA';
-      ctx.font = "900 9.5px 'JetBrains Mono', monospace";
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('BIG BANG', cx, y + h - 32);
-      ctx.fillStyle = '#FB923C';
-      ctx.fillText('REWRITE', cx, y + h - 17);
-      break;
-    }
-
-    case 'hype_ai': {
-      // Hovering glowing cyan/magenta AI drone
-      const hoverY = y + Math.sin(time * 7 + obs.phase) * 3.5;
-      const rotorW = 14 + Math.sin(time * 42) * 5;
-
-      // Subtle scanner cone downward
-      const scanGrad = ctx.createLinearGradient(cx, hoverY + h, cx, GROUND_Y);
-      scanGrad.addColorStop(0, 'rgba(0, 230, 255, 0.18)');
-      scanGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
-      ctx.fillStyle = scanGrad;
-      ctx.beginPath();
-      ctx.moveTo(cx - 10, hoverY + h - 4);
-      ctx.lineTo(cx + 10, hoverY + h - 4);
-      ctx.lineTo(cx + 28, GROUND_Y);
-      ctx.lineTo(cx - 28, GROUND_Y);
-      ctx.closePath();
-      ctx.fill();
-
-      // Spinning top rotors
-      ctx.strokeStyle = '#67E8F9';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(x + 10 - rotorW, hoverY + 4);
-      ctx.lineTo(x + 10 + rotorW, hoverY + 4);
-      ctx.moveTo(x + w - 10 - rotorW, hoverY + 4);
-      ctx.lineTo(x + w - 10 + rotorW, hoverY + 4);
-      ctx.stroke();
-
-      // Drone chassis
-      const droneGrad = ctx.createLinearGradient(x, hoverY + 8, x, hoverY + h);
-      droneGrad.addColorStop(0, '#1E293B');
-      droneGrad.addColorStop(1, '#0F172A');
-      ctx.fillStyle = droneGrad;
-      drawRoundedRect(ctx, x + 4, hoverY + 10, w - 8, h - 12, 12);
-      ctx.fill();
-      ctx.strokeStyle = '#00E6FF';
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      // Glowing eye strip + label
-      ctx.fillStyle = '#00E6FF';
-      ctx.font = "900 10.5px 'JetBrains Mono', monospace";
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('HYPE AI', cx, hoverY + h * 0.58);
-      break;
-    }
-
-    case 'cambiamo_tutto': {
-      // Floating purple/amber storm-hype cloud
-      const bobY = y + Math.sin(time * 5.2 + obs.phase) * 4;
-      const cloudGrad = ctx.createLinearGradient(x, bobY, x, bobY + h);
-      cloudGrad.addColorStop(0, '#581C87');
-      cloudGrad.addColorStop(0.65, '#3B0764');
-      cloudGrad.addColorStop(1, '#1E1B4B');
-
-      ctx.fillStyle = cloudGrad;
-      ctx.strokeStyle = '#D8B4FE';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(x + 24, bobY + 28, 18, Math.PI * 0.5, Math.PI * 1.45);
-      ctx.arc(x + 48, bobY + 16, 20, Math.PI * 1.05, Math.PI * 1.9);
-      ctx.arc(x + 76, bobY + 18, 19, Math.PI * 1.1, Math.PI * 1.95);
-      ctx.arc(x + w - 22, bobY + 28, 16, Math.PI * 1.5, Math.PI * 0.5);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Tiny animated lightning spark underneath
-      if (Math.sin(time * 16 + obs.phase) > 0.45) {
-        ctx.strokeStyle = '#FDE047';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(cx, bobY + h - 4);
-        ctx.lineTo(cx - 5, bobY + h + 6);
-        ctx.lineTo(cx + 2, bobY + h + 6);
-        ctx.lineTo(cx - 3, bobY + h + 15);
-        ctx.stroke();
-      }
-
-      ctx.fillStyle = '#FAF5FF';
-      ctx.font = "900 9.5px 'JetBrains Mono', monospace";
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('CAMBIAMO TUTTO', cx, bobY + 29);
-      break;
     }
   }
 
-  ctx.restore();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(1, 18);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
-function drawCollectible(
-  ctx: CanvasRenderingContext2D,
-  item: CollectibleEntity,
-  time: number,
-): void {
-  const bob = Math.sin(time * 5.2 + item.phase) * 5;
-  const x = item.x;
-  const y = item.baseY + bob;
-  const r = item.radius;
+function createHazardStripeTexture(accentHex: string, darkHex = '#111827'): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = darkHex;
+    ctx.fillRect(0, 0, 256, 128);
 
-  ctx.save();
-  ctx.translate(x, y);
-
-  if (item.kind === 'poc') {
-    // Cyan glowing hexagonal PoC token
-    ctx.shadowColor = 'rgba(0, 230, 255, 0.72)';
-    ctx.shadowBlur = 14;
-    const grad = ctx.createRadialGradient(-4, -5, 2, 0, 0, r);
-    grad.addColorStop(0, '#CFFAFE');
-    grad.addColorStop(0.55, '#06B6D4');
-    grad.addColorStop(1, '#0E7490');
-
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    for (let i = 0; i < 6; i += 1) {
-      const a = (Math.PI / 3) * i - Math.PI / 6;
-      const px = Math.cos(a) * r;
-      const py = Math.sin(a) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+    ctx.fillStyle = accentHex;
+    const stripeW = 28;
+    for (let x = -128; x < 384; x += stripeW * 2) {
+      ctx.beginPath();
+      ctx.moveTo(x, 128);
+      ctx.lineTo(x + stripeW, 128);
+      ctx.lineTo(x + stripeW + 72, 0);
+      ctx.lineTo(x + 72, 0);
+      ctx.closePath();
+      ctx.fill();
     }
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = '#A5F3FC';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-    ctx.shadowBlur = 0;
 
-    ctx.fillStyle = '#082F49';
-    ctx.font = "900 11px 'JetBrains Mono', monospace";
+    // Top/bottom rim highlights
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.fillRect(0, 0, 256, 6);
+    ctx.fillRect(0, 122, 256, 6);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function createObstacleSignTexture(blueprint: ObstacleBlueprint): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 192;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 512, 192);
+
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, 192);
+    bgGrad.addColorStop(0, 'rgba(11, 18, 32, 0.96)');
+    bgGrad.addColorStop(1, 'rgba(7, 13, 23, 0.98)');
+
+    // Rounded sign plate
+    const r = 24;
+    ctx.beginPath();
+    ctx.moveTo(r + 8, 8);
+    ctx.lineTo(504 - r, 8);
+    ctx.quadraticCurveTo(504, 8, 504, 8 + r);
+    ctx.lineTo(504, 184 - r);
+    ctx.quadraticCurveTo(504, 184, 504 - r, 184);
+    ctx.lineTo(r + 8, 184);
+    ctx.quadraticCurveTo(8, 184, 8, 184 - r);
+    ctx.lineTo(8, 8 + r);
+    ctx.quadraticCurveTo(8, 8, r + 8, 8);
+    ctx.closePath();
+
+    ctx.fillStyle = bgGrad;
+    ctx.fill();
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = blueprint.accentColor;
+    ctx.stroke();
+
+    // Top accent bar
+    ctx.fillStyle = blueprint.accentColor;
+    ctx.fillRect(28, 20, 456, 6);
+
+    // Main label
+    ctx.fillStyle = '#F8FAFC';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('PoC', 0, 0.5);
-  } else if (item.kind === 'un_passo') {
-    // Gleaming gold coin ("UN PASSO")
-    ctx.shadowColor = 'rgba(245, 196, 81, 0.75)';
-    ctx.shadowBlur = 14;
-    const grad = ctx.createRadialGradient(-5, -6, 2, 0, 0, r);
-    grad.addColorStop(0, '#FEF9C3');
-    grad.addColorStop(0.52, '#F5B82E');
-    grad.addColorStop(1, '#A16207');
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fill();
+    const fontSize = blueprint.label.length > 13 ? 42 : 52;
+    ctx.font = `900 ${fontSize}px 'JetBrains Mono', system-ui, sans-serif`;
+    ctx.fillText(blueprint.label, 256, 86);
 
-    ctx.strokeStyle = '#FEF08A';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.shadowBlur = 0;
-
-    // Inner coin rim
-    ctx.strokeStyle = 'rgba(120, 53, 15, 0.45)';
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.arc(0, 0, r - 4, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = '#451A03';
-    ctx.font = "900 7.5px 'JetBrains Mono', monospace";
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('UN', 0, -4.5);
-    ctx.fillText('PASSO', 0, 5);
-  } else {
-    // Rare radiant gold star/feather: ANTONIO CEO BYPASS!
-    const pulse = 1 + Math.sin(time * 9) * 0.1;
-    ctx.shadowColor = 'rgba(246, 226, 156, 0.95)';
-    ctx.shadowBlur = 22;
-
-    // Outer halo ring
-    ctx.strokeStyle = 'rgba(246, 226, 156, 0.65)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(0, 0, (r + 5) * pulse, 0, Math.PI * 2);
-    ctx.stroke();
-
-    // Rotating 5-point champagne-gold star
-    ctx.save();
-    ctx.rotate(time * 1.4);
-    const starGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, r);
-    starGrad.addColorStop(0, '#FFFFFF');
-    starGrad.addColorStop(0.45, '#FDE68A');
-    starGrad.addColorStop(1, '#D4AF37');
-    ctx.fillStyle = starGrad;
-    ctx.beginPath();
-    for (let i = 0; i < 10; i += 1) {
-      const rad = i % 2 === 0 ? r * pulse : r * 0.48 * pulse;
-      const a = (Math.PI / 5) * i - Math.PI / 2;
-      const px = Math.cos(a) * rad;
-      const py = Math.sin(a) * rad;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    ctx.shadowBlur = 0;
-    drawPillLabel(
-      ctx,
-      0,
-      -r - 14,
-      'CEO BYPASS',
-      'rgba(120, 53, 15, 0.92)',
-      'rgba(246, 226, 156, 0.9)',
-      '#FEF3C7',
-      9,
-    );
+    // Action cue sublabel
+    const cuePrefix =
+      blueprint.category === 'low'
+        ? '▲ '
+        : blueprint.category === 'high'
+          ? '▼ '
+          : '◀ ▶ ';
+    ctx.fillStyle = blueprint.secondaryColor;
+    ctx.font = `800 28px 'JetBrains Mono', system-ui, sans-serif`;
+    ctx.fillText(`${cuePrefix}${blueprint.sublabel}`, 256, 146);
   }
 
-  ctx.restore();
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
 }
 
 /* ============================================================================
-   Main Component: SmorzaUseiView
+   3D Grumpy Golden Bird Builder (Behind / Three-Quarter Rear Hero)
+   ============================================================================ */
+
+function createBirdRig(): BirdRig {
+  const root = new THREE.Group();
+  const bodyGroup = new THREE.Group();
+  root.add(bodyGroup);
+
+  // Materials
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: 0xf4b425,
+    emissive: 0x3b2200,
+    emissiveIntensity: 0.18,
+    roughness: 0.42,
+    metalness: 0.08,
+  });
+  const bellyMat = new THREE.MeshStandardMaterial({
+    color: 0xffe885,
+    roughness: 0.5,
+    metalness: 0.04,
+  });
+  const wingMat = new THREE.MeshStandardMaterial({
+    color: 0xe39b18,
+    roughness: 0.44,
+    metalness: 0.08,
+  });
+  const crestMat = new THREE.MeshStandardMaterial({
+    color: 0xffd54f,
+    roughness: 0.36,
+    metalness: 0.08,
+  });
+  const footMat = new THREE.MeshStandardMaterial({
+    color: 0xea7a1e,
+    roughness: 0.45,
+    metalness: 0.05,
+  });
+  const headbandMat = new THREE.MeshStandardMaterial({
+    color: 0xf6e29c,
+    emissive: 0x6b5114,
+    emissiveIntensity: 0.22,
+    roughness: 0.22,
+    metalness: 0.86,
+  });
+  const earcupMat = new THREE.MeshStandardMaterial({
+    color: 0x162235,
+    roughness: 0.32,
+    metalness: 0.55,
+  });
+  const headphoneGlowMat = new THREE.MeshStandardMaterial({
+    color: 0x00e6ff,
+    emissive: 0x00e6ff,
+    emissiveIntensity: 1.6,
+    roughness: 0.2,
+    metalness: 0.2,
+  });
+  const beakMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.35,
+    metalness: 0.1,
+  });
+  const browMat = new THREE.MeshStandardMaterial({
+    color: 0x451a03,
+    roughness: 0.6,
+  });
+
+  // 1. Plump golden feathered body
+  const torso = new THREE.Mesh(new THREE.SphereGeometry(0.64, 22, 16), bodyMat);
+  torso.scale.set(1.04, 1.06, 1.12);
+  torso.position.set(0, 0.94, 0);
+  torso.castShadow = true;
+  bodyGroup.add(torso);
+
+  // Warm cream belly/back highlight
+  const belly = new THREE.Mesh(new THREE.SphereGeometry(0.48, 16, 12), bellyMat);
+  belly.scale.set(0.95, 0.92, 0.9);
+  belly.position.set(0, 0.84, -0.22);
+  bodyGroup.add(belly);
+
+  // 2. Head nestled cleanly atop torso
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.47, 20, 16), bodyMat);
+  head.position.set(0, 1.62, -0.08);
+  head.castShadow = true;
+  bodyGroup.add(head);
+
+  // Front beak & grumpy eyebrows (visible when banking left/right!)
+  const beak = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 10), beakMat);
+  beak.rotation.x = -Math.PI / 2;
+  beak.position.set(0, 1.56, -0.62);
+  bodyGroup.add(beak);
+
+  const browL = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.055, 0.06), browMat);
+  browL.position.set(-0.15, 1.74, -0.5);
+  browL.rotation.z = -0.24;
+  bodyGroup.add(browL);
+  const browR = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.055, 0.06), browMat);
+  browR.position.set(0.15, 1.74, -0.5);
+  browR.rotation.z = 0.24;
+  bodyGroup.add(browR);
+
+  // 3. Spiky yellow head crest (iconic silhouette from behind!)
+  const crestConfigs = [
+    { x: 0, y: 2.14, z: -0.06, rx: 0.22, rz: 0, r: 0.11, h: 0.34 },
+    { x: -0.14, y: 2.08, z: 0.02, rx: 0.32, rz: 0.32, r: 0.09, h: 0.28 },
+    { x: 0.14, y: 2.08, z: 0.02, rx: 0.32, rz: -0.32, r: 0.09, h: 0.28 },
+    { x: 0, y: 2.04, z: 0.14, rx: 0.55, rz: 0, r: 0.085, h: 0.25 },
+  ];
+  crestConfigs.forEach((c) => {
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(c.r, c.h, 8), crestMat);
+    spike.position.set(c.x, c.y, c.z);
+    spike.rotation.set(c.rx, 0, c.rz);
+    bodyGroup.add(spike);
+  });
+
+  // 4. Oversized Champagne-Gold Studio Headphones (super recognizable from behind!)
+  const headband = new THREE.Mesh(
+    new THREE.TorusGeometry(0.57, 0.068, 12, 28, Math.PI * 1.06),
+    headbandMat,
+  );
+  headband.position.set(0, 1.66, -0.05);
+  headband.rotation.z = -0.09;
+  bodyGroup.add(headband);
+
+  const cupGeo = new THREE.CylinderGeometry(0.26, 0.29, 0.2, 20);
+  const ringGeo = new THREE.TorusGeometry(0.22, 0.03, 10, 24);
+  const padGeo = new THREE.TorusGeometry(0.24, 0.065, 10, 20);
+
+  [-1, 1].forEach((side) => {
+    const cupGroup = new THREE.Group();
+    cupGroup.position.set(side * 0.56, 1.62, -0.05);
+
+    const cup = new THREE.Mesh(cupGeo, earcupMat);
+    cup.rotation.z = Math.PI / 2;
+    cup.castShadow = true;
+    cupGroup.add(cup);
+
+    const pad = new THREE.Mesh(padGeo, browMat);
+    pad.rotation.y = Math.PI / 2;
+    pad.position.x = -side * 0.08;
+    cupGroup.add(pad);
+
+    const ledRing = new THREE.Mesh(ringGeo, headphoneGlowMat);
+    ledRing.rotation.y = Math.PI / 2;
+    ledRing.position.x = side * 0.105;
+    cupGroup.add(ledRing);
+
+    // Metallic champagne-gold cap button on outer cup
+    const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.05, 16), headbandMat);
+    cap.rotation.z = Math.PI / 2;
+    cap.position.x = side * 0.11;
+    cupGroup.add(cap);
+
+    bodyGroup.add(cupGroup);
+  });
+
+  // 5. Fanned Tail Feathers (sticking out toward camera +Z, bobbing while running!)
+  const tailGroup = new THREE.Group();
+  tailGroup.position.set(0, 0.88, 0.64);
+  const tailAngles = [-0.46, -0.23, 0, 0.23, 0.46];
+  tailAngles.forEach((angle, idx) => {
+    const feather = new THREE.Mesh(
+      new THREE.ConeGeometry(0.13, 0.52 + (idx === 2 ? 0.1 : 0), 7),
+      idx % 2 === 0 ? wingMat : crestMat,
+    );
+    feather.scale.set(1, 1, 0.42);
+    feather.rotation.x = Math.PI * 0.38;
+    feather.rotation.z = angle;
+    feather.position.set(Math.sin(angle) * 0.18, 0.05, 0.16);
+    tailGroup.add(feather);
+  });
+  bodyGroup.add(tailGroup);
+
+  // 6. Sculpted Left & Right Wings (spread and flap when jumping!)
+  const leftWing = new THREE.Group();
+  leftWing.position.set(-0.62, 1.06, -0.02);
+  const leftWingMesh = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), wingMat);
+  leftWingMesh.scale.set(0.32, 0.88, 1.25);
+  leftWingMesh.position.set(-0.12, -0.14, 0.04);
+  leftWingMesh.castShadow = true;
+  leftWing.add(leftWingMesh);
+  bodyGroup.add(leftWing);
+
+  const rightWing = new THREE.Group();
+  rightWing.position.set(0.62, 1.06, -0.02);
+  const rightWingMesh = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10), wingMat);
+  rightWingMesh.scale.set(0.32, 0.88, 1.25);
+  rightWingMesh.position.set(0.12, -0.14, 0.04);
+  rightWingMesh.castShadow = true;
+  rightWing.add(rightWingMesh);
+  bodyGroup.add(rightWing);
+
+  // 7. Animated Orange Running Feet
+  const buildLeg = (sideX: number): THREE.Group => {
+    const leg = new THREE.Group();
+    leg.position.set(sideX, 0.42, 0.04);
+
+    const shin = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.055, 0.38, 10), footMat);
+    shin.position.y = -0.18;
+    leg.add(shin);
+
+    // 3-toe foot
+    [-0.25, 0, 0.25].forEach((toeAngle) => {
+      const toe = new THREE.Mesh(new THREE.ConeGeometry(0.052, 0.24, 7), footMat);
+      toe.rotation.x = -Math.PI / 2;
+      toe.rotation.z = toeAngle;
+      toe.position.set(Math.sin(toeAngle) * 0.07, -0.37, -0.12);
+      leg.add(toe);
+    });
+
+    return leg;
+  };
+
+  const leftLeg = buildLeg(-0.24);
+  const rightLeg = buildLeg(0.24);
+  root.add(leftLeg);
+  root.add(rightLeg);
+
+  // 8. Radiant Champagne-Gold CEO Bypass Halo Ring + Dynamic Light
+  const haloRing = new THREE.Mesh(
+    new THREE.TorusGeometry(1.18, 0.055, 12, 36),
+    new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xf6e29c,
+      emissiveIntensity: 2.2,
+      roughness: 0.15,
+      metalness: 0.8,
+      transparent: true,
+      opacity: 0.9,
+    }),
+  );
+  haloRing.position.set(0, 1.15, 0);
+  haloRing.rotation.x = Math.PI / 2.2;
+  haloRing.visible = false;
+  root.add(haloRing);
+
+  const bypassLight = new THREE.PointLight(0xf6e29c, 0, 14, 1.6);
+  bypassLight.position.set(0, 1.6, 0.4);
+  root.add(bypassLight);
+
+  // 9. Soft Contact Shadow Disc on Track
+  const shadowDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.86, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0x020612,
+      transparent: true,
+      opacity: 0.56,
+      depthWrite: false,
+    }),
+  );
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.set(0, 0.025, 0);
+
+  return {
+    root,
+    bodyGroup,
+    leftWing,
+    rightWing,
+    leftLeg,
+    rightLeg,
+    tailGroup,
+    haloRing,
+    bypassLight,
+    shadowDisc,
+    bodyMat,
+    headphoneGlowMat,
+  };
+}
+
+/* ============================================================================
+   3D Obstacle & Collectible Builders
+   ============================================================================ */
+
+function createObstacleMesh(
+  blueprint: ObstacleBlueprint,
+  signCache: Map<string, THREE.CanvasTexture>,
+  hazardCache: Map<string, THREE.CanvasTexture>,
+): THREE.Group {
+  const group = new THREE.Group();
+  const accentColor = new THREE.Color(blueprint.accentColor);
+
+  let signTex = signCache.get(blueprint.kind);
+  if (!signTex) {
+    signTex = createObstacleSignTexture(blueprint);
+    signCache.set(blueprint.kind, signTex);
+  }
+
+  let hazardTex = hazardCache.get(blueprint.accentColor);
+  if (!hazardTex) {
+    hazardTex = createHazardStripeTexture(blueprint.accentColor);
+    hazardCache.set(blueprint.accentColor, hazardTex);
+  }
+
+  const signMat = new THREE.MeshBasicMaterial({
+    map: signTex,
+    transparent: true,
+  });
+
+  if (blueprint.category === 'low') {
+    // Low Jumpable Barrier (amber/orange roadblock)
+    const barMat = new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      roughness: 0.42,
+      metalness: 0.25,
+      emissive: accentColor,
+      emissiveIntensity: 0.22,
+    });
+    const baseBlock = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.88, 0.68), barMat);
+    baseBlock.position.y = 0.44;
+    baseBlock.castShadow = true;
+    baseBlock.receiveShadow = true;
+    group.add(baseBlock);
+
+    // Glowing top hazard rail
+    const railMat = new THREE.MeshStandardMaterial({
+      color: accentColor,
+      emissive: accentColor,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.1, 0.72), railMat);
+    topRail.position.y = 0.93;
+    group.add(topRail);
+
+    // Readable floating sign right above the barrier
+    const signPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.82), signMat);
+    signPlane.position.set(0, 1.46, 0.24);
+    group.add(signPlane);
+  } else if (blueprint.category === 'high') {
+    // High Overhead Arch / Laser Beam (clear gap underneath to SLIDE UNDER!)
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.35,
+      metalness: 0.72,
+    });
+    [-1.08, 1.08].forEach((px) => {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.85, 0.45), postMat);
+      post.position.set(px, 1.425, 0);
+      post.castShadow = true;
+      group.add(post);
+    });
+
+    // Thick overhead holographic beam (y = 1.32 .. 2.75 -> clear 1.32m slide gap underneath!)
+    const beamMat = new THREE.MeshStandardMaterial({
+      color: 0x111827,
+      emissive: accentColor,
+      emissiveIntensity: 0.45,
+      roughness: 0.28,
+      metalness: 0.5,
+    });
+    const header = new THREE.Mesh(new THREE.BoxGeometry(2.38, 1.24, 0.56), beamMat);
+    header.position.y = 2.1;
+    header.castShadow = true;
+    group.add(header);
+
+    // Bright laser underside bar so clearance is unmistakable
+    const laserMat = new THREE.MeshStandardMaterial({
+      color: accentColor,
+      emissive: accentColor,
+      emissiveIntensity: 2.1,
+      roughness: 0.15,
+    });
+    const laserBar = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.14, 0.34), laserMat);
+    laserBar.position.y = 1.42;
+    group.add(laserBar);
+
+    const signPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.32, 0.9), signMat);
+    signPlane.position.set(0, 2.1, 0.31);
+    group.add(signPlane);
+  } else {
+    // Tall Full-Lane Wall / Monolith (MUST CHANGE LANE!)
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x141b2d,
+      roughness: 0.4,
+      metalness: 0.55,
+      emissive: accentColor,
+      emissiveIntensity: 0.18,
+    });
+    const monolith = new THREE.Mesh(new THREE.BoxGeometry(2.26, 3.35, 1.05), wallMat);
+    monolith.position.y = 1.675;
+    monolith.castShadow = true;
+    monolith.receiveShadow = true;
+    group.add(monolith);
+
+    // Hazard stripe base & crown bands
+    const bandMat = new THREE.MeshStandardMaterial({
+      map: hazardTex,
+      emissive: accentColor,
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+    });
+    const baseBand = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.42, 1.09), bandMat);
+    baseBand.position.y = 0.24;
+    group.add(baseBand);
+
+    const topBand = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.34, 1.09), bandMat);
+    topBand.position.y = 3.2;
+    group.add(topBand);
+
+    // Glowing vertical edge beacons
+    const edgeMat = new THREE.MeshStandardMaterial({
+      color: accentColor,
+      emissive: accentColor,
+      emissiveIntensity: 1.7,
+    });
+    [-1.13, 1.13].forEach((ex) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.3, 0.14), edgeMat);
+      strip.position.set(ex, 1.68, 0.5);
+      group.add(strip);
+    });
+
+    const signPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.24, 0.92), signMat);
+    signPlane.position.set(0, 1.92, 0.56);
+    group.add(signPlane);
+  }
+
+  return group;
+}
+
+function createCollectibleMesh(kind: CollectibleKind): THREE.Group {
+  const group = new THREE.Group();
+
+  if (kind === 'poc') {
+    const crystal = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.42, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0x00e6ff,
+        emissive: 0x00e6ff,
+        emissiveIntensity: 1.3,
+        roughness: 0.15,
+        metalness: 0.35,
+      }),
+    );
+    group.add(crystal);
+
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(0.56, 0.032, 8, 22),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.65,
+      }),
+    );
+    ring.rotation.x = Math.PI / 3;
+    group.add(ring);
+  } else if (kind === 'un_passo') {
+    const coin = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.42, 0.12, 22),
+      new THREE.MeshStandardMaterial({
+        color: 0xf5c451,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.65,
+        roughness: 0.2,
+        metalness: 0.85,
+      }),
+    );
+    coin.rotation.x = Math.PI / 2;
+    group.add(coin);
+
+    const innerStar = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.22, 0),
+      new THREE.MeshBasicMaterial({ color: 0xfef9c3 }),
+    );
+    group.add(innerStar);
+  } else {
+    // Rare glowing gold star "CEO BYPASS"
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.48, 0),
+      new THREE.MeshStandardMaterial({
+        color: 0xfef08a,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.85,
+        roughness: 0.12,
+        metalness: 0.9,
+      }),
+    );
+    group.add(core);
+
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xf6e29c,
+      transparent: true,
+      opacity: 0.88,
+    });
+    const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 10, 28), haloMat);
+    const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 10, 28), haloMat);
+    ringB.rotation.x = Math.PI / 2;
+    group.add(ringA, ringB);
+
+    // Subtle vertical golden beacon beam so players spot CEO Bypass early
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.36, 4.6, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xf6e29c,
+        transparent: true,
+        opacity: 0.18,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    beam.position.y = 1.6;
+    group.add(beam);
+  }
+
+  return group;
+}
+
+function disposeObject3D(root: THREE.Object3D, preserveTextures?: Set<THREE.Texture>): void {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
+      obj.geometry.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      mats.forEach((mat) => {
+        if (!mat) return;
+        const stdMat = mat as THREE.MeshStandardMaterial;
+        if (stdMat.map && (!preserveTextures || !preserveTextures.has(stdMat.map))) {
+          stdMat.map.dispose();
+        }
+        mat.dispose();
+      });
+    }
+  });
+}
+
+/* ============================================================================
+   Main Component: SmorzaUseiView (3D Behind-the-Bird 5-Level Endless Runner)
    ============================================================================ */
 
 export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
   const sfxRef = useRef<SmorzaRunnerSfx | null>(null);
 
   const [phase, setPhase] = useState<GamePhase>('ready');
-  const [localMuted, setLocalMuted] = useState(false);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);
   const [avatarFailed, setAvatarFailed] = useState(false);
-  const [duckPressedUi, setDuckPressedUi] = useState(false);
-
+  const [slidePressedUi, setSlidePressedUi] = useState(false);
+  const [toasts, setToasts] = useState<FloatingToast[]>([]);
+  const [levelBanner, setLevelBanner] = useState<LevelBannerState | null>(null);
   const [gameOverQuote, setGameOverQuote] = useState<SmorzaQuoteItem>(
     () => SMORZA_GAMEOVER_QUOTES[0],
   );
@@ -1442,207 +1138,276 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
     score: 0,
     best: loadBestScore(),
     distance: 0,
-    speedMult: 1,
+    level: 1,
+    levelName: SMORZA_LEVELS[0].name,
+    levelAccent: SMORZA_LEVELS[0].accentHex,
+    levelProgress: 0,
+    scoreMultiplier: 1,
+    combo: 0,
     bypassRemaining: 0,
-    collectiblesCount: 0,
     smashedCount: 0,
     isNewBest: false,
   }));
 
-  const effectiveMuted = localMuted || globalMuted;
-  const mutedRef = useRef(effectiveMuted);
-  mutedRef.current = effectiveMuted;
+  const mutedRef = useRef(globalMuted);
+  mutedRef.current = globalMuted;
 
   const reducedMotionRef = useRef(false);
+  const toastIdRef = useRef(1);
+  const bannerTimeoutRef = useRef<number | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number; time: number; handled: boolean } | null>(
+    null,
+  );
 
-  // Mutable 60fps simulation state inside ref (zero React re-renders per frame!)
+  // Three.js scene references
+  const threeRef = useRef<{
+    scene: THREE.Scene;
+    camera: THREE.PerspectiveCamera;
+    renderer: THREE.WebGLRenderer;
+    fog: THREE.FogExp2;
+    trackTexture: THREE.CanvasTexture;
+    dividerMat: THREE.MeshStandardMaterial;
+    railMat: THREE.MeshStandardMaterial;
+    eqCapMat: THREE.MeshStandardMaterial;
+    rimLight: THREE.DirectionalLight;
+    bird: BirdRig;
+    chevrons: THREE.Mesh[];
+    eqPillars: EqPillar[];
+    particles: Particle3D[];
+    signCache: Map<string, THREE.CanvasTexture>;
+    hazardCache: Map<string, THREE.CanvasTexture>;
+    preservedTextures: Set<THREE.Texture>;
+    qualityMonitor: AdaptiveQualityMonitor;
+  } | null>(null);
+
+  // Mutable 60fps simulation state
   const simRef = useRef({
     phase: 'ready' as GamePhase,
     time: 0,
-    scrollDist: 0,
-    speed: BASE_SPEED,
+    speed: SMORZA_LEVELS[0].baseSpeed,
     score: 0,
     best: loadBestScore(),
     distance: 0,
-    collectiblesCount: 0,
+    level: 1,
+    combo: 0,
+    comboTimer: 0,
     smashedCount: 0,
     isNewBest: false,
     gameOverAtMs: 0,
 
     // Bird physics
-    birdY: GROUND_Y,
+    targetLane: 0 as LaneIndex,
+    birdX: 0,
+    birdY: 0,
     birdVy: 0,
     onGround: true,
-    jumpsUsed: 0,
     coyoteTimer: 0,
     jumpBufferTimer: 0,
-    duckHeld: false,
-    duckBlend: 0,
+    slideHeld: false,
+    slideTimer: 0,
+    slideBlend: 0,
     runPhase: 0,
-    wingFlap: 0,
+    wingFlapPhase: 0,
+    bankAngle: 0,
 
     // CEO Bypass power-up
     bypassTimer: 0,
     bypassBlend: 0,
-    bypassCooldown: 13.5,
+    bypassCooldown: 12,
+    bypassTrailAcc: 0,
 
     // Spawners & entities
     nextEntityId: 1,
-    nextObstacleTimer: 1.05,
-    lastObstacleKind: '' as string,
-    sameObstacleStreak: 0,
+    spawnTimer: 1.0,
     obstacles: [] as ObstacleEntity[],
     collectibles: [] as CollectibleEntity[],
-    particles: [] as Particle[],
-    floatingTexts: [] as FloatingText[],
-    bokeh: Array.from({ length: 14 }, (_, i): BokehLight => ({
-      x: (i * 78 + 30) % (WORLD_W + 100),
-      y: 44 + ((i * 53) % 190),
-      r: 18 + (i % 4) * 14,
-      speed: 0.04 + (i % 3) * 0.025,
-      alpha: 0.055 + (i % 3) * 0.025,
-      hue: i % 3 === 0 ? 'cyan' : 'gold',
-    })),
 
-    // Screen shake & HUD throttle
+    // Camera shake & HUD throttle
     shakeTime: 0,
     shakeIntensity: 0,
     hudSyncTimer: 0,
   });
 
-  // Subscribe to global mute & prefers-reduced-motion
-  useEffect(() => {
-    const unsub = subscribeGlobalAudioMuted((m) => setGlobalMuted(m));
-    const sfx = new SmorzaRunnerSfx();
-    sfxRef.current = sfx;
+  const pushToast = useCallback((text: string, color: string) => {
+    const id = toastIdRef.current++;
+    setToasts((prev) => [...prev.slice(-3), { id, text, color }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 950);
+  }, []);
 
-    if (typeof window !== 'undefined' && window.matchMedia) {
-      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-      reducedMotionRef.current = mq.matches;
-      const onChange = (e: MediaQueryListEvent) => {
-        reducedMotionRef.current = e.matches;
-      };
-      mq.addEventListener('change', onChange);
-      return () => {
-        unsub();
-        mq.removeEventListener('change', onChange);
-        sfx.dispose();
-        sfxRef.current = null;
-      };
+  const showLevelBanner = useCallback((cfg: SmorzaLevelConfig) => {
+    if (bannerTimeoutRef.current !== null) {
+      window.clearTimeout(bannerTimeoutRef.current);
     }
-
-    return () => {
-      unsub();
-      sfx.dispose();
-      sfxRef.current = null;
-    };
+    setLevelBanner({
+      level: cfg.level,
+      name: cfg.name,
+      subtitle: cfg.bannerSubtitle,
+      accent: cfg.accentHex,
+    });
+    bannerTimeoutRef.current = window.setTimeout(() => {
+      setLevelBanner(null);
+      bannerTimeoutRef.current = null;
+    }, 2700);
   }, []);
 
-  // Track native fullscreen changes
-  useEffect(() => {
-    const onFsChange = () => {
-      const active = Boolean(document.fullscreenElement);
-      setIsFullscreen(active);
-      if (!active) setIsPseudoFullscreen(false);
-    };
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
-
-  const spawnBurst = useCallback(
+  const spawnParticles3D = useCallback(
     (
       x: number,
       y: number,
+      z: number,
       count: number,
-      colors: string[],
-      shape: Particle['shape'] = 'circle',
+      colorHex: number,
       speedScale = 1,
+      scale = 0.16,
     ) => {
-      const s = simRef.current;
-      const actualCount = reducedMotionRef.current ? Math.ceil(count * 0.4) : count;
-      for (let i = 0; i < actualCount; i += 1) {
-        const angle = (Math.PI * 2 * i) / actualCount + (Math.random() - 0.5) * 0.6;
-        const spd = (70 + Math.random() * 190) * speedScale;
-        const maxLife = 0.28 + Math.random() * 0.34;
-        s.particles.push({
-          x,
-          y,
-          vx: Math.cos(angle) * spd,
-          vy: Math.sin(angle) * spd - 45,
-          size: shape === 'feather' ? 5 + Math.random() * 4 : 2.5 + Math.random() * 3.5,
-          life: maxLife,
-          maxLife,
-          color: colors[i % colors.length],
-          shape,
-          rotation: Math.random() * Math.PI * 2,
-          vRot: (Math.random() - 0.5) * 10,
-        });
+      const ctx3d = threeRef.current;
+      if (!ctx3d) return;
+      const profile = ctx3d.qualityMonitor.getProfile();
+      const motionMult = reducedMotionRef.current ? 0.35 : 1;
+      const actualCount = Math.max(2, Math.round(count * profile.particleScale * motionMult));
+
+      let spawned = 0;
+      for (let i = 0; i < ctx3d.particles.length && spawned < actualCount; i += 1) {
+        const p = ctx3d.particles[i];
+        if (p.active) continue;
+
+        p.active = true;
+        p.mesh.visible = true;
+        p.mesh.position.set(x, y, z);
+        const mat = p.mesh.material as THREE.MeshBasicMaterial;
+        mat.color.setHex(colorHex);
+        mat.opacity = 1;
+
+        const angle = Math.random() * Math.PI * 2;
+        const spread = (2.2 + Math.random() * 5.2) * speedScale;
+        p.vx = Math.cos(angle) * spread;
+        p.vy = (2.4 + Math.random() * 5.6) * speedScale;
+        p.vz = (Math.sin(angle) * spread) + 3.5;
+        p.vRotX = (Math.random() - 0.5) * 12;
+        p.vRotY = (Math.random() - 0.5) * 12;
+        p.maxLife = 0.32 + Math.random() * 0.34;
+        p.life = p.maxLife;
+        p.baseScale = scale * (0.7 + Math.random() * 0.65);
+        p.mesh.scale.setScalar(p.baseScale);
+        spawned += 1;
       }
     },
     [],
   );
 
-  const pushFloatingText = useCallback(
-    (x: number, y: number, text: string, color: string, scale = 1) => {
-      simRef.current.floatingTexts.push({
-        x,
-        y,
-        vy: -56,
-        text,
-        color,
-        life: 0.95,
-        maxLife: 0.95,
-        scale,
-      });
-    },
-    [],
-  );
-
-  const startNewRun = useCallback(() => {
+  const clearDynamicEntities = useCallback(() => {
+    const ctx3d = threeRef.current;
     const s = simRef.current;
-    s.phase = 'playing';
-    s.speed = BASE_SPEED;
-    s.score = 0;
-    s.distance = 0;
-    s.collectiblesCount = 0;
-    s.smashedCount = 0;
-    s.isNewBest = false;
-    s.birdY = GROUND_Y;
-    s.birdVy = 0;
-    s.onGround = true;
-    s.jumpsUsed = 0;
-    s.coyoteTimer = COYOTE_TIME_SEC;
-    s.jumpBufferTimer = 0;
-    s.duckHeld = false;
-    s.duckBlend = 0;
-    s.bypassTimer = 0;
-    s.bypassBlend = 0;
-    s.bypassCooldown = 13 + Math.random() * 4;
-    s.nextObstacleTimer = 0.95;
-    s.lastObstacleKind = '';
-    s.sameObstacleStreak = 0;
+    if (ctx3d) {
+      s.obstacles.forEach((o) => {
+        ctx3d.scene.remove(o.mesh);
+        disposeObject3D(o.mesh, ctx3d.preservedTextures);
+      });
+      s.collectibles.forEach((c) => {
+        ctx3d.scene.remove(c.mesh);
+        disposeObject3D(c.mesh, ctx3d.preservedTextures);
+      });
+      ctx3d.particles.forEach((p) => {
+        p.active = false;
+        p.mesh.visible = false;
+      });
+    }
     s.obstacles = [];
     s.collectibles = [];
-    s.particles = [];
-    s.floatingTexts = [];
-    s.shakeTime = 0;
-
-    setDuckPressedUi(false);
-    setPhase('playing');
-    setHud({
-      score: 0,
-      best: s.best,
-      distance: 0,
-      speedMult: 1,
-      bypassRemaining: 0,
-      collectiblesCount: 0,
-      smashedCount: 0,
-      isNewBest: false,
-    });
-    sfxRef.current?.playJump(mutedRef.current);
   }, []);
 
-  const executeJump = useCallback(() => {
+  const syncHudNow = useCallback(() => {
+    const s = simRef.current;
+    const lvl = getLevelForDistance(s.distance);
+    const levelProgress =
+      lvl.nextDistance === null
+        ? 1
+        : Math.max(
+            0,
+            Math.min(1, (s.distance - lvl.startDistance) / (lvl.nextDistance - lvl.startDistance)),
+          );
+    setHud({
+      score: Math.floor(s.score),
+      best: Math.floor(s.best),
+      distance: Math.floor(s.distance),
+      level: lvl.level,
+      levelName: lvl.name,
+      levelAccent: lvl.accentHex,
+      levelProgress,
+      scoreMultiplier: lvl.scoreMultiplier,
+      combo: s.combo,
+      bypassRemaining: s.bypassTimer,
+      smashedCount: s.smashedCount,
+      isNewBest: s.isNewBest,
+    });
+  }, []);
+
+  const startNewRun = useCallback(() => {
+    clearDynamicEntities();
+    const s = simRef.current;
+    const firstLevel = SMORZA_LEVELS[0];
+
+    s.phase = 'playing';
+    s.speed = firstLevel.baseSpeed;
+    s.score = 0;
+    s.distance = 0;
+    s.level = 1;
+    s.combo = 0;
+    s.comboTimer = 0;
+    s.smashedCount = 0;
+    s.isNewBest = false;
+    s.targetLane = 0;
+    s.birdX = 0;
+    s.birdY = 0;
+    s.birdVy = 0;
+    s.onGround = true;
+    s.coyoteTimer = COYOTE_TIME_SEC;
+    s.jumpBufferTimer = 0;
+    s.slideHeld = false;
+    s.slideTimer = 0;
+    s.slideBlend = 0;
+    s.bankAngle = 0;
+    s.bypassTimer = 0;
+    s.bypassBlend = 0;
+    s.bypassCooldown = 11 + Math.random() * 4;
+    s.spawnTimer = 0.85;
+    s.shakeTime = 0;
+
+    setSlidePressedUi(false);
+    setPhase('playing');
+    syncHudNow();
+    showLevelBanner(firstLevel);
+    sfxRef.current?.playJump(mutedRef.current);
+  }, [clearDynamicEntities, showLevelBanner, syncHudNow]);
+
+  const togglePause = useCallback(() => {
+    const s = simRef.current;
+    if (s.phase === 'playing') {
+      s.phase = 'paused';
+      setPhase('paused');
+    } else if (s.phase === 'paused') {
+      s.phase = 'playing';
+      setPhase('playing');
+    }
+  }, []);
+
+  const moveLane = useCallback(
+    (delta: -1 | 1) => {
+      const s = simRef.current;
+      if (s.phase !== 'playing') return;
+      const next = Math.max(-1, Math.min(1, s.targetLane + delta)) as LaneIndex;
+      if (next !== s.targetLane) {
+        s.targetLane = next;
+        sfxRef.current?.playLaneSwitch(mutedRef.current, delta);
+        spawnParticles3D(s.birdX, s.birdY + 0.5, 0.2, 5, 0x00e6ff, 0.55, 0.11);
+      }
+    },
+    [spawnParticles3D],
+  );
+
+  const triggerJump = useCallback(() => {
     const s = simRef.current;
     if (s.phase === 'ready') {
       startNewRun();
@@ -1654,787 +1419,1026 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
       }
       return;
     }
+    if (s.phase !== 'playing') return;
 
-    // First jump (on ground or within coyote window)
     if (s.onGround || s.coyoteTimer > 0) {
       s.birdVy = JUMP_VELOCITY;
       s.onGround = false;
       s.coyoteTimer = 0;
       s.jumpBufferTimer = 0;
-      s.jumpsUsed = 1;
-      s.wingFlap = 0;
+      s.slideTimer = 0;
+      s.slideHeld = false;
+      setSlidePressedUi(false);
+      s.wingFlapPhase = 0;
       sfxRef.current?.playJump(mutedRef.current);
-      spawnBurst(
-        BIRD_X - 4,
-        GROUND_Y - 4,
-        8,
-        ['#FDE68A', '#F5B324', '#00E6FF'],
-        'feather',
-        0.75,
-      );
-      return;
+      spawnParticles3D(s.birdX, 0.2, 0.25, 9, 0xfde68a, 0.85, 0.14);
+    } else {
+      s.jumpBufferTimer = JUMP_BUFFER_SEC;
     }
+  }, [spawnParticles3D, startNewRun]);
 
-    // Double jump in mid-air!
-    if (s.jumpsUsed < 2) {
-      s.birdVy = DOUBLE_JUMP_VELOCITY;
-      s.jumpsUsed = 2;
-      s.jumpBufferTimer = 0;
-      s.wingFlap = 0;
-      sfxRef.current?.playDoubleJump(mutedRef.current);
-      spawnBurst(
-        BIRD_X,
-        s.birdY - 14,
-        12,
-        ['#FEF08A', '#F5B324', '#00E6FF', '#FFFFFF'],
-        'feather',
-        1.05,
-      );
-      s.particles.push({
-        x: BIRD_X,
-        y: s.birdY - 8,
-        vx: 0,
-        vy: 0,
-        size: 14,
-        life: 0.28,
-        maxLife: 0.28,
-        color: s.bypassTimer > 0 ? '#F6E29C' : '#00E6FF',
-        shape: 'ring',
-        rotation: 0,
-        vRot: 0,
-      });
-      return;
-    }
-
-    // Buffer jump right before landing
-    s.jumpBufferTimer = JUMP_BUFFER_SEC;
-  }, [spawnBurst, startNewRun]);
-
-  const setDuckState = useCallback((active: boolean) => {
-    const s = simRef.current;
-    if (s.phase !== 'playing') {
-      s.duckHeld = false;
-      setDuckPressedUi(false);
-      return;
-    }
-    const wasHeld = s.duckHeld;
-    s.duckHeld = active;
-    setDuckPressedUi(active);
-
-    if (active && !wasHeld) {
-      sfxRef.current?.playDuck(mutedRef.current);
-      if (!s.onGround && s.birdVy < FAST_FALL_VELOCITY) {
-        s.birdVy = FAST_FALL_VELOCITY;
+  const triggerSlide = useCallback(
+    (held: boolean) => {
+      const s = simRef.current;
+      if (s.phase !== 'playing') {
+        s.slideHeld = false;
+        setSlidePressedUi(false);
+        return;
       }
+      s.slideHeld = held;
+      setSlidePressedUi(held);
+      if (held) {
+        s.slideTimer = Math.max(s.slideTimer, SLIDE_DURATION_SEC);
+        sfxRef.current?.playSlide(mutedRef.current);
+        if (!s.onGround && s.birdVy > FAST_FALL_VELOCITY) {
+          s.birdVy = FAST_FALL_VELOCITY;
+        }
+        spawnParticles3D(s.birdX, 0.22, 0.4, 7, 0xf6e29c, 0.7, 0.11);
+      }
+    },
+    [spawnParticles3D],
+  );
+
+  const triggerTimedSlide = useCallback(() => {
+    const s = simRef.current;
+    if (s.phase !== 'playing') return;
+    s.slideTimer = SLIDE_DURATION_SEC;
+    sfxRef.current?.playSlide(mutedRef.current);
+    if (!s.onGround && s.birdVy > FAST_FALL_VELOCITY) {
+      s.birdVy = FAST_FALL_VELOCITY;
     }
-  }, []);
+    spawnParticles3D(s.birdX, 0.22, 0.4, 7, 0xf6e29c, 0.7, 0.11);
+  }, [spawnParticles3D]);
 
   const toggleFullscreen = useCallback(() => {
     const el = containerRef.current;
     if (!el) return;
 
     if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => {
-        setIsPseudoFullscreen(false);
-      });
+      void document.exitFullscreen().catch(() => setIsPseudoFullscreen(false));
       return;
     }
-
     if (isPseudoFullscreen) {
       setIsPseudoFullscreen(false);
       return;
     }
-
     if (typeof el.requestFullscreen === 'function') {
-      void el.requestFullscreen().catch(() => {
-        setIsPseudoFullscreen(true);
-      });
+      void el.requestFullscreen().catch(() => setIsPseudoFullscreen(true));
     } else {
-      // iOS Safari fallback: clean full-viewport theater mode
       setIsPseudoFullscreen(true);
     }
   }, [isPseudoFullscreen]);
 
-  // Keyboard controls (Space / ArrowUp / W = Jump, ArrowDown / S = Duck, R = Restart)
+  // Audio mute subscription, SFX lifecycle, reduced-motion listener, fullscreen listener
+  useEffect(() => {
+    const unsub = subscribeGlobalAudioMuted((m) => setGlobalMuted(m));
+    const sfx = new SmorzaRunnerSfx();
+    sfxRef.current = sfx;
+
+    const onFsChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) setIsPseudoFullscreen(false);
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+
+    let cleanupMq: (() => void) | undefined;
+    if (typeof window !== 'undefined' && window.matchMedia) {
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      reducedMotionRef.current = mq.matches;
+      const onChange = (e: MediaQueryListEvent) => {
+        reducedMotionRef.current = e.matches;
+      };
+      mq.addEventListener('change', onChange);
+      cleanupMq = () => mq.removeEventListener('change', onChange);
+    }
+
+    return () => {
+      unsub();
+      document.removeEventListener('fullscreenchange', onFsChange);
+      cleanupMq?.();
+      if (bannerTimeoutRef.current !== null) {
+        window.clearTimeout(bannerTimeoutRef.current);
+      }
+      sfx.dispose();
+      sfxRef.current = null;
+    };
+  }, []);
+
+  // Keyboard controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+      if (e.repeat && (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'KeyA' || e.code === 'KeyD')) {
+        return;
+      }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') {
         e.preventDefault();
-        if (!e.repeat) {
-          executeJump();
-        }
+        moveLane(-1);
+      } else if (e.code === 'ArrowRight' || e.code === 'KeyD') {
+        e.preventDefault();
+        moveLane(1);
+      } else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
+        e.preventDefault();
+        triggerJump();
       } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
         e.preventDefault();
-        setDuckState(true);
-      } else if (e.code === 'KeyR' && !e.repeat && !e.metaKey && !e.ctrlKey) {
-        if (simRef.current.phase !== 'ready') {
+        triggerSlide(true);
+      } else if (e.code === 'KeyP' || e.code === 'Escape') {
+        if (simRef.current.phase === 'playing' || simRef.current.phase === 'paused') {
           e.preventDefault();
-          startNewRun();
+          togglePause();
         }
-      } else if (e.code === 'Escape' && isPseudoFullscreen) {
-        setIsPseudoFullscreen(false);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'ArrowDown' || e.code === 'KeyS') {
-        setDuckState(false);
+        triggerSlide(false);
       }
-    };
-
-    const onBlur = () => {
-      setDuckState(false);
     };
 
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
     };
-  }, [executeJump, isPseudoFullscreen, setDuckState, startNewRun]);
+  }, [moveLane, togglePause, triggerJump, triggerSlide]);
 
-  // Canvas swipe-down to duck + tap-anywhere to jump
-  const pointerSwipeRef = useRef<{
-    active: boolean;
-    startY: number;
-    didSwipeDuck: boolean;
-  }>({ active: false, startY: 0, didSwipeDuck: false });
-
-  const handleCanvasPointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLCanvasElement>) => {
-      e.preventDefault();
-      pointerSwipeRef.current = {
-        active: true,
-        startY: e.clientY,
-        didSwipeDuck: false,
-      };
-      // Immediate responsive jump on tap!
-      executeJump();
-    },
-    [executeJump],
-  );
-
-  const handleCanvasPointerMove = useCallback(
-    (e: ReactPointerEvent<HTMLCanvasElement>) => {
-      const p = pointerSwipeRef.current;
-      if (!p.active) return;
-      if (e.clientY - p.startY > 28 && !p.didSwipeDuck) {
-        p.didSwipeDuck = true;
-        setDuckState(true);
-      }
-    },
-    [setDuckState],
-  );
-
-  const handleCanvasPointerEnd = useCallback(() => {
-    const p = pointerSwipeRef.current;
-    if (p.didSwipeDuck) {
-      setDuckState(false);
-    }
-    p.active = false;
-    p.didSwipeDuck = false;
-  }, [setDuckState]);
-
-  // Main 60fps requestAnimationFrame Loop
+  // Three.js Scene Setup + 60fps Game Loop + Full Disposal
   useEffect(() => {
-    let rafId = 0;
-    let lastTs = performance.now();
+    const host = stageRef.current;
+    if (!host) return;
 
-    const spawnObstacleAndCollectible = () => {
-      const s = simRef.current;
-      const eligible = SMORZA_OBSTACLE_BLUEPRINTS.filter(
-        (bp) => s.score >= bp.minScore,
-      );
-      const pool = eligible.length > 0 ? eligible : [SMORZA_OBSTACLE_BLUEPRINTS[0]];
+    const qualityMonitor = new AdaptiveQualityMonitor();
+    const initialProfile = qualityMonitor.getProfile();
 
-      let chosen = pool[0];
-      const totalWeight = pool.reduce((acc, bp) => acc + bp.weight, 0);
-      for (let attempt = 0; attempt < 4; attempt += 1) {
-        let roll = Math.random() * totalWeight;
-        for (const bp of pool) {
-          roll -= bp.weight;
-          if (roll <= 0) {
-            chosen = bp;
-            break;
-          }
-        }
-        if (chosen.kind !== s.lastObstacleKind || s.sameObstacleStreak < 1) {
-          break;
-        }
-      }
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x070d17);
+    const fog = new THREE.FogExp2(0x070d17, 0.0138);
+    scene.fog = fog;
 
-      if (chosen.kind === s.lastObstacleKind) {
-        s.sameObstacleStreak += 1;
-      } else {
-        s.lastObstacleKind = chosen.kind;
-        s.sameObstacleStreak = 0;
-      }
+    const width = Math.max(320, host.clientWidth);
+    const height = Math.max(240, host.clientHeight);
+    const camera = new THREE.PerspectiveCamera(58, width / height, 0.2, 165);
+    camera.position.set(0, 3.85, 6.4);
+    camera.lookAt(0, 1.35, -14);
 
-      const spawnX = WORLD_W + 64;
-      const y =
-        chosen.lane === 'ground'
-          ? GROUND_Y - chosen.height
-          : GROUND_Y - FLYING_CLEARANCE_PX - chosen.height;
+    const renderer = new THREE.WebGLRenderer({
+      antialias: initialProfile.tier !== 'low',
+      powerPreference: 'high-performance',
+      alpha: false,
+    });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialProfile.dprCap));
+    renderer.setSize(width, height);
+    renderer.shadowMap.enabled = initialProfile.tier !== 'low';
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    host.appendChild(renderer.domElement);
 
-      s.obstacles.push({
-        id: s.nextEntityId++,
-        blueprint: chosen,
-        x: spawnX,
-        y,
-        w: chosen.width,
-        h: chosen.height,
-        phase: Math.random() * Math.PI * 2,
-        smashed: false,
+    // Studio Lighting (Hemisphere + Warm Key + Cyan/Gold Rim)
+    const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0b1220, 0.95);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff4d6, 1.4);
+    keyLight.position.set(7, 14, 9);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 48;
+    keyLight.shadow.camera.left = -10;
+    keyLight.shadow.camera.right = 10;
+    keyLight.shadow.camera.top = 14;
+    keyLight.shadow.camera.bottom = -14;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0x00e6ff, 1.0);
+    rimLight.position.set(-9, 6, -16);
+    scene.add(rimLight);
+
+    // 1. 3-Lane Brushed-Metal Audio Highway Deck
+    const trackTexture = createTrackTexture();
+    const trackMat = new THREE.MeshStandardMaterial({
+      map: trackTexture,
+      roughness: 0.55,
+      metalness: 0.45,
+    });
+    const trackMesh = new THREE.Mesh(new THREE.PlaneGeometry(9.2, 165), trackMat);
+    trackMesh.rotation.x = -Math.PI / 2;
+    trackMesh.position.set(0, 0, -68);
+    trackMesh.receiveShadow = true;
+    scene.add(trackMesh);
+
+    // Sub-deck dark floor extending outward under equalizer monoliths
+    const abyssFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(70, 165),
+      new THREE.MeshBasicMaterial({ color: 0x050912 }),
+    );
+    abyssFloor.rotation.x = -Math.PI / 2;
+    abyssFloor.position.set(0, -0.06, -68);
+    scene.add(abyssFloor);
+
+    // Glowing Lane Dividers (between lane -1, 0, +1)
+    const dividerMat = new THREE.MeshStandardMaterial({
+      color: 0x00e6ff,
+      emissive: 0x00e6ff,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    [-LANE_WIDTH / 2, LANE_WIDTH / 2].forEach((dx) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, 165), dividerMat);
+      strip.position.set(dx, 0.018, -68);
+      scene.add(strip);
+    });
+
+    // Outer Studio Guardrails
+    const railBaseMat = new THREE.MeshStandardMaterial({
+      color: 0x162235,
+      roughness: 0.4,
+      metalness: 0.72,
+    });
+    const railMat = new THREE.MeshStandardMaterial({
+      color: 0xf5c451,
+      emissive: 0xf5c451,
+      emissiveIntensity: 1.25,
+      roughness: 0.22,
+    });
+    [-4.65, 4.65].forEach((rx) => {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 165), railBaseMat);
+      curb.position.set(rx, 0.14, -68);
+      scene.add(curb);
+
+      const glowStrip = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.07, 165), railMat);
+      glowStrip.position.set(rx, 0.31, -68);
+      scene.add(glowStrip);
+    });
+
+    // 2. Scrolling Distance Chevrons on Track
+    const chevrons: THREE.Mesh[] = [];
+    const chevronGeo = new THREE.BoxGeometry(1.15, 0.02, 0.24);
+    const chevronMat = new THREE.MeshBasicMaterial({
+      color: 0x00e6ff,
+      transparent: true,
+      opacity: 0.26,
+    });
+    for (let i = 0; i < 16; i += 1) {
+      const chev = new THREE.Mesh(chevronGeo, chevronMat);
+      chev.position.set(0, 0.02, -i * 8.5);
+      scene.add(chev);
+      chevrons.push(chev);
+    }
+
+    // 3. Animated 3D Audio Equalizer Monoliths along both sides of the highway
+    const eqPillars: EqPillar[] = [];
+    const eqBodyMat = new THREE.MeshStandardMaterial({
+      color: 0x0f1a2d,
+      roughness: 0.48,
+      metalness: 0.52,
+    });
+    const eqCapMat = new THREE.MeshStandardMaterial({
+      color: 0x00e6ff,
+      emissive: 0x00e6ff,
+      emissiveIntensity: 1.5,
+      roughness: 0.2,
+    });
+    const eqBoxGeo = new THREE.BoxGeometry(1.35, 1, 1.35);
+    const eqCapGeo = new THREE.BoxGeometry(1.42, 0.24, 1.42);
+
+    for (let i = 0; i < 14; i += 1) {
+      const zPos = -i * 9.5;
+      [-1, 1].forEach((side) => {
+        const xPos = side * (6.6 + (i % 2) * 1.9);
+        const body = new THREE.Mesh(eqBoxGeo, eqBodyMat);
+        body.position.set(xPos, 2.5, zPos);
+        scene.add(body);
+
+        const cap = new THREE.Mesh(eqCapGeo, eqCapMat);
+        cap.position.set(xPos, 5.1, zPos);
+        scene.add(cap);
+
+        eqPillars.push({
+          mesh: body,
+          cap,
+          baseX: xPos,
+          phase: i * 0.65 + (side > 0 ? 1.7 : 0),
+          rowOffset: i,
+        });
       });
+    }
 
-      // Spawn rare ANTONIO CEO BYPASS star/feather when off cooldown
-      if (s.bypassTimer <= 0 && s.bypassCooldown <= 0) {
-        const bp = SMORZA_COLLECTIBLES.ceo_bypass;
+    // 4. Ambient Studio Star / Bokeh Motes
+    const starCount = 140;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i += 1) {
+      starPositions[i * 3] = (Math.random() - 0.5) * 62;
+      starPositions[i * 3 + 1] = 4 + Math.random() * 24;
+      starPositions[i * 3 + 2] = -10 - Math.random() * 120;
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    const starPoints = new THREE.Points(
+      starGeo,
+      new THREE.PointsMaterial({
+        color: 0xf6e29c,
+        size: 0.24,
+        transparent: true,
+        opacity: 0.55,
+      }),
+    );
+    scene.add(starPoints);
+
+    // 5. 3D Grumpy Golden Bird Hero
+    const bird = createBirdRig();
+    scene.add(bird.root);
+    scene.add(bird.shadowDisc);
+
+    // 6. Pre-allocated 3D Particle Pool
+    const particles: Particle3D[] = [];
+    const particleGeo = new THREE.OctahedronGeometry(1, 0);
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf6e29c,
+        transparent: true,
+        opacity: 1,
+      });
+      const mesh = new THREE.Mesh(particleGeo, mat);
+      mesh.visible = false;
+      scene.add(mesh);
+      particles.push({
+        mesh,
+        active: false,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        vRotX: 0,
+        vRotY: 0,
+        life: 0,
+        maxLife: 1,
+        baseScale: 0.14,
+      });
+    }
+
+    const signCache = new Map<string, THREE.CanvasTexture>();
+    const hazardCache = new Map<string, THREE.CanvasTexture>();
+    const preservedTextures = new Set<THREE.Texture>([trackTexture]);
+
+    threeRef.current = {
+      scene,
+      camera,
+      renderer,
+      fog,
+      trackTexture,
+      dividerMat,
+      railMat,
+      eqCapMat,
+      rimLight,
+      bird,
+      chevrons,
+      eqPillars,
+      particles,
+      signCache,
+      hazardCache,
+      preservedTextures,
+      qualityMonitor,
+    };
+
+    // Helper: Spawn Wave (always fair — guarantees at least 1 valid path!)
+    const spawnWave = (lvl: SmorzaLevelConfig) => {
+      const s = simRef.current;
+      const eligible = SMORZA_OBSTACLE_BLUEPRINTS.filter((b) => b.minLevel <= lvl.level);
+      const pickBlueprint = (allowedCategories?: ObstacleCategory[]): ObstacleBlueprint => {
+        const pool = allowedCategories
+          ? eligible.filter((b) => allowedCategories.includes(b.category))
+          : eligible;
+        const source = pool.length > 0 ? pool : eligible;
+        const totalWeight = source.reduce((acc, b) => acc + b.weight, 0);
+        let r = Math.random() * totalWeight;
+        for (const item of source) {
+          r -= item.weight;
+          if (r <= 0) return item;
+        }
+        return source[0];
+      };
+
+      const lanes: LaneIndex[] = [-1, 0, 1];
+      // Shuffle lanes
+      for (let i = lanes.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = lanes[i];
+        lanes[i] = lanes[j];
+        lanes[j] = tmp;
+      }
+
+      const spawnTwo = Math.random() < lvl.doubleLaneChance;
+      const obstacleCount = spawnTwo ? 2 : 1;
+      const usedLanes = new Set<LaneIndex>();
+
+      for (let i = 0; i < obstacleCount; i += 1) {
+        const lane = lanes[i];
+        usedLanes.add(lane);
+        const bp = pickBlueprint();
+        const mesh = createObstacleMesh(bp, signCache, hazardCache);
+        const signTex = signCache.get(bp.kind);
+        if (signTex) preservedTextures.add(signTex);
+        const hazTex = hazardCache.get(bp.accentColor);
+        if (hazTex) preservedTextures.add(hazTex);
+
+        mesh.position.set(LANE_XS[lane], 0, SPAWN_Z);
+        scene.add(mesh);
+
+        s.obstacles.push({
+          id: s.nextEntityId++,
+          blueprint: bp,
+          lane,
+          laneX: LANE_XS[lane],
+          z: SPAWN_Z,
+          mesh,
+          smashed: false,
+        });
+
+        // Occasionally place bonus collectibles OVER a low barrier or UNDER a high beam!
+        if (bp.category === 'low' && Math.random() < 0.42) {
+          const cKind: CollectibleKind = Math.random() < 0.55 ? 'poc' : 'un_passo';
+          const cMesh = createCollectibleMesh(cKind);
+          cMesh.position.set(LANE_XS[lane], 2.25, SPAWN_Z);
+          scene.add(cMesh);
+          s.collectibles.push({
+            id: s.nextEntityId++,
+            kind: cKind,
+            lane,
+            laneX: LANE_XS[lane],
+            baseY: 2.25,
+            z: SPAWN_Z,
+            phase: Math.random() * Math.PI * 2,
+            mesh: cMesh,
+            collected: false,
+          });
+        } else if (bp.category === 'high' && Math.random() < 0.45) {
+          const cKind: CollectibleKind = 'un_passo';
+          const cMesh = createCollectibleMesh(cKind);
+          cMesh.position.set(LANE_XS[lane], 0.58, SPAWN_Z);
+          scene.add(cMesh);
+          s.collectibles.push({
+            id: s.nextEntityId++,
+            kind: cKind,
+            lane,
+            laneX: LANE_XS[lane],
+            baseY: 0.58,
+            z: SPAWN_Z,
+            phase: Math.random() * Math.PI * 2,
+            mesh: cMesh,
+            collected: false,
+          });
+        }
+      }
+
+      // Open lane collectibles (or rare CEO Bypass!)
+      const openLane = lanes.find((l) => !usedLanes.has(l)) ?? 0;
+      const shouldSpawnBypass =
+        s.bypassTimer <= 0 && s.bypassCooldown <= 0 && Math.random() < lvl.bypassChance * 2.2;
+
+      if (shouldSpawnBypass) {
+        s.bypassCooldown = 18 + Math.random() * 6;
+        const cMesh = createCollectibleMesh('ceo_bypass');
+        cMesh.position.set(LANE_XS[openLane], 1.15, SPAWN_Z - 4);
+        scene.add(cMesh);
         s.collectibles.push({
           id: s.nextEntityId++,
           kind: 'ceo_bypass',
-          x: spawnX + chosen.width + 135,
-          baseY: GROUND_Y - 124,
-          radius: bp.radius,
-          phase: Math.random() * Math.PI * 2,
+          lane: openLane,
+          laneX: LANE_XS[openLane],
+          baseY: 1.15,
+          z: SPAWN_Z - 4,
+          phase: 0,
+          mesh: cMesh,
           collected: false,
         });
-        s.bypassCooldown = 19 + Math.random() * 8;
-        return;
-      }
-
-      // Spawn PoC or UN PASSO collectible along a fun rewarding path
-      if (Math.random() < 0.62) {
-        const kind: CollectibleKind = Math.random() < 0.56 ? 'poc' : 'un_passo';
-        const bp = SMORZA_COLLECTIBLES[kind];
-        let cx = spawnX + chosen.width / 2;
-        let cy = GROUND_Y - 126;
-
-        if (chosen.lane === 'air') {
-          // Reward ducking cleanly under the flying obstacle!
-          cy = GROUND_Y - 24;
-        } else if (Math.random() < 0.45) {
-          // Safe run-lane collectible slightly after obstacle
-          cx = spawnX + chosen.width + 115;
-          cy = GROUND_Y - 36;
-        } else {
-          // Jump-arc collectible above ground barrier
-          cy = Math.min(GROUND_Y - 122, y - 48);
+      } else if (Math.random() < 0.72) {
+        const trailCount = Math.random() < 0.5 ? 3 : 2;
+        const cKind: CollectibleKind = Math.random() < 0.62 ? 'poc' : 'un_passo';
+        for (let k = 0; k < trailCount; k += 1) {
+          const cz = SPAWN_Z - k * 4.2;
+          const cMesh = createCollectibleMesh(cKind);
+          cMesh.position.set(LANE_XS[openLane], 1.0, cz);
+          scene.add(cMesh);
+          s.collectibles.push({
+            id: s.nextEntityId++,
+            kind: cKind,
+            lane: openLane,
+            laneX: LANE_XS[openLane],
+            baseY: 1.0,
+            z: cz,
+            phase: k * 0.7,
+            mesh: cMesh,
+            collected: false,
+          });
         }
-
-        s.collectibles.push({
-          id: s.nextEntityId++,
-          kind,
-          x: cx,
-          baseY: cy,
-          radius: bp.radius,
-          phase: Math.random() * Math.PI * 2,
-          collected: false,
-        });
       }
     };
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
+    // ResizeObserver for crisp responsive viewport
+    const resizeObserver = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const w = Math.max(280, Math.floor(entry.contentRect.width));
+      const h = Math.max(220, Math.floor(entry.contentRect.height));
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    });
+    resizeObserver.observe(host);
+
+    // Reusable colors for smooth level / bypass lighting interpolation
+    const targetAccentColor = new THREE.Color();
+    const targetSecondaryColor = new THREE.Color();
+    const targetFogColor = new THREE.Color();
+    const goldColor = new THREE.Color(0xf6e29c);
+    const cyanColor = new THREE.Color(0x00e6ff);
+
+    let lastTime = performance.now();
+    let rafId = 0;
+    let lastQualityTier = initialProfile.tier;
+
+    const animate = (now: number) => {
+      rafId = window.requestAnimationFrame(animate);
+      const rawDtMs = now - lastTime;
+      lastTime = now;
+      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
+
+      // Adaptive quality sampling
+      const nextTier = qualityMonitor.sampleFrame(rawDtMs);
+      if (nextTier !== lastQualityTier) {
+        lastQualityTier = nextTier;
+        const prof = qualityMonitor.getProfile();
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.dprCap));
+        renderer.shadowMap.enabled = prof.tier !== 'low';
+      }
 
       const s = simRef.current;
-      s.time += dt;
+      const isPlaying = s.phase === 'playing';
+      const isPaused = s.phase === 'paused';
+      const motionScale = reducedMotionRef.current ? 0.35 : 1;
 
-      // Smooth CEO Bypass visual blend
-      const bypassTarget = s.bypassTimer > 0 ? 1 : 0;
-      s.bypassBlend += (bypassTarget - s.bypassBlend) * Math.min(1, dt * 7);
+      if (!isPaused) {
+        s.time += dt;
+      }
 
-      if (s.phase === 'ready') {
-        // Alive idle preview animation on start screen
-        s.scrollDist += 110 * dt;
-        s.runPhase += dt * 9.5;
-      } else if (s.phase === 'playing') {
-        // Progressive speed scaling
-        s.speed = Math.min(MAX_SPEED, BASE_SPEED + s.distance * 0.44);
-        const speedBoost = s.bypassTimer > 0 ? 1.12 : 1;
-        const frameSpeed = s.speed * speedBoost;
+      const activeLevel = getLevelForDistance(s.distance);
 
-        s.scrollDist += frameSpeed * dt;
-        s.distance += frameSpeed * dt * 0.05;
-        s.score += frameSpeed * dt * 0.045;
+      // Update gameplay simulation
+      if (isPlaying) {
+        // Speed scales smoothly within current level
+        const lvlProgress =
+          activeLevel.nextDistance === null
+            ? Math.min(1, (s.distance - activeLevel.startDistance) / 2500)
+            : Math.min(
+                1,
+                (s.distance - activeLevel.startDistance) /
+                  (activeLevel.nextDistance - activeLevel.startDistance),
+              );
+        const targetSpeed =
+          activeLevel.baseSpeed + (activeLevel.maxSpeed - activeLevel.baseSpeed) * lvlProgress;
+        const bypassBoost = s.bypassTimer > 0 ? 4.5 : 0;
+        s.speed += (targetSpeed + bypassBoost - s.speed) * Math.min(1, dt * 4);
 
-        // Timers
+        // Distance & score progression
+        const deltaMeters = s.speed * dt * 0.72;
+        s.distance += deltaMeters;
+        s.score += deltaMeters * 3.2 * activeLevel.scoreMultiplier;
+
+        if (s.score > s.best) {
+          s.best = s.score;
+          s.isNewBest = true;
+        }
+
+        // Level-up check!
+        const nextLevel = getLevelForDistance(s.distance);
+        if (nextLevel.level > s.level) {
+          s.level = nextLevel.level;
+          showLevelBanner(nextLevel);
+          sfxRef.current?.playLevelUp(mutedRef.current);
+          spawnParticles3D(s.birdX, s.birdY + 1.4, 0, 18, 0xf6e29c, 1.3, 0.18);
+          syncHudNow();
+        }
+
+        // Combo decay
+        if (s.combo > 0) {
+          s.comboTimer -= dt;
+          if (s.comboTimer <= 0) {
+            s.combo = 0;
+          }
+        }
+
+        // CEO Bypass countdown & golden trail
         if (s.bypassTimer > 0) {
           s.bypassTimer = Math.max(0, s.bypassTimer - dt);
-          // Trail of golden sparkles while CEO Bypass is active!
-          if (Math.random() < (reducedMotionRef.current ? 0.25 : 0.72)) {
-            s.particles.push({
-              x: BIRD_X - 18 + (Math.random() - 0.5) * 14,
-              y: s.birdY - 26 + (Math.random() - 0.5) * 28,
-              vx: -frameSpeed * 0.35 - Math.random() * 60,
-              vy: (Math.random() - 0.5) * 55,
-              size: 2.2 + Math.random() * 3,
-              life: 0.42,
-              maxLife: 0.42,
-              color: Math.random() < 0.5 ? '#FEF08A' : '#D4AF37',
-              shape: 'circle',
-              rotation: 0,
-              vRot: 0,
-            });
+          s.bypassTrailAcc += dt;
+          if (s.bypassTrailAcc >= 0.055) {
+            s.bypassTrailAcc = 0;
+            spawnParticles3D(s.birdX, s.birdY + 0.95, 0.55, 2, 0xf6e29c, 0.45, 0.12);
           }
         } else {
           s.bypassCooldown = Math.max(0, s.bypassCooldown - dt);
         }
 
-        if (s.coyoteTimer > 0) s.coyoteTimer = Math.max(0, s.coyoteTimer - dt);
-        if (s.jumpBufferTimer > 0) {
-          s.jumpBufferTimer = Math.max(0, s.jumpBufferTimer - dt);
-        }
+        // Lateral spring movement & banking
+        const targetX = LANE_XS[s.targetLane];
+        const prevX = s.birdX;
+        s.birdX += (targetX - s.birdX) * (1 - Math.exp(-17 * dt));
+        const lateralVel = (s.birdX - prevX) / dt;
+        const desiredBank = Math.max(-0.42, Math.min(0.42, -lateralVel * 0.032));
+        s.bankAngle += (desiredBank - s.bankAngle) * Math.min(1, dt * 16);
 
-        // Duck blend spring
-        const duckTarget = s.duckHeld && s.onGround ? 1 : 0;
-        s.duckBlend += (duckTarget - s.duckBlend) * Math.min(1, dt * 18);
-
-        // Bird vertical physics
-        if (!s.onGround) {
-          s.birdVy += GRAVITY * dt;
+        // Jump & Gravity physics
+        if (s.onGround) {
+          s.coyoteTimer = COYOTE_TIME_SEC;
+        } else {
+          s.coyoteTimer = Math.max(0, s.coyoteTimer - dt);
+          s.birdVy -= GRAVITY * dt;
           s.birdY += s.birdVy * dt;
-          s.wingFlap += dt;
-
-          if (s.birdY >= GROUND_Y) {
-            s.birdY = GROUND_Y;
+          s.wingFlapPhase += dt * 18;
+          if (s.birdY <= 0) {
+            s.birdY = 0;
             s.birdVy = 0;
             s.onGround = true;
-            s.jumpsUsed = 0;
-            s.coyoteTimer = COYOTE_TIME_SEC;
-
-            // Execute buffered jump immediately on touchdown!
             if (s.jumpBufferTimer > 0) {
               s.birdVy = JUMP_VELOCITY;
               s.onGround = false;
-              s.jumpsUsed = 1;
-              s.coyoteTimer = 0;
               s.jumpBufferTimer = 0;
               sfxRef.current?.playJump(mutedRef.current);
-              spawnBurst(
-                BIRD_X - 4,
-                GROUND_Y - 4,
-                7,
-                ['#FDE68A', '#F5B324'],
-                'feather',
-                0.7,
-              );
             }
           }
-        } else {
-          s.coyoteTimer = COYOTE_TIME_SEC;
-          s.runPhase += dt * (11 + (frameSpeed - BASE_SPEED) * 0.015);
+        }
+        s.jumpBufferTimer = Math.max(0, s.jumpBufferTimer - dt);
+
+        // Slide timer & smooth blend
+        if (s.slideTimer > 0 && !s.slideHeld) {
+          s.slideTimer = Math.max(0, s.slideTimer - dt);
+        }
+        const slidingActive = s.onGround && (s.slideHeld || s.slideTimer > 0);
+        const targetSlide = slidingActive ? 1 : 0;
+        s.slideBlend += (targetSlide - s.slideBlend) * Math.min(1, dt * 18);
+
+        // Spawn waves
+        s.spawnTimer -= dt;
+        if (s.spawnTimer <= 0) {
+          spawnWave(nextLevel);
+          const jitter = 0.88 + Math.random() * 0.24;
+          s.spawnTimer = nextLevel.spawnIntervalSec * jitter;
         }
 
-        // Obstacle spawner (fair minimum distance scaled to speed)
-        s.nextObstacleTimer -= dt;
-        if (s.nextObstacleTimer <= 0) {
-          spawnObstacleAndCollectible();
-          const minGapPx = Math.max(320, frameSpeed * 0.88);
-          const extraGapPx = 95 + Math.random() * 210;
-          s.nextObstacleTimer = (minGapPx + extraGapPx) / frameSpeed;
-        }
-
-        // Compute fair, slightly forgiving bird hitbox
-        const birdH = BIRD_STAND_H - (BIRD_STAND_H - BIRD_DUCK_H) * s.duckBlend;
-        const birdW = BIRD_STAND_W + (BIRD_DUCK_W - BIRD_STAND_W) * s.duckBlend;
-        const hbLeft = BIRD_X - birdW * 0.36;
-        const hbRight = BIRD_X + birdW * 0.38;
-        const hbBottom = s.birdY - 4;
-        const hbTop = s.birdY - birdH + 7;
-
-        // Update obstacles & check collisions
+        // Move & check obstacles
         for (let i = s.obstacles.length - 1; i >= 0; i -= 1) {
           const obs = s.obstacles[i];
-          obs.x -= frameSpeed * dt;
-          if (obs.x + obs.w < -80 || obs.smashed) {
-            s.obstacles.splice(i, 1);
-            continue;
+          obs.z += s.speed * dt;
+          obs.mesh.position.z = obs.z;
+
+          if (!obs.smashed && obs.z > -0.78 && obs.z < 0.78) {
+            const laneHit = Math.abs(s.birdX - obs.laneX) < 0.92;
+            if (laneHit) {
+              let collided = false;
+              if (obs.blueprint.category === 'low') {
+                collided = s.birdY < 0.86;
+              } else if (obs.blueprint.category === 'high') {
+                collided = !(s.slideBlend > 0.42 && s.birdY < 0.35);
+              } else {
+                collided = true;
+              }
+
+              if (collided) {
+                if (s.bypassTimer > 0) {
+                  // Smash right through in golden CEO Bypass mode!
+                  obs.smashed = true;
+                  obs.mesh.visible = false;
+                  const smashPts = Math.round(CEO_BYPASS_SMASH_POINTS * nextLevel.scoreMultiplier);
+                  s.score += smashPts;
+                  s.smashedCount += 1;
+                  s.shakeTime = 0.16;
+                  s.shakeIntensity = 0.26;
+                  sfxRef.current?.playSmash(mutedRef.current);
+                  spawnParticles3D(obs.laneX, 1.3, 0, 18, 0xf6e29c, 1.45, 0.2);
+                  pushToast(`SMASH +${smashPts}!`, '#FEF08A');
+                } else {
+                  // Game Over!
+                  s.phase = 'gameover';
+                  s.gameOverAtMs = performance.now();
+                  s.shakeTime = 0.36;
+                  s.shakeIntensity = 0.45;
+                  if (s.score > s.best) {
+                    s.best = s.score;
+                    s.isNewBest = true;
+                  }
+                  saveBestScore(s.best);
+                  sfxRef.current?.playCrash(mutedRef.current);
+                  spawnParticles3D(s.birdX, s.birdY + 1.0, 0, 24, 0xf59e0b, 1.5, 0.22);
+
+                  const quote =
+                    pickWithoutRecentRepeat(SMORZA_GAMEOVER_QUOTES, 'smorza-gameover') ??
+                    SMORZA_GAMEOVER_QUOTES[0];
+                  setGameOverQuote(quote);
+                  setPhase('gameover');
+                  syncHudNow();
+                  break;
+                }
+              }
+            }
           }
 
-          const ox1 = obs.x + 7;
-          const ox2 = obs.x + obs.w - 7;
-          const oy1 = obs.y + 6;
-          const oy2 = obs.y + obs.h - 4;
-
-          const overlaps =
-            hbRight > ox1 && hbLeft < ox2 && hbBottom > oy1 && hbTop < oy2;
-
-          if (overlaps) {
-            if (s.bypassTimer > 0) {
-              // ANTONIO CEO BYPASS: Smash right through obstacles for bonus points!
-              obs.smashed = true;
-              s.smashedCount += 1;
-              s.score += CEO_BYPASS_SMASH_POINTS;
-              sfxRef.current?.playSmash(mutedRef.current);
-              spawnBurst(
-                obs.x + obs.w / 2,
-                obs.y + obs.h / 2,
-                16,
-                ['#FEF08A', '#F5B324', obs.blueprint.accentColor, '#FFFFFF'],
-                'shard',
-                1.35,
-              );
-              pushFloatingText(
-                obs.x + obs.w / 2,
-                obs.y - 8,
-                `+${CEO_BYPASS_SMASH_POINTS} SMORZATO!`,
-                '#FEF08A',
-                1.12,
-              );
-              if (!reducedMotionRef.current) {
-                s.shakeTime = 0.16;
-                s.shakeIntensity = 5;
-              }
-            } else {
-              // Collision -> Game Over
-              s.phase = 'gameover';
-              s.gameOverAtMs = performance.now();
-              s.duckHeld = false;
-              setDuckPressedUi(false);
-              sfxRef.current?.playCollisionThud(mutedRef.current);
-
-              const finalScore = Math.floor(s.score);
-              let isNewBest = false;
-              if (finalScore > s.best) {
-                s.best = finalScore;
-                isNewBest = true;
-                s.isNewBest = true;
-                saveBestScore(finalScore);
-              }
-
-              spawnBurst(
-                BIRD_X + 8,
-                s.birdY - birdH * 0.5,
-                18,
-                ['#FDE68A', '#F5B324', '#FB923C', '#EF4444'],
-                'feather',
-                1.15,
-              );
-              if (!reducedMotionRef.current) {
-                s.shakeTime = 0.28;
-                s.shakeIntensity = 8;
-              }
-
-              const pickedQuote =
-                pickWithoutRecentRepeat(
-                  SMORZA_GAMEOVER_QUOTES,
-                  'smorza-gameover-quote',
-                ) ?? SMORZA_GAMEOVER_QUOTES[0];
-              setGameOverQuote(pickedQuote);
-              setPhase('gameover');
-              setHud({
-                score: finalScore,
-                best: s.best,
-                distance: Math.floor(s.distance),
-                speedMult: Number((s.speed / BASE_SPEED).toFixed(1)),
-                bypassRemaining: 0,
-                collectiblesCount: s.collectiblesCount,
-                smashedCount: s.smashedCount,
-                isNewBest,
-              });
-              break;
-            }
+          if (obs.z > DESPAWN_Z) {
+            scene.remove(obs.mesh);
+            disposeObject3D(obs.mesh, preservedTextures);
+            s.obstacles.splice(i, 1);
           }
         }
 
-        // Update collectibles & check pickup
-        const birdCx = BIRD_X;
-        const birdCy = s.birdY - birdH * 0.5;
+        // Move & check collectibles
         for (let i = s.collectibles.length - 1; i >= 0; i -= 1) {
           const c = s.collectibles[i];
-          c.x -= frameSpeed * dt;
-          if (c.x + c.radius < -60 || c.collected) {
-            s.collectibles.splice(i, 1);
-            continue;
+          c.z += s.speed * dt;
+          c.phase += dt * 4.2;
+          c.mesh.position.z = c.z;
+          c.mesh.position.y = c.baseY + Math.sin(c.phase) * 0.18;
+          c.mesh.rotation.y += dt * (c.kind === 'ceo_bypass' ? 3.4 : 2.5);
+
+          if (!c.collected && c.z > -1.05 && c.z < 1.05) {
+            const dx = Math.abs(s.birdX - c.laneX);
+            const birdCenterY = s.birdY + (s.slideBlend > 0.4 ? 0.55 : 1.05);
+            const dy = Math.abs(birdCenterY - c.mesh.position.y);
+            if (dx < 1.08 && dy < 1.15) {
+              c.collected = true;
+              c.mesh.visible = false;
+              const bp = SMORZA_COLLECTIBLES[c.kind];
+              s.combo += 1;
+              s.comboTimer = COMBO_WINDOW_SEC;
+              const comboBonus = 1 + Math.min(s.combo - 1, 8) * 0.12;
+              const pts = Math.round(bp.points * nextLevel.scoreMultiplier * comboBonus);
+              s.score += pts;
+
+              if (c.kind === 'ceo_bypass') {
+                s.bypassTimer = CEO_BYPASS_DURATION_SEC;
+                const sub =
+                  pickWithoutRecentRepeat(SMORZA_BYPASS_SUBTITLES, 'smorza-bypass') ??
+                  SMORZA_BYPASS_SUBTITLES[0];
+                setBypassSubtitle(sub.text);
+                sfxRef.current?.playCeoBypassChord(mutedRef.current);
+                spawnParticles3D(c.laneX, c.mesh.position.y, 0, 22, 0xf6e29c, 1.4, 0.18);
+                pushToast(`★ CEO BYPASS +${pts}!`, '#FEF08A');
+              } else {
+                const isGold = c.kind === 'un_passo';
+                sfxRef.current?.playCollect(mutedRef.current, isGold, s.combo);
+                spawnParticles3D(
+                  c.laneX,
+                  c.mesh.position.y,
+                  0,
+                  10,
+                  isGold ? 0xf5c451 : 0x00e6ff,
+                  1.0,
+                  0.14,
+                );
+                pushToast(`+${pts} ${bp.label}`, bp.accentColor);
+              }
+            }
           }
 
-          const dx = c.x - birdCx;
-          const dy = c.baseY - birdCy;
-          const hitR = c.radius + 26;
-          if (dx * dx + dy * dy <= hitR * hitR) {
-            c.collected = true;
-            const bp = SMORZA_COLLECTIBLES[c.kind];
-            s.score += bp.points;
-            s.collectiblesCount += 1;
-
-            if (c.kind === 'ceo_bypass') {
-              s.bypassTimer = CEO_BYPASS_DURATION_SEC;
-              const sub =
-                pickWithoutRecentRepeat(
-                  SMORZA_BYPASS_SUBTITLES,
-                  'smorza-bypass-sub',
-                ) ?? SMORZA_BYPASS_SUBTITLES[0];
-              setBypassSubtitle(sub.text);
-              sfxRef.current?.playCeoBypassChord(mutedRef.current);
-              spawnBurst(
-                c.x,
-                c.baseY,
-                22,
-                ['#FFFFFF', '#FEF08A', '#D4AF37', '#F59E0B'],
-                'circle',
-                1.4,
-              );
-              s.particles.push({
-                x: c.x,
-                y: c.baseY,
-                vx: 0,
-                vy: 0,
-                size: 18,
-                life: 0.45,
-                maxLife: 0.45,
-                color: '#F6E29C',
-                shape: 'ring',
-                rotation: 0,
-                vRot: 0,
-              });
-              pushFloatingText(
-                c.x,
-                c.baseY - 18,
-                `+${bp.points} CEO BYPASS!`,
-                '#FEF08A',
-                1.2,
-              );
-            } else {
-              const isGold = c.kind === 'un_passo';
-              sfxRef.current?.playCollect(mutedRef.current, isGold);
-              spawnBurst(
-                c.x,
-                c.baseY,
-                10,
-                isGold
-                  ? ['#FEF9C3', '#F5B82E', '#D4AF37']
-                  : ['#CFFAFE', '#00E6FF', '#38BDF8'],
-                'circle',
-                0.9,
-              );
-              pushFloatingText(
-                c.x,
-                c.baseY - 14,
-                `+${bp.points} ${bp.label}`,
-                bp.accentColor,
-                1.02,
-              );
-            }
+          if (c.z > DESPAWN_Z) {
+            scene.remove(c.mesh);
+            disposeObject3D(c.mesh, preservedTextures);
+            s.collectibles.splice(i, 1);
           }
         }
 
         // Throttled HUD sync (~12Hz)
         s.hudSyncTimer += dt;
-        if (s.hudSyncTimer >= 0.08) {
+        if (s.hudSyncTimer >= 0.085) {
           s.hudSyncTimer = 0;
-          const curScore = Math.floor(s.score);
-          const liveBest = Math.max(s.best, curScore);
-          setHud({
-            score: curScore,
-            best: liveBest,
-            distance: Math.floor(s.distance),
-            speedMult: Number((s.speed / BASE_SPEED).toFixed(1)),
-            bypassRemaining: s.bypassTimer,
-            collectiblesCount: s.collectiblesCount,
-            smashedCount: s.smashedCount,
-            isNewBest: curScore > s.best,
-          });
+          syncHudNow();
         }
       }
 
-      // Update particles & floating texts in all phases
-      for (let i = s.particles.length - 1; i >= 0; i -= 1) {
-        const p = s.particles[i];
-        p.life -= dt;
-        if (p.life <= 0) {
-          s.particles.splice(i, 1);
-          continue;
-        }
-        if (p.shape === 'ring') {
-          p.size += dt * 165;
-        } else {
-          p.x += p.vx * dt;
-          p.y += p.vy * dt;
-          p.vy += 420 * dt;
-          p.rotation += p.vRot * dt;
+      // Smooth CEO Bypass visual blend
+      const bypassTarget = s.bypassTimer > 0 ? 1 : 0;
+      s.bypassBlend += (bypassTarget - s.bypassBlend) * Math.min(1, dt * 6);
+
+      // Scroll Highway Environment (active while playing, gentle idle glide in ready)
+      const envSpeed = isPlaying ? s.speed : s.phase === 'ready' ? 9.5 : 0;
+      if (!isPaused && envSpeed > 0) {
+        trackTexture.offset.y -= envSpeed * dt * 0.095;
+
+        chevrons.forEach((chev) => {
+          chev.position.z += envSpeed * dt;
+          if (chev.position.z > 10) {
+            chev.position.z -= 16 * 8.5;
+          }
+        });
+
+        eqPillars.forEach((pillar) => {
+          pillar.mesh.position.z += envSpeed * dt;
+          if (pillar.mesh.position.z > 12) {
+            pillar.mesh.position.z -= 14 * 9.5;
+          }
+          pillar.cap.position.z = pillar.mesh.position.z;
+        });
+      }
+
+      // Animate 3D Audio Equalizer Monoliths (pulsing spectrum)
+      if (!isPaused) {
+        eqPillars.forEach((pillar) => {
+          const w1 = Math.sin(s.time * 3.1 + pillar.phase);
+          const w2 = Math.cos(s.time * 1.9 - pillar.phase * 1.4);
+          const norm = 0.25 + 0.75 * ((w1 * 0.55 + w2 * 0.45 + 1) * 0.5);
+          const h = 1.6 + norm * (5.8 + s.bypassBlend * 2.2) * (0.45 + 0.55 * motionScale);
+          pillar.mesh.scale.y = h;
+          pillar.mesh.position.y = h * 0.5;
+          pillar.cap.position.y = h + 0.16;
+        });
+      }
+
+      // Dynamic Level & CEO Bypass Color Grading
+      const overdriveGold = activeLevel.isOverdrive || s.bypassBlend > 0.25;
+      targetAccentColor.set(overdriveGold ? '#F6E29C' : activeLevel.accentHex);
+      targetSecondaryColor.set(overdriveGold ? '#F59E0B' : activeLevel.secondaryHex);
+      targetFogColor.setHex(s.bypassBlend > 0.25 ? 0x16120a : activeLevel.fogHex);
+
+      dividerMat.color.lerp(targetAccentColor, dt * 3.5);
+      dividerMat.emissive.lerp(targetAccentColor, dt * 3.5);
+      railMat.color.lerp(targetSecondaryColor, dt * 3.5);
+      railMat.emissive.lerp(targetSecondaryColor, dt * 3.5);
+      eqCapMat.color.lerp(targetAccentColor, dt * 3.5);
+      eqCapMat.emissive.lerp(targetAccentColor, dt * 3.5);
+      rimLight.color.lerp(targetAccentColor, dt * 3.5);
+      fog.color.lerp(targetFogColor, dt * 2.5);
+      if (scene.background instanceof THREE.Color) {
+        scene.background.lerp(targetFogColor, dt * 2.5);
+      }
+
+      // Animate 3D Bird Hero
+      if (!isPaused) {
+        s.runPhase += dt * (isPlaying ? 14 + s.speed * 0.16 : 6.5);
+      }
+      const runBounce =
+        s.onGround && s.phase !== 'gameover'
+          ? Math.abs(Math.sin(s.runPhase)) * 0.14 * (1 - s.slideBlend * 0.8) * motionScale
+          : 0;
+
+      bird.root.position.set(s.birdX, s.birdY + runBounce, 0);
+      bird.root.rotation.z = s.bankAngle;
+      bird.root.rotation.y = -s.bankAngle * 0.55;
+
+      // Body squash/stretch for slide & jump
+      const scaleY = 1 - s.slideBlend * 0.46;
+      const scaleX = 1 + s.slideBlend * 0.16;
+      const scaleZ = 1 + s.slideBlend * 0.22;
+      bird.bodyGroup.scale.set(scaleX, scaleY, scaleZ);
+      bird.bodyGroup.position.y = -s.slideBlend * 0.16;
+      bird.bodyGroup.rotation.x = s.slideBlend * 0.22 + (s.onGround ? 0 : Math.max(-0.28, Math.min(0.28, -s.birdVy * 0.02)));
+
+      // Wings: hug body while running, spread & flap when jumping!
+      if (!s.onGround) {
+        const flap = Math.sin(s.wingFlapPhase) * 0.52;
+        bird.leftWing.rotation.z = -0.85 + flap;
+        bird.rightWing.rotation.z = 0.85 - flap;
+      } else if (s.slideBlend > 0.35) {
+        bird.leftWing.rotation.z = -0.45;
+        bird.rightWing.rotation.z = 0.45;
+      } else {
+        const jogFlap = Math.sin(s.runPhase) * 0.14;
+        bird.leftWing.rotation.z = -0.14 + jogFlap;
+        bird.rightWing.rotation.z = 0.14 - jogFlap;
+      }
+
+      // Running orange feet
+      if (s.onGround && s.slideBlend < 0.4 && s.phase !== 'gameover') {
+        const stride = Math.sin(s.runPhase) * 0.65;
+        bird.leftLeg.rotation.x = stride;
+        bird.rightLeg.rotation.x = -stride;
+      } else {
+        bird.leftLeg.rotation.x = 0.55;
+        bird.rightLeg.rotation.x = 0.55;
+      }
+
+      // Fanned tail feathers bobbing
+      bird.tailGroup.rotation.x = Math.sin(s.runPhase * 1.4) * 0.12 * motionScale;
+
+      // CEO Bypass golden glow & spinning halo
+      bird.haloRing.visible = s.bypassBlend > 0.04;
+      if (bird.haloRing.visible) {
+        bird.haloRing.rotation.z = s.time * 4.2;
+        const pulse = 0.95 + Math.sin(s.time * 10) * 0.08;
+        bird.haloRing.scale.setScalar(pulse * s.bypassBlend);
+      }
+      bird.bypassLight.intensity = s.bypassBlend * 4.5 + (activeLevel.isOverdrive ? 1.2 : 0);
+      bird.bodyMat.emissiveIntensity = 0.18 + s.bypassBlend * 0.72;
+      bird.headphoneGlowMat.color.lerp(s.bypassBlend > 0.2 ? goldColor : cyanColor, dt * 8);
+      bird.headphoneGlowMat.emissive.lerp(s.bypassBlend > 0.2 ? goldColor : cyanColor, dt * 8);
+
+      // Ground contact shadow follows bird X & scales with height
+      const shadowScale = Math.max(0.32, 1 - s.birdY * 0.24);
+      bird.shadowDisc.position.x = s.birdX;
+      bird.shadowDisc.scale.setScalar(shadowScale);
+
+      // Update 3D Particle Pool
+      if (!isPaused) {
+        for (let i = 0; i < particles.length; i += 1) {
+          const p = particles[i];
+          if (!p.active) continue;
+          p.life -= dt;
+          if (p.life <= 0) {
+            p.active = false;
+            p.mesh.visible = false;
+            continue;
+          }
+          p.vy -= 14 * dt;
+          p.mesh.position.x += p.vx * dt;
+          p.mesh.position.y += p.vy * dt;
+          p.mesh.position.z += p.vz * dt;
+          p.mesh.rotation.x += p.vRotX * dt;
+          p.mesh.rotation.y += p.vRotY * dt;
+          const ratio = p.life / p.maxLife;
+          p.mesh.scale.setScalar(p.baseScale * ratio);
+          (p.mesh.material as THREE.MeshBasicMaterial).opacity = ratio;
         }
       }
 
-      for (let i = s.floatingTexts.length - 1; i >= 0; i -= 1) {
-        const ft = s.floatingTexts[i];
-        ft.life -= dt;
-        if (ft.life <= 0) {
-          s.floatingTexts.splice(i, 1);
-          continue;
-        }
-        ft.y += ft.vy * dt;
-      }
-
-      if (s.shakeTime > 0) {
+      // Third-person camera follow + subtle shake
+      let shakeX = 0;
+      let shakeY = 0;
+      if (s.shakeTime > 0 && !reducedMotionRef.current) {
         s.shakeTime = Math.max(0, s.shakeTime - dt);
+        shakeX = (Math.random() - 0.5) * s.shakeIntensity;
+        shakeY = (Math.random() - 0.5) * s.shakeIntensity;
       }
+      const targetCamX = s.birdX * 0.48 + shakeX;
+      const targetCamY = 3.85 + s.birdY * 0.22 - s.slideBlend * 0.28 + shakeY;
+      camera.position.x += (targetCamX - camera.position.x) * Math.min(1, dt * 8);
+      camera.position.y += (targetCamY - camera.position.y) * Math.min(1, dt * 8);
+      camera.lookAt(s.birdX * 0.34, 1.35 + s.birdY * 0.14, -15);
 
-      // Render Frame
-      const canvas = canvasRef.current;
-      if (canvas) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = Math.round(WORLD_W * dpr);
-        const targetH = Math.round(WORLD_H * dpr);
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.save();
-          ctx.scale(dpr, dpr);
-
-          if (s.shakeTime > 0 && !reducedMotionRef.current) {
-            const mag = s.shakeIntensity * (s.shakeTime / 0.28);
-            ctx.translate(
-              (Math.random() - 0.5) * mag * 2,
-              (Math.random() - 0.5) * mag * 2,
-            );
-          }
-
-          drawBackground(
-            ctx,
-            s.time,
-            s.scrollDist,
-            s.bypassBlend,
-            reducedMotionRef.current,
-            s.bokeh,
-          );
-
-          // Collectibles
-          for (const c of s.collectibles) {
-            drawCollectible(ctx, c, s.time);
-          }
-
-          // Obstacles
-          for (const obs of s.obstacles) {
-            drawObstacle(ctx, obs, s.time, s.bypassTimer > 0);
-          }
-
-          // Hero Bird
-          drawBirdHero(
-            ctx,
-            BIRD_X,
-            s.birdY,
-            s.birdVy,
-            s.onGround,
-            s.duckBlend,
-            s.runPhase,
-            s.wingFlap,
-            s.bypassTimer > 0,
-            s.phase === 'gameover',
-            s.time,
-          );
-
-          // Particles
-          for (const p of s.particles) {
-            const alpha = Math.max(0, p.life / p.maxLife);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            if (p.shape === 'ring') {
-              ctx.strokeStyle = p.color;
-              ctx.lineWidth = 2.5 * alpha;
-              ctx.beginPath();
-              ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-              ctx.stroke();
-            } else if (p.shape === 'feather') {
-              ctx.translate(p.x, p.y);
-              ctx.rotate(p.rotation);
-              ctx.fillStyle = p.color;
-              ctx.beginPath();
-              ctx.ellipse(0, 0, p.size, p.size * 0.45, 0, 0, Math.PI * 2);
-              ctx.fill();
-            } else if (p.shape === 'shard') {
-              ctx.translate(p.x, p.y);
-              ctx.rotate(p.rotation);
-              ctx.fillStyle = p.color;
-              ctx.fillRect(-p.size, -p.size * 0.6, p.size * 2, p.size * 1.2);
-            } else {
-              ctx.fillStyle = p.color;
-              ctx.beginPath();
-              ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-              ctx.fill();
-            }
-            ctx.restore();
-          }
-
-          // Floating score popups
-          for (const ft of s.floatingTexts) {
-            const alpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.font = `900 ${Math.round(14 * ft.scale)}px 'JetBrains Mono', monospace`;
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.strokeStyle = 'rgba(6, 11, 21, 0.88)';
-            ctx.lineWidth = 4;
-            ctx.strokeText(ft.text, ft.x, ft.y);
-            ctx.fillStyle = ft.color;
-            ctx.fillText(ft.text, ft.x, ft.y);
-            ctx.restore();
-          }
-
-          // Floating ANTONIO CEO BYPASS golden banner inside canvas
-          if (s.bypassTimer > 0 && s.phase === 'playing') {
-            const pct = Math.max(0, Math.min(1, s.bypassTimer / CEO_BYPASS_DURATION_SEC));
-            const bannerW = 390;
-            const bannerH = 44;
-            const bx = (WORLD_W - bannerW) / 2;
-            const by = 16;
-
-            ctx.save();
-            ctx.shadowColor = 'rgba(246, 226, 156, 0.48)';
-            ctx.shadowBlur = 18;
-            const bGrad = ctx.createLinearGradient(bx, by, bx + bannerW, by + bannerH);
-            bGrad.addColorStop(0, 'rgba(120, 53, 15, 0.92)');
-            bGrad.addColorStop(0.5, 'rgba(161, 98, 7, 0.94)');
-            bGrad.addColorStop(1, 'rgba(120, 53, 15, 0.92)');
-            ctx.fillStyle = bGrad;
-            drawRoundedRect(ctx, bx, by, bannerW, bannerH, 12);
-            ctx.fill();
-            ctx.strokeStyle = '#F6E29C';
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-            ctx.shadowBlur = 0;
-
-            ctx.fillStyle = '#FEF9C3';
-            ctx.font = "800 13px 'Inter', sans-serif";
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(`★ ${CEO_BYPASS_BANNER_TEXT} ★`, WORLD_W / 2, by + 16);
-
-            // Progress bar
-            const barX = bx + 18;
-            const barY = by + 31;
-            const barW = bannerW - 36;
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
-            drawRoundedRect(ctx, barX, barY, barW, 5.5, 3);
-            ctx.fill();
-            ctx.fillStyle = '#FEF08A';
-            drawRoundedRect(ctx, barX, barY, Math.max(4, barW * pct), 5.5, 3);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          ctx.restore();
-        }
-      }
-
-      rafId = requestAnimationFrame(tick);
+      renderer.render(scene, camera);
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [pushFloatingText, spawnBurst]);
+    rafId = window.requestAnimationFrame(animate);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      resizeObserver.disconnect();
+      clearDynamicEntities();
+      disposeObject3D(scene);
+      signCache.forEach((t) => t.dispose());
+      hazardCache.forEach((t) => t.dispose());
+      trackTexture.dispose();
+      renderer.dispose();
+      if (renderer.domElement.parentNode === host) {
+        host.removeChild(renderer.domElement);
+      }
+      threeRef.current = null;
+    };
+  }, [clearDynamicEntities, pushToast, showLevelBanner, spawnParticles3D, syncHudNow]);
+
+  // Touch / Pointer Swipe Controls on 3D Canvas
+  const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (phase !== 'playing') return;
+    pointerStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      time: performance.now(),
+      handled: false,
+    };
+  };
+
+  const handleStagePointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = pointerStartRef.current;
+    if (!start || start.handled || phase !== 'playing') return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    const threshold = 26;
+
+    if (Math.abs(dx) > threshold || Math.abs(dy) > threshold) {
+      start.handled = true;
+      if (Math.abs(dx) > Math.abs(dy)) {
+        moveLane(dx < 0 ? -1 : 1);
+      } else if (dy < 0) {
+        triggerJump();
+      } else {
+        triggerTimedSlide();
+      }
+    }
+  };
+
+  const handleStagePointerUp = () => {
+    const start = pointerStartRef.current;
+    pointerStartRef.current = null;
+    if (!start || start.handled || phase !== 'playing') return;
+    if (performance.now() - start.time < 240) {
+      triggerJump();
+    }
+  };
 
   const avatarSrc = `${import.meta.env.BASE_URL}assets/home/card_smorza_usei.jpg`;
-  const inAnyFullscreen = isFullscreen || isPseudoFullscreen;
+  const isExpanded = isFullscreen || isPseudoFullscreen;
 
   return (
     <div
@@ -2444,24 +2448,21 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
         flexDirection: 'column',
         gap: 10,
         width: '100%',
-        maxWidth: inAnyFullscreen ? '100%' : 980,
+        maxWidth: isExpanded ? 'none' : 980,
         margin: '0 auto',
+        padding: isExpanded ? '10px 14px max(12px, env(safe-area-inset-bottom))' : '4px 0 12px',
         ...(isPseudoFullscreen
           ? {
               position: 'fixed',
               inset: 0,
               zIndex: 90,
               background: '#070D17',
-              padding: '10px 12px max(12px, env(safe-area-inset-bottom))',
               overflowY: 'auto',
-              justifyContent: 'center',
             }
           : isFullscreen
             ? {
                 background: '#070D17',
-                padding: '12px 16px',
                 minHeight: '100dvh',
-                justifyContent: 'center',
               }
             : {}),
       }}
@@ -2480,8 +2481,8 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
             'linear-gradient(180deg, rgba(20, 32, 51, 0.94) 0%, rgba(11, 18, 32, 0.96) 100%)',
           border:
             hud.bypassRemaining > 0
-              ? '1px solid rgba(246, 226, 156, 0.55)'
-              : '1px solid rgba(212, 175, 55, 0.3)',
+              ? '1px solid rgba(246, 226, 156, 0.65)'
+              : '1px solid rgba(212, 175, 55, 0.32)',
           boxShadow: '0 8px 24px rgba(2, 6, 14, 0.45)',
         }}
       >
@@ -2504,6 +2505,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
               border: '1px solid rgba(148, 163, 184, 0.25)',
               color: '#E2E8F0',
               flexShrink: 0,
+              cursor: 'pointer',
             }}
           >
             <ArrowLeft size={18} />
@@ -2517,7 +2519,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   fontSize: 'clamp(1.05rem, 2.5vw, 1.32rem)',
                   fontWeight: 900,
                   letterSpacing: '0.06em',
-                  background: 'linear-gradient(90deg, #F6E29C 0%, #F5B82E 60%, #00E6FF 100%)',
+                  background: 'linear-gradient(90deg, #F6E29C 0%, #F5B82E 58%, #00E6FF 100%)',
                   WebkitBackgroundClip: 'text',
                   WebkitTextFillColor: 'transparent',
                 }}
@@ -2527,71 +2529,86 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
               <span
                 className="mono"
                 style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 700,
+                  fontSize: '0.64rem',
+                  fontWeight: 800,
                   padding: '2px 7px',
                   borderRadius: 999,
-                  background: 'rgba(212, 175, 55, 0.14)',
-                  border: '1px solid rgba(212, 175, 55, 0.35)',
-                  color: '#F6E29C',
+                  background: 'rgba(0, 230, 255, 0.14)',
+                  border: '1px solid rgba(0, 230, 255, 0.38)',
+                  color: '#7DD3FC',
                   letterSpacing: '0.07em',
                 }}
               >
-                PLUGIN 01
+                3D · 5 LIVELLI
               </span>
             </div>
             <p
               style={{
                 margin: '2px 0 0',
-                fontSize: '0.76rem',
+                fontSize: '0.75rem',
                 color: '#94A3B8',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
               }}
             >
-              Endless Reality-Check Runner · BdSound Edition
+              3D Reality-Check Runner · 5 Livelli
             </p>
           </div>
         </div>
 
-        {/* Action Controls: Mute, Restart, Fullscreen */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
-            type="button"
-            onClick={() => setLocalMuted((prev) => !prev)}
-            aria-label={effectiveMuted ? 'Attiva audio' : 'Disattiva audio'}
-            title={
-              globalMuted
-                ? 'Audio globale disattivato dalla barra superiore'
-                : effectiveMuted
-                  ? 'Attiva effetti sonori'
-                  : 'Disattiva effetti sonori'
-            }
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: effectiveMuted
-                ? 'rgba(239, 68, 68, 0.14)'
-                : 'rgba(15, 23, 42, 0.85)',
-              border: effectiveMuted
-                ? '1px solid rgba(239, 68, 68, 0.4)'
-                : '1px solid rgba(148, 163, 184, 0.25)',
-              color: effectiveMuted ? '#FCA5A5' : '#E2E8F0',
-            }}
-          >
-            {effectiveMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-          </button>
+        {/* Action Controls (Pause, Restart, Mute, Fullscreen) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          {(phase === 'playing' || phase === 'paused') && (
+            <>
+              <button
+                type="button"
+                onClick={togglePause}
+                aria-label={phase === 'paused' ? 'Riprendi' : 'Pausa'}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background:
+                    phase === 'paused'
+                      ? 'rgba(246, 226, 156, 0.22)'
+                      : 'rgba(15, 23, 42, 0.85)',
+                  border: '1px solid rgba(212, 175, 55, 0.38)',
+                  color: '#F6E29C',
+                  cursor: 'pointer',
+                }}
+              >
+                {phase === 'paused' ? <Play size={16} /> : <Pause size={16} />}
+              </button>
+              <button
+                type="button"
+                onClick={startNewRun}
+                aria-label="Ricomincia"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  width: 36,
+                  height: 36,
+                  borderRadius: 10,
+                  background: 'rgba(15, 23, 42, 0.85)',
+                  border: '1px solid rgba(148, 163, 184, 0.28)',
+                  color: '#E2E8F0',
+                  cursor: 'pointer',
+                }}
+              >
+                <RotateCcw size={16} />
+              </button>
+            </>
+          )}
 
           <button
             type="button"
-            onClick={startNewRun}
-            aria-label="Ricomincia partita"
-            title="Ricomincia (R)"
+            onClick={() => toggleGlobalAudioMuted()}
+            aria-label={globalMuted ? 'Attiva audio' : 'Disattiva audio'}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -2600,18 +2617,20 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
               height: 36,
               borderRadius: 10,
               background: 'rgba(15, 23, 42, 0.85)',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              color: '#E2E8F0',
+              border: globalMuted
+                ? '1px solid rgba(239, 68, 68, 0.45)'
+                : '1px solid rgba(0, 230, 255, 0.35)',
+              color: globalMuted ? '#FCA5A5' : '#00E6FF',
+              cursor: 'pointer',
             }}
           >
-            <RotateCcw size={17} />
+            {globalMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
           </button>
 
           <button
             type="button"
             onClick={toggleFullscreen}
-            aria-label={inAnyFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
-            title={inAnyFullscreen ? 'Esci da schermo intero' : 'Schermo intero'}
+            aria-label={isExpanded ? 'Esci da schermo intero' : 'Schermo intero'}
             style={{
               display: 'inline-flex',
               alignItems: 'center',
@@ -2619,196 +2638,348 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
               width: 36,
               height: 36,
               borderRadius: 10,
-              background: inAnyFullscreen
-                ? 'rgba(0, 230, 255, 0.14)'
-                : 'rgba(15, 23, 42, 0.85)',
-              border: inAnyFullscreen
-                ? '1px solid rgba(0, 230, 255, 0.45)'
-                : '1px solid rgba(148, 163, 184, 0.25)',
-              color: inAnyFullscreen ? '#67E8F9' : '#E2E8F0',
+              background: 'rgba(15, 23, 42, 0.85)',
+              border: '1px solid rgba(148, 163, 184, 0.28)',
+              color: '#E2E8F0',
+              cursor: 'pointer',
             }}
           >
-            {inAnyFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+            {isExpanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
           </button>
         </div>
       </div>
 
-      {/* Live Telemetry HUD Strip */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-          gap: 8,
-        }}
-      >
-        <div
-          style={{
-            padding: '8px 10px',
-            borderRadius: 12,
-            background: 'rgba(15, 23, 42, 0.84)',
-            border: '1px solid rgba(0, 230, 255, 0.22)',
-          }}
-        >
-          <div style={{ fontSize: '0.62rem', fontWeight: 700, color: '#94A3B8', letterSpacing: '0.08em' }}>
-            SCORE
-          </div>
-          <div className="mono" style={{ fontSize: '1.08rem', fontWeight: 800, color: '#00E6FF' }}>
-            {hud.score.toLocaleString('it-IT')}
-          </div>
-        </div>
-
-        <div
-          style={{
-            padding: '8px 10px',
-            borderRadius: 12,
-            background: 'rgba(15, 23, 42, 0.84)',
-            border: '1px solid rgba(212, 175, 55, 0.28)',
-          }}
-        >
-          <div
-            style={{
-              fontSize: '0.62rem',
-              fontWeight: 700,
-              color: '#94A3B8',
-              letterSpacing: '0.08em',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            <Trophy size={11} color="#F6E29C" /> BEST
-          </div>
-          <div className="mono" style={{ fontSize: '1.08rem', fontWeight: 800, color: '#F6E29C' }}>
-            {hud.best.toLocaleString('it-IT')}
-          </div>
-        </div>
-
-        <div
-          style={{
-            padding: '8px 10px',
-            borderRadius: 12,
-            background: 'rgba(15, 23, 42, 0.84)',
-            border: '1px solid rgba(148, 163, 184, 0.2)',
-          }}
-        >
-          <div style={{ fontSize: '0.62rem', fontWeight: 700, color: '#94A3B8', letterSpacing: '0.08em' }}>
-            DISTANZA
-          </div>
-          <div className="mono" style={{ fontSize: '1.08rem', fontWeight: 800, color: '#E2E8F0' }}>
-            {hud.distance} m
-          </div>
-        </div>
-
-        <div
-          style={{
-            padding: '8px 10px',
-            borderRadius: 12,
-            background:
-              hud.bypassRemaining > 0
-                ? 'rgba(161, 98, 7, 0.26)'
-                : 'rgba(15, 23, 42, 0.84)',
-            border:
-              hud.bypassRemaining > 0
-                ? '1px solid rgba(246, 226, 156, 0.6)'
-                : '1px solid rgba(148, 163, 184, 0.2)',
-          }}
-        >
-          <div
-            style={{
-              fontSize: '0.62rem',
-              fontWeight: 700,
-              color: hud.bypassRemaining > 0 ? '#FEF08A' : '#94A3B8',
-              letterSpacing: '0.08em',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 4,
-            }}
-          >
-            {hud.bypassRemaining > 0 ? (
-              <>
-                <Crown size={11} color="#FEF08A" /> BYPASS
-              </>
-            ) : (
-              'VELOCITÀ'
-            )}
-          </div>
-          <div
-            className="mono"
-            style={{
-              fontSize: '1.08rem',
-              fontWeight: 800,
-              color: hud.bypassRemaining > 0 ? '#FEF08A' : '#CBD5E1',
-            }}
-          >
-            {hud.bypassRemaining > 0
-              ? `${hud.bypassRemaining.toFixed(1)}s`
-              : `${hud.speedMult.toFixed(1)}x`}
-          </div>
-        </div>
-      </div>
-
-      {/* Main 60fps 2.5D Canvas Stage + Overlays */}
+      {/* 3D WebGL Stage Container */}
       <div
         style={{
           position: 'relative',
           width: '100%',
-          aspectRatio: '2 / 1',
-          minHeight: 230,
+          height: isExpanded ? 'clamp(360px, 68dvh, 720px)' : 'clamp(330px, 54dvh, 520px)',
           borderRadius: 16,
           overflow: 'hidden',
-          background: '#060B15',
+          background: '#070D17',
           border:
             hud.bypassRemaining > 0
-              ? '1.5px solid rgba(246, 226, 156, 0.72)'
-              : '1px solid rgba(212, 175, 55, 0.34)',
+              ? '1.5px solid rgba(246, 226, 156, 0.78)'
+              : '1px solid rgba(0, 230, 255, 0.24)',
           boxShadow:
             hud.bypassRemaining > 0
-              ? '0 0 32px rgba(212, 175, 55, 0.28), inset 0 0 24px rgba(0, 0, 0, 0.6)'
-              : '0 14px 36px rgba(2, 6, 14, 0.62)',
+              ? '0 0 32px rgba(246, 226, 156, 0.25), 0 18px 40px rgba(2, 6, 14, 0.6)'
+              : '0 18px 42px rgba(2, 6, 14, 0.55)',
+          touchAction: 'none',
           userSelect: 'none',
           WebkitUserSelect: 'none',
         }}
+        onPointerDown={handleStagePointerDown}
+        onPointerMove={handleStagePointerMove}
+        onPointerUp={handleStagePointerUp}
+        onPointerCancel={() => {
+          pointerStartRef.current = null;
+        }}
       >
-        <canvas
-          ref={canvasRef}
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={handleCanvasPointerMove}
-          onPointerUp={handleCanvasPointerEnd}
-          onPointerCancel={handleCanvasPointerEnd}
-          role="img"
-          aria-label="Smorza Usei Endless Runner canvas"
+        {/* Three.js Canvas Mount */}
+        <div
+          ref={stageRef}
           style={{
-            display: 'block',
-            width: '100%',
-            height: '100%',
-            touchAction: 'none',
-            cursor: 'pointer',
+            position: 'absolute',
+            inset: 0,
           }}
         />
 
-        {/* Subtle CEO Bypass Subtitle Toast */}
-        {phase === 'playing' && hud.bypassRemaining > 0 && (
+        {/* Live In-Game HUD Overlay */}
+        <div
+          style={{
+            position: 'absolute',
+            top: 10,
+            left: 10,
+            right: 10,
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 8,
+            pointerEvents: 'none',
+          }}
+        >
+          {/* Left: Level Badge + Progress Bar */}
+          <div
+            style={{
+              padding: '7px 11px',
+              borderRadius: 12,
+              background: 'rgba(7, 13, 23, 0.78)',
+              border: `1px solid ${hud.levelAccent}55`,
+              backdropFilter: 'blur(6px)',
+              WebkitBackdropFilter: 'blur(6px)',
+              minWidth: 148,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <span
+                className="mono"
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 900,
+                  color: hud.levelAccent,
+                  letterSpacing: '0.06em',
+                }}
+              >
+                LV.{hud.level}
+              </span>
+              <span
+                style={{
+                  fontSize: '0.72rem',
+                  fontWeight: 800,
+                  color: '#F8FAFC',
+                }}
+              >
+                {hud.levelName}
+              </span>
+            </div>
+            <div
+              style={{
+                marginTop: 5,
+                height: 4,
+                borderRadius: 999,
+                background: 'rgba(148, 163, 184, 0.22)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.round(hud.levelProgress * 100)}%`,
+                  height: '100%',
+                  background: hud.levelAccent,
+                  transition: 'width 120ms linear',
+                }}
+              />
+            </div>
+            <div
+              className="mono"
+              style={{
+                marginTop: 4,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '0.64rem',
+                color: '#94A3B8',
+              }}
+            >
+              <span>{hud.distance} m</span>
+              <span style={{ color: hud.scoreMultiplier >= 2 ? '#FEF08A' : '#CBD5E1' }}>
+                {hud.scoreMultiplier.toFixed(1)}×
+              </span>
+            </div>
+          </div>
+
+          {/* Right: Score, Best & Combo */}
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'flex-end',
+              gap: 6,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 12,
+                padding: '7px 12px',
+                borderRadius: 12,
+                background: 'rgba(7, 13, 23, 0.78)',
+                border: '1px solid rgba(212, 175, 55, 0.34)',
+                backdropFilter: 'blur(6px)',
+                WebkitBackdropFilter: 'blur(6px)',
+              }}
+            >
+              <div style={{ textAlign: 'right' }}>
+                <div className="mono" style={{ fontSize: '0.58rem', color: '#94A3B8' }}>
+                  SCORE
+                </div>
+                <div
+                  className="mono"
+                  style={{ fontSize: '0.96rem', fontWeight: 900, color: '#00E6FF', lineHeight: 1.1 }}
+                >
+                  {hud.score.toLocaleString('it-IT')}
+                </div>
+              </div>
+              <div
+                style={{
+                  width: 1,
+                  height: 24,
+                  background: 'rgba(148, 163, 184, 0.22)',
+                }}
+              />
+              <div style={{ textAlign: 'right' }}>
+                <div
+                  className="mono"
+                  style={{
+                    fontSize: '0.58rem',
+                    color: '#F6E29C',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 3,
+                  }}
+                >
+                  <Trophy size={10} /> BEST
+                </div>
+                <div
+                  className="mono"
+                  style={{ fontSize: '0.88rem', fontWeight: 800, color: '#F6E29C', lineHeight: 1.1 }}
+                >
+                  {hud.best.toLocaleString('it-IT')}
+                </div>
+              </div>
+            </div>
+
+            {hud.combo >= 2 && phase === 'playing' && (
+              <div
+                className="mono"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  background: 'rgba(245, 196, 81, 0.2)',
+                  border: '1px solid rgba(246, 226, 156, 0.65)',
+                  color: '#FEF08A',
+                  fontSize: '0.68rem',
+                  fontWeight: 900,
+                }}
+              >
+                <Zap size={11} /> COMBO ×{hud.combo}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Active CEO Bypass Radiant Banner */}
+        {hud.bypassRemaining > 0 && phase === 'playing' && (
           <div
             style={{
               position: 'absolute',
-              bottom: 10,
+              top: 76,
               left: '50%',
               transform: 'translateX(-50%)',
+              width: 'min(92%, 410px)',
+              padding: '7px 12px',
+              borderRadius: 12,
+              background:
+                'linear-gradient(135deg, rgba(120, 53, 15, 0.9) 0%, rgba(180, 83, 9, 0.88) 100%)',
+              border: '1.5px solid #FEF08A',
+              boxShadow: '0 0 26px rgba(246, 226, 156, 0.4)',
               pointerEvents: 'none',
-              padding: '4px 12px',
-              borderRadius: 999,
-              background: 'rgba(11, 18, 32, 0.8)',
-              border: '1px solid rgba(246, 226, 156, 0.45)',
-              color: '#FEF3C7',
-              fontSize: '0.72rem',
-              fontWeight: 600,
-              whiteSpace: 'nowrap',
-              maxWidth: '92%',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
+              textAlign: 'center',
             }}
           >
-            {bypassSubtitle}
+            <div
+              className="mono"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                fontSize: '0.72rem',
+                fontWeight: 900,
+                color: '#FEF9C3',
+              }}
+            >
+              <Crown size={14} color="#FEF08A" />
+              <span>{CEO_BYPASS_BANNER_TEXT}</span>
+              <span>{hud.bypassRemaining.toFixed(1)}s</span>
+            </div>
+            <div style={{ fontSize: '0.66rem', color: '#FDE68A', marginTop: 2 }}>
+              {bypassSubtitle}
+            </div>
+            <div
+              style={{
+                marginTop: 5,
+                height: 4,
+                borderRadius: 999,
+                background: 'rgba(11, 18, 32, 0.45)',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  width: `${Math.min(100, (hud.bypassRemaining / CEO_BYPASS_DURATION_SEC) * 100)}%`,
+                  height: '100%',
+                  background: 'linear-gradient(90deg, #FEF08A 0%, #F59E0B 100%)',
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Crisp Floating Level-Up Banner */}
+        {levelBanner && phase === 'playing' && (
+          <div
+            style={{
+              position: 'absolute',
+              top: hud.bypassRemaining > 0 ? 148 : 82,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              width: 'min(90%, 420px)',
+              padding: '9px 16px',
+              borderRadius: 14,
+              background: 'rgba(7, 13, 23, 0.88)',
+              border: `1.5px solid ${levelBanner.accent}`,
+              boxShadow: `0 0 28px ${levelBanner.accent}44`,
+              textAlign: 'center',
+              pointerEvents: 'none',
+            }}
+          >
+            <div
+              className="mono"
+              style={{
+                fontSize: '0.84rem',
+                fontWeight: 900,
+                letterSpacing: '0.07em',
+                color: levelBanner.accent,
+              }}
+            >
+              LIVELLO {levelBanner.level} · {levelBanner.name.toUpperCase()}!
+            </div>
+            <div style={{ fontSize: '0.72rem', color: '#E2E8F0', marginTop: 2 }}>
+              {levelBanner.subtitle}
+            </div>
+          </div>
+        )}
+
+        {/* Floating Score / Smash Toasts */}
+        {toasts.length > 0 && phase === 'playing' && (
+          <div
+            style={{
+              position: 'absolute',
+              bottom: 16,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: 4,
+              pointerEvents: 'none',
+            }}
+          >
+            {toasts.map((t) => (
+              <span
+                key={t.id}
+                className="mono"
+                style={{
+                  padding: '3px 10px',
+                  borderRadius: 999,
+                  background: 'rgba(7, 13, 23, 0.82)',
+                  border: `1px solid ${t.color}66`,
+                  color: t.color,
+                  fontSize: '0.74rem',
+                  fontWeight: 900,
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
+                }}
+              >
+                {t.text}
+              </span>
+            ))}
           </div>
         )}
 
@@ -2823,7 +2994,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
               justifyContent: 'center',
               padding: '12px 14px',
               background:
-                'radial-gradient(circle at 50% 45%, rgba(11, 18, 32, 0.72) 0%, rgba(6, 11, 21, 0.9) 100%)',
+                'radial-gradient(circle at 50% 42%, rgba(11, 18, 32, 0.72) 0%, rgba(6, 11, 21, 0.9) 100%)',
               backdropFilter: 'blur(4px)',
               WebkitBackdropFilter: 'blur(4px)',
             }}
@@ -2831,86 +3002,72 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
             <div
               style={{
                 width: '100%',
-                maxWidth: 520,
+                maxWidth: 480,
+                padding: '16px 18px',
+                borderRadius: 16,
+                background: 'rgba(11, 18, 32, 0.92)',
+                border: '1px solid rgba(212, 175, 55, 0.42)',
+                boxShadow: '0 18px 44px rgba(0, 0, 0, 0.65)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
+                gap: 11,
                 textAlign: 'center',
-                gap: 10,
               }}
             >
-              {/* Avatar Badge from public/assets/home/card_smorza_usei.jpg */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 12,
-                  padding: '8px 14px 8px 8px',
-                  borderRadius: 999,
-                  background: 'rgba(15, 23, 42, 0.88)',
-                  border: '1px solid rgba(246, 226, 156, 0.48)',
-                  boxShadow: '0 6px 20px rgba(0, 0, 0, 0.45)',
-                }}
-              >
-                {!avatarFailed ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                {!avatarFailed && (
                   <img
                     src={avatarSrc}
                     alt="Smorza Usei"
                     onError={() => setAvatarFailed(true)}
                     style={{
-                      width: 52,
-                      height: 52,
+                      width: 58,
+                      height: 58,
                       borderRadius: '50%',
                       objectFit: 'cover',
                       objectPosition: 'center 25%',
                       border: '2px solid #F6E29C',
+                      boxShadow: '0 0 18px rgba(246, 226, 156, 0.35)',
                       flexShrink: 0,
                     }}
                   />
-                ) : (
-                  <div
-                    style={{
-                      width: 52,
-                      height: 52,
-                      borderRadius: '50%',
-                      background: 'linear-gradient(135deg, #FDE68A, #D4AF37)',
-                      display: 'grid',
-                      placeItems: 'center',
-                      color: '#0F172A',
-                      fontWeight: 900,
-                    }}
-                  >
-                    SU
-                  </div>
                 )}
                 <div style={{ textAlign: 'left' }}>
                   <div
+                    className="mono"
                     style={{
-                      fontSize: '0.88rem',
+                      fontSize: '0.68rem',
                       fontWeight: 800,
-                      color: '#F6E29C',
+                      color: '#00E6FF',
+                      letterSpacing: '0.08em',
+                    }}
+                  >
+                    3D REALITY-CHECK RUNNER · 5 LIVELLI
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '1.14rem',
+                      fontWeight: 900,
+                      color: '#F8FAFC',
                       letterSpacing: '0.04em',
                     }}
                   >
-                    SMORZA USEI · REALITY CHECK
+                    SMORZA USEI
                   </div>
-                  <div style={{ fontSize: '0.72rem', color: '#CBD5E1', maxWidth: 320 }}>
-                    Non servono mai &ldquo;5 minuti&rdquo;: schiva l&rsquo;hype, raccogli{' '}
-                    <strong style={{ color: '#00E6FF' }}>PoC</strong> e{' '}
-                    <strong style={{ color: '#F6E29C' }}>UN PASSO</strong>!
+                  <div style={{ fontSize: '0.73rem', color: '#CBD5E1', marginTop: 2 }}>
+                    ← → / Swipe corsie · ↑ / Spazio salta · ↓ scivola
                   </div>
                 </div>
               </div>
 
-              {/* Compact Collectible Pills */}
               <div
                 style={{
                   display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 8,
                   flexWrap: 'wrap',
-                  fontSize: '0.68rem',
+                  justifyContent: 'center',
+                  gap: 6,
+                  fontSize: '0.66rem',
                 }}
               >
                 <span
@@ -2918,36 +3075,36 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   style={{
                     padding: '3px 8px',
                     borderRadius: 999,
-                    background: 'rgba(0, 230, 255, 0.14)',
-                    border: '1px solid rgba(0, 230, 255, 0.4)',
-                    color: '#67E8F9',
-                  }}
-                >
-                  PoC +100
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: 999,
-                    background: 'rgba(245, 196, 81, 0.14)',
-                    border: '1px solid rgba(245, 196, 81, 0.45)',
+                    background: 'rgba(245, 158, 11, 0.16)',
+                    border: '1px solid rgba(245, 158, 11, 0.45)',
                     color: '#FDE68A',
                   }}
                 >
-                  UN PASSO +150
+                  ▲ SALTA: 5 MINUTI!
                 </span>
                 <span
                   className="mono"
                   style={{
                     padding: '3px 8px',
                     borderRadius: 999,
-                    background: 'rgba(212, 175, 55, 0.2)',
-                    border: '1px solid rgba(246, 226, 156, 0.58)',
-                    color: '#FEF3C7',
+                    background: 'rgba(232, 121, 249, 0.16)',
+                    border: '1px solid rgba(232, 121, 249, 0.45)',
+                    color: '#F5D0FE',
                   }}
                 >
-                  ★ ANTONIO CEO BYPASS (6s)
+                  ▼ SCIVOLA: HYPE AI
+                </span>
+                <span
+                  className="mono"
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: 999,
+                    background: 'rgba(246, 226, 156, 0.16)',
+                    border: '1px solid rgba(246, 226, 156, 0.45)',
+                    color: '#FEF08A',
+                  }}
+                >
+                  ★ CEO BYPASS (6s)
                 </span>
               </div>
 
@@ -2958,7 +3115,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 8,
-                  padding: '10px 26px',
+                  padding: '10px 28px',
                   borderRadius: 999,
                   border: '1px solid #FEF08A',
                   background: 'linear-gradient(135deg, #F6E29C 0%, #D4AF37 100%)',
@@ -2967,11 +3124,89 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   fontSize: '0.92rem',
                   letterSpacing: '0.06em',
                   boxShadow: '0 8px 24px rgba(212, 175, 55, 0.4)',
+                  cursor: 'pointer',
                 }}
               >
                 <Play size={17} fill="#0B1220" />
                 INIZIA CORSA
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* PAUSE OVERLAY */}
+        {phase === 'paused' && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'rgba(7, 13, 23, 0.78)',
+              backdropFilter: 'blur(5px)',
+              WebkitBackdropFilter: 'blur(5px)',
+            }}
+          >
+            <div
+              style={{
+                padding: '18px 24px',
+                borderRadius: 16,
+                background: 'rgba(11, 18, 32, 0.94)',
+                border: '1px solid rgba(212, 175, 55, 0.42)',
+                textAlign: 'center',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+                minWidth: 240,
+              }}
+            >
+              <div
+                className="mono"
+                style={{ fontSize: '0.96rem', fontWeight: 900, color: '#F6E29C', letterSpacing: '0.08em' }}
+              >
+                PAUSA STUDIO
+              </div>
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'center' }}>
+                <button
+                  type="button"
+                  onClick={togglePause}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '9px 20px',
+                    borderRadius: 999,
+                    border: '1px solid #FEF08A',
+                    background: 'linear-gradient(135deg, #F6E29C 0%, #D4AF37 100%)',
+                    color: '#0B1220',
+                    fontWeight: 900,
+                    fontSize: '0.84rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <Play size={15} fill="#0B1220" /> RIPRENDI
+                </button>
+                <button
+                  type="button"
+                  onClick={startNewRun}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '9px 16px',
+                    borderRadius: 999,
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    background: 'rgba(15, 23, 42, 0.9)',
+                    color: '#E2E8F0',
+                    fontWeight: 700,
+                    fontSize: '0.82rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <RotateCcw size={14} /> RESTART
+                </button>
+              </div>
             </div>
           </div>
         )}
@@ -2996,17 +3231,17 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
               style={{
                 width: '100%',
                 maxWidth: 500,
-                padding: '14px 16px',
+                padding: '16px 18px',
                 borderRadius: 16,
-                background: 'rgba(11, 18, 32, 0.92)',
+                background: 'rgba(11, 18, 32, 0.94)',
                 border: hud.isNewBest
-                  ? '1.5px solid rgba(246, 226, 156, 0.72)'
-                  : '1px solid rgba(212, 175, 55, 0.36)',
-                boxShadow: '0 16px 40px rgba(0, 0, 0, 0.65)',
+                  ? '1.5px solid rgba(246, 226, 156, 0.78)'
+                  : '1px solid rgba(212, 175, 55, 0.38)',
+                boxShadow: '0 18px 44px rgba(0, 0, 0, 0.68)',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
-                gap: 10,
+                gap: 11,
                 textAlign: 'center',
               }}
             >
@@ -3017,8 +3252,8 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                     alt="Smorza Usei"
                     onError={() => setAvatarFailed(true)}
                     style={{
-                      width: 48,
-                      height: 48,
+                      width: 50,
+                      height: 50,
                       borderRadius: '50%',
                       objectFit: 'cover',
                       objectPosition: 'center 25%',
@@ -3074,7 +3309,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                 </div>
               </div>
 
-              {/* Compact Run Summary */}
+              {/* Run Summary */}
               <div
                 style={{
                   display: 'flex',
@@ -3099,6 +3334,12 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   </strong>
                 </span>
                 <span>
+                  Livello:{' '}
+                  <strong className="mono" style={{ color: hud.levelAccent }}>
+                    LV.{hud.level} {hud.levelName}
+                  </strong>
+                </span>
+                <span>
                   Distanza:{' '}
                   <strong className="mono" style={{ color: '#E2E8F0' }}>
                     {hud.distance} m
@@ -3113,7 +3354,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 8,
-                  padding: '9px 26px',
+                  padding: '9px 28px',
                   borderRadius: 999,
                   border: '1px solid #FEF08A',
                   background: 'linear-gradient(135deg, #F6E29C 0%, #D4AF37 100%)',
@@ -3122,6 +3363,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
                   fontSize: '0.88rem',
                   letterSpacing: '0.06em',
                   boxShadow: '0 8px 22px rgba(212, 175, 55, 0.36)',
+                  cursor: 'pointer',
                 }}
               >
                 <RotateCcw size={16} />
@@ -3132,96 +3374,130 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
         )}
       </div>
 
-      {/* Mobile-First Responsive Touch Controls Bar (SALTA + ABBASSATI) */}
+      {/* Mobile-First Touch Controls Row: ◀ | SALTA | SCIVOLA | ▶ */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
-          gap: 10,
+          gridTemplateColumns: 'minmax(56px, 0.72fr) 1fr 1fr minmax(56px, 0.72fr)',
+          gap: 8,
           userSelect: 'none',
           WebkitUserSelect: 'none',
         }}
       >
         <button
           type="button"
+          aria-label="Corsia sinistra"
           onPointerDown={(e) => {
             e.preventDefault();
-            executeJump();
+            moveLane(-1);
           }}
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 8,
             minHeight: 54,
-            padding: '12px 14px',
             borderRadius: 14,
             background:
-              'linear-gradient(180deg, rgba(0, 230, 255, 0.18) 0%, rgba(14, 116, 144, 0.24) 100%)',
-            border: '1.5px solid rgba(0, 230, 255, 0.48)',
-            color: '#E0F2FE',
-            fontWeight: 800,
-            fontSize: '0.92rem',
-            letterSpacing: '0.07em',
+              'linear-gradient(180deg, rgba(30, 41, 59, 0.85) 0%, rgba(15, 23, 42, 0.92) 100%)',
+            border: '1.5px solid rgba(148, 163, 184, 0.35)',
+            color: '#F8FAFC',
             touchAction: 'none',
-            boxShadow: '0 6px 18px rgba(0, 230, 255, 0.12)',
+            cursor: 'pointer',
           }}
         >
-          <ArrowUp size={20} color="#00E6FF" />
-          <span>SALTA</span>
-          <span
-            className="mono"
-            style={{
-              fontSize: '0.64rem',
-              opacity: 0.78,
-              padding: '2px 5px',
-              borderRadius: 6,
-              background: 'rgba(6, 11, 21, 0.45)',
-            }}
-          >
-            2×
-          </span>
+          <ChevronLeft size={24} />
         </button>
 
         <button
           type="button"
           onPointerDown={(e) => {
             e.preventDefault();
-            setDuckState(true);
+            triggerJump();
           }}
-          onPointerUp={() => setDuckState(false)}
-          onPointerLeave={() => setDuckState(false)}
-          onPointerCancel={() => setDuckState(false)}
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: 8,
+            gap: 6,
             minHeight: 54,
-            padding: '12px 14px',
+            padding: '10px 10px',
             borderRadius: 14,
-            background: duckPressedUi
-              ? 'linear-gradient(180deg, rgba(245, 196, 81, 0.34) 0%, rgba(180, 83, 9, 0.38) 100%)'
-              : 'linear-gradient(180deg, rgba(212, 175, 55, 0.16) 0%, rgba(120, 53, 15, 0.2) 100%)',
-            border: duckPressedUi
-              ? '1.5px solid #FEF08A'
-              : '1.5px solid rgba(212, 175, 55, 0.46)',
-            color: '#FEF3C7',
+            background:
+              'linear-gradient(180deg, rgba(0, 230, 255, 0.18) 0%, rgba(14, 116, 144, 0.26) 100%)',
+            border: '1.5px solid rgba(0, 230, 255, 0.5)',
+            color: '#E0F2FE',
             fontWeight: 800,
-            fontSize: '0.92rem',
-            letterSpacing: '0.07em',
+            fontSize: '0.86rem',
+            letterSpacing: '0.06em',
             touchAction: 'none',
-            boxShadow: duckPressedUi
-              ? '0 0 18px rgba(245, 196, 81, 0.28)'
-              : '0 6px 18px rgba(0, 0, 0, 0.2)',
+            cursor: 'pointer',
           }}
         >
-          <ArrowDown size={20} color="#F6E29C" />
-          <span>ABBASSATI</span>
+          <ArrowUp size={19} color="#00E6FF" />
+          <span>SALTA</span>
+        </button>
+
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            triggerSlide(true);
+          }}
+          onPointerUp={() => triggerSlide(false)}
+          onPointerLeave={() => triggerSlide(false)}
+          onPointerCancel={() => triggerSlide(false)}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            minHeight: 54,
+            padding: '10px 10px',
+            borderRadius: 14,
+            background: slidePressedUi
+              ? 'linear-gradient(180deg, rgba(245, 196, 81, 0.36) 0%, rgba(180, 83, 9, 0.42) 100%)'
+              : 'linear-gradient(180deg, rgba(212, 175, 55, 0.16) 0%, rgba(120, 53, 15, 0.22) 100%)',
+            border: slidePressedUi
+              ? '1.5px solid #FEF08A'
+              : '1.5px solid rgba(212, 175, 55, 0.48)',
+            color: '#FEF3C7',
+            fontWeight: 800,
+            fontSize: '0.86rem',
+            letterSpacing: '0.06em',
+            touchAction: 'none',
+            cursor: 'pointer',
+          }}
+        >
+          <ArrowDown size={19} color="#F6E29C" />
+          <span>SCIVOLA</span>
+        </button>
+
+        <button
+          type="button"
+          aria-label="Corsia destra"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            moveLane(1);
+          }}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: 54,
+            borderRadius: 14,
+            background:
+              'linear-gradient(180deg, rgba(30, 41, 59, 0.85) 0%, rgba(15, 23, 42, 0.92) 100%)',
+            border: '1.5px solid rgba(148, 163, 184, 0.35)',
+            color: '#F8FAFC',
+            touchAction: 'none',
+            cursor: 'pointer',
+          }}
+        >
+          <ChevronRight size={24} />
         </button>
       </div>
 
-      {/* Subtle Controls & BdSound Lore Footer */}
+      {/* Subtle Controls & Lore Footer */}
       <div
         style={{
           display: 'flex',
@@ -3237,9 +3513,15 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
           color: '#94A3B8',
         }}
       >
-        <span>
-          <strong style={{ color: '#CBD5E1' }}>Comandi:</strong> Tap / Spazio / ↑ / W per
-          saltare (doppio salto) · Tieni ↓ / S o swipe giù per abbassarti
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+          <strong style={{ color: '#CBD5E1' }}>Comandi:</strong>
+          <span>← / → o A / D (swipe) corsie</span>
+          <span>·</span>
+          <span>↑ / W / Spazio salta</span>
+          <span>·</span>
+          <span>↓ / S scivola</span>
+          <ArrowRight size={12} style={{ opacity: 0.6 }} />
+          <span>P pausa</span>
         </span>
         <span style={{ color: '#F6E29C', fontWeight: 600 }}>
           BdSound · Un passo alla volta

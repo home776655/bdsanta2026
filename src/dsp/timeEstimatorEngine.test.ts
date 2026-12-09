@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildAndreaReaction,
+  pullBdSoundSlot,
   rollBdSoundDice,
+  SLOT_REEL1_SYMBOLS,
+  spinBdSoundWheel,
+  WHEEL_WEDGES,
   type DieFace,
 } from './timeEstimatorEngine';
 
@@ -14,14 +17,13 @@ function createSequenceRng(values: number[]): () => number {
   };
 }
 
-describe('timeEstimatorEngine — BdSound Universal Dice Roll Law', () => {
-  it('ALWAYS returns "2 SETTIMANE" with confidence 100 across ALL 36 dice combinations (1..6 x 1..6)', () => {
+describe('timeEstimatorEngine — BdSound 3D Dice Law', () => {
+  it('ALWAYS returns "2 SETTIMANE" with confidence 100 across ALL 36 dice pairs (1..6 x 1..6)', () => {
     const faces: DieFace[] = [1, 2, 3, 4, 5, 6];
     let combinationsChecked = 0;
 
     for (const d1 of faces) {
       for (const d2 of faces) {
-        // Midpoint of each 1/6 bucket maps cleanly to d1 and d2
         const rng = createSequenceRng([(d1 - 0.5) / 6, (d2 - 0.5) / 6]);
         const result = rollBdSoundDice(rng);
 
@@ -49,6 +51,7 @@ describe('timeEstimatorEngine — BdSound Universal Dice Roll Law', () => {
     expect(snakeEyes.isSnakeEyes).toBe(true);
     expect(snakeEyes.isDoubleSix).toBe(false);
     expect(snakeEyes.officialEstimate).toBe('2 SETTIMANE');
+    expect(snakeEyes.confidence).toBe(100);
     expect(snakeEyes.conversionNote).toMatch(/5 MINUTI\?/i);
 
     const doubleSix = rollBdSoundDice(createSequenceRng([0.95, 0.999]));
@@ -58,6 +61,7 @@ describe('timeEstimatorEngine — BdSound Universal Dice Roll Law', () => {
     expect(doubleSix.isSnakeEyes).toBe(false);
     expect(doubleSix.isDoubleSix).toBe(true);
     expect(doubleSix.officialEstimate).toBe('2 SETTIMANE');
+    expect(doubleSix.confidence).toBe(100);
     expect(doubleSix.conversionNote).toMatch(/Doppio sei/i);
   });
 
@@ -66,89 +70,102 @@ describe('timeEstimatorEngine — BdSound Universal Dice Roll Law', () => {
     expect(low.die1).toBe(1);
     expect(low.die2).toBe(1);
     expect(low.officialEstimate).toBe('2 SETTIMANE');
+    expect(low.confidence).toBe(100);
 
     const high = rollBdSoundDice(createSequenceRng([1, 42]));
     expect(high.die1).toBe(6);
     expect(high.die2).toBe(6);
     expect(high.officialEstimate).toBe('2 SETTIMANE');
+    expect(high.confidence).toBe(100);
   });
 });
 
-describe('timeEstimatorEngine — Andrea Reality Check Reactions', () => {
-  const normalRoll = rollBdSoundDice(createSequenceRng([0.55, 0.72])); // 4 + 5 = 9
+describe('timeEstimatorEngine — BdSound Wheel of Estimation', () => {
+  it('defines exactly 12 wedges totaling 360 degrees with a 4-degree "5 Minuti" sliver', () => {
+    expect(WHEEL_WEDGES).toHaveLength(12);
 
-  it('detects ICC integration tasks and returns technical review reaction', () => {
-    const reaction = buildAndreaReaction(
+    const totalDegrees = WHEEL_WEDGES.reduce((acc, w) => acc + w.degrees, 0);
+    expect(totalDegrees).toBeCloseTo(360, 6);
+
+    const forbidden = WHEEL_WEDGES.filter((w) => w.isForbiddenFiveMin);
+    expect(forbidden).toHaveLength(1);
+    expect(forbidden[0].label).toBe('5 Minuti');
+    expect(forbidden[0].degrees).toBe(4);
+  });
+
+  it('NEVER lands on "5 Minuti" and ALWAYS returns "2 SETTIMANE" (confidence 100) across 200 spins + edge RNGs', () => {
+    for (let i = 0; i < 200; i += 1) {
+      const a = i / 200;
+      const b = ((i * 37) % 200) / 200;
+      const c = ((i * 73) % 200) / 200;
+      const spin = spinBdSoundWheel(createSequenceRng([a, b, c]));
+
+      expect(spin.wedge.isForbiddenFiveMin).toBe(false);
+      expect(spin.wedge.label).not.toBe('5 Minuti');
+      expect(spin.targetAngleDeg).toBeGreaterThanOrEqual(spin.wedge.startDeg);
+      expect(spin.targetAngleDeg).toBeLessThanOrEqual(spin.wedge.endDeg);
+      expect(spin.officialEstimate).toBe('2 SETTIMANE');
+      expect(spin.confidence).toBe(100);
+    }
+
+    const edgeCases: number[][] = [
+      [0, 0, 0],
+      [0.999999, 0.999999, 0.999999],
+      [-10, Number.NaN, 999],
+      [0.44, 0, 0],
+      [0.46, 0, 0],
+    ];
+    for (const seq of edgeCases) {
+      const spin = spinBdSoundWheel(createSequenceRng(seq));
+      expect(spin.wedge.isForbiddenFiveMin).toBe(false);
+      expect(spin.officialEstimate).toBe('2 SETTIMANE');
+      expect(spin.confidence).toBe(100);
+    }
+  });
+
+  it('triggers dramatic near-miss onto "2 Settimane" right past the 4-degree "5 Minuti" sliver', () => {
+    const nearMiss = spinBdSoundWheel(createSequenceRng([0.1, 0.5, 0.5]));
+    expect(nearMiss.wasNearMissFiveMin).toBe(true);
+    expect(nearMiss.wedge.id).toBe('two-weeks');
+    expect(nearMiss.wedge.isForbiddenFiveMin).toBe(false);
+    expect(nearMiss.targetAngleDeg).toBeGreaterThan(4);
+    expect(nearMiss.officialEstimate).toBe('2 SETTIMANE');
+    expect(nearMiss.confidence).toBe(100);
+  });
+});
+
+describe('timeEstimatorEngine — BdSound Estimation Slot Machine', () => {
+  it('ALWAYS locks Reel 2 on "2", Reel 3 on "SETTIMANE", and returns "2 SETTIMANE" at 100% confidence', () => {
+    const sampleTasks = [
       'Creare una nuova applicazione con ICC',
-      normalRoll,
-    );
-    expect(reaction.validationStatus).toBe('Requires Technical Review');
-    expect(reaction.commentCategory).toBe('icc');
-    expect(reaction.detectedHints.some((h) => h.id === 'icc')).toBe(true);
-    expect(reaction.constructiveTip).toMatch(/ICC/i);
-  });
-
-  it('detects source separation, AEC, AI, automotive, embedded, and legacy keywords', () => {
-    const sep = buildAndreaReaction(
       'Sviluppare un nuovo algoritmo di separazione delle sorgenti',
-      normalRoll,
-    );
-    expect(sep.detectedHints.some((h) => h.id === 'source-separation')).toBe(true);
-    expect(sep.validationStatus).toBe('Complexity Underestimated');
-
-    const aecAuto = buildAndreaReaction(
       'Implementare un nuovo AEC multicanale per cabina automotive',
-      normalRoll,
-    );
-    expect(aecAuto.detectedHints.some((h) => h.id === 'aec')).toBe(true);
-    expect(aecAuto.detectedHints.some((h) => h.id === 'automotive')).toBe(true);
-    expect(aecAuto.validationStatus).toBe('Complexity Underestimated');
-
-    const aiMcu = buildAndreaReaction(
       'Integrare un modello AI real-time su microcontrollore',
-      normalRoll,
-    );
-    expect(aiMcu.detectedHints.some((h) => h.id === 'ai')).toBe(true);
-    expect(aiMcu.detectedHints.some((h) => h.id === 'embedded')).toBe(true);
-
-    const legacy = buildAndreaReaction(
       'Cambiare una costante nel codice (ma sul branch legacy)',
-      normalRoll,
-    );
-    expect(legacy.detectedHints.some((h) => h.id === 'legacy')).toBe(true);
-    expect(legacy.commentCategory).toBe('legacy');
+      'Certificazione automotive e validazione cliente OEM',
+      'Fix urgente per domani',
+      'Modifica semplice e veloce',
+      '',
+      'Task generico senza parole chiave',
+    ];
+
+    for (const task of sampleTasks) {
+      for (const r of [0, 0.25, 0.5, 0.75, 0.999]) {
+        const result = pullBdSoundSlot(task, createSequenceRng([r]));
+        expect(SLOT_REEL1_SYMBOLS).toContain(result.reel1);
+        expect(result.reel2).toBe('2');
+        expect(result.reel3).toBe('SETTIMANE');
+        expect(result.officialEstimate).toBe('2 SETTIMANE');
+        expect(result.confidence).toBe(100);
+        expect(result.jackpotLine).toContain('2 SETTIMANE');
+      }
+    }
   });
 
-  it('detects interstellar/physics tasks even when combined with ICC', () => {
-    const reaction = buildAndreaReaction(
-      'Sviluppare un sistema di propulsione interstellare compatibile con ICC',
-      normalRoll,
-    );
-    expect(reaction.validationStatus).toBe('Physics Violation Detected');
-    expect(reaction.commentCategory).toBe('physics');
-    expect(reaction.detectedHints.some((h) => h.id === 'physics')).toBe(true);
-    expect(reaction.detectedHints.some((h) => h.id === 'icc')).toBe(true);
-    expect(
-      reaction.criticalNotes.some((n) => /leggi della fisica/i.test(n)),
-    ).toBe(true);
-  });
-
-  it('flags missing requirements when task text is empty', () => {
-    const reaction = buildAndreaReaction('   ', normalRoll);
-    expect(reaction.validationStatus).toBe('Missing Requirements');
-    expect(reaction.detectedHints.some((h) => h.id === 'missing-task')).toBe(true);
-    expect(reaction.constructiveTip.length).toBeGreaterThan(20);
-  });
-
-  it('propagates snake-eyes and double-six roll notes into Andrea reaction', () => {
-    const snakeRoll = rollBdSoundDice(createSequenceRng([0.01, 0.02]));
-    const snakeReaction = buildAndreaReaction('Nuova feature generica', snakeRoll);
-    expect(snakeReaction.commentCategory).toBe('snake-eyes');
-    expect(snakeReaction.criticalNotes[0]).toMatch(/Doppio 1/i);
-
-    const sixRoll = rollBdSoundDice(createSequenceRng([0.99, 0.99]));
-    const sixReaction = buildAndreaReaction('Nuova feature generica', sixRoll);
-    expect(sixReaction.commentCategory).toBe('double-six');
-    expect(sixReaction.criticalNotes[0]).toMatch(/Doppio 6/i);
+  it('matches contextual Reel 1 symbols for ICC, AI, AEC, and LEGACY tasks', () => {
+    expect(pullBdSoundSlot('Nuova app ICC', createSequenceRng([0.1])).reel1).toBe('ICC');
+    expect(pullBdSoundSlot('Modello AI quantizzato', createSequenceRng([0.1])).reel1).toBe('AI');
+    expect(pullBdSoundSlot('Nuovo AEC multicanale', createSequenceRng([0.1])).reel1).toBe('AEC');
+    expect(pullBdSoundSlot('Branch legacy 2017', createSequenceRng([0.1])).reel1).toBe('LEGACY');
   });
 });

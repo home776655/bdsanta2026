@@ -4,26 +4,25 @@ export interface SmorzaQuoteItem {
   tag: string;
 }
 
-export type GroundObstacleKind =
+export type ObstacleCategory = 'low' | 'high' | 'tall';
+
+export type ObstacleKind =
   | 'five_min'
   | 'deadline_ieri'
+  | 'hype_ai'
+  | 'slide_infinite'
+  | 'cambiamo_tutto'
   | 'zero_req'
   | 'big_bang';
 
-export type FlyingObstacleKind = 'hype_ai' | 'cambiamo_tutto';
-
-export type ObstacleKind = GroundObstacleKind | FlyingObstacleKind;
-
 export interface ObstacleBlueprint {
   kind: ObstacleKind;
+  category: ObstacleCategory;
   label: string;
   sublabel: string;
-  lane: 'ground' | 'air';
-  width: number;
-  height: number;
   accentColor: string;
   secondaryColor: string;
-  minScore: number;
+  minLevel: number;
   weight: number;
 }
 
@@ -33,9 +32,27 @@ export interface CollectibleBlueprint {
   kind: CollectibleKind;
   label: string;
   points: number;
-  radius: number;
   accentColor: string;
   glowColor: string;
+}
+
+export interface SmorzaLevelConfig {
+  level: number;
+  name: string;
+  shortName: string;
+  bannerSubtitle: string;
+  startDistance: number;
+  nextDistance: number | null;
+  baseSpeed: number;
+  maxSpeed: number;
+  spawnIntervalSec: number;
+  scoreMultiplier: number;
+  bypassChance: number;
+  doubleLaneChance: number;
+  accentHex: string;
+  secondaryHex: string;
+  fogHex: number;
+  isOverdrive: boolean;
 }
 
 export const SMORZA_BEST_STORAGE_KEY = 'andrea-dsp-smorza-best';
@@ -44,78 +61,178 @@ export const CEO_BYPASS_DURATION_SEC = 6;
 export const CEO_BYPASS_BANNER_TEXT = 'Antonio CEO Bypass! Entusiasmo libero!';
 export const CEO_BYPASS_SMASH_POINTS = 250;
 
+export const SMORZA_LEVELS: readonly SmorzaLevelConfig[] = [
+  {
+    level: 1,
+    name: 'Morning Standup',
+    shortName: 'Standup',
+    bannerSubtitle: 'Riscaldamento: salta le stime da "5 minuti!"',
+    startDistance: 0,
+    nextDistance: 600,
+    baseSpeed: 22,
+    maxSpeed: 26,
+    spawnIntervalSec: 1.32,
+    scoreMultiplier: 1.0,
+    bypassChance: 0.06,
+    doubleLaneChance: 0.22,
+    accentHex: '#00E6FF',
+    secondaryHex: '#F5C451',
+    fogHex: 0x070d17,
+    isOverdrive: false,
+  },
+  {
+    level: 2,
+    name: 'Sprint Planning',
+    shortName: 'Planning',
+    bannerSubtitle: 'Arrivano i laser Hype AI (scivola!) e i muri Zero Requisiti!',
+    startDistance: 600,
+    nextDistance: 1300,
+    baseSpeed: 26,
+    maxSpeed: 31,
+    spawnIntervalSec: 1.14,
+    scoreMultiplier: 1.2,
+    bypassChance: 0.08,
+    doubleLaneChance: 0.42,
+    accentHex: '#E879F9',
+    secondaryHex: '#00E6FF',
+    fogHex: 0x0a0d1c,
+    isOverdrive: false,
+  },
+  {
+    level: 3,
+    name: 'Management Meeting',
+    shortName: 'Meeting',
+    bannerSubtitle: 'Ritmo serrato, doppie corsie e combo attive!',
+    startDistance: 1300,
+    nextDistance: 2200,
+    baseSpeed: 31,
+    maxSpeed: 36,
+    spawnIntervalSec: 0.98,
+    scoreMultiplier: 1.4,
+    bypassChance: 0.1,
+    doubleLaneChance: 0.58,
+    accentHex: '#F59E0B',
+    secondaryHex: '#C084FC',
+    fogHex: 0x100e1b,
+    isOverdrive: false,
+  },
+  {
+    level: 4,
+    name: 'Architectural Review',
+    shortName: 'Arch Review',
+    bannerSubtitle: 'Sequenze rapide Big Bang Rewrite — più CEO Bypass in pista!',
+    startDistance: 2200,
+    nextDistance: 3300,
+    baseSpeed: 36,
+    maxSpeed: 42,
+    spawnIntervalSec: 0.86,
+    scoreMultiplier: 1.65,
+    bypassChance: 0.14,
+    doubleLaneChance: 0.72,
+    accentHex: '#F97316',
+    secondaryHex: '#22D3EE',
+    fogHex: 0x140d18,
+    isOverdrive: false,
+  },
+  {
+    level: 5,
+    name: 'Release Friday (Overdrive)',
+    shortName: 'Overdrive',
+    bannerSubtitle: 'Velocità massima · Moltiplicatore 2× · Corsa infinita in oro!',
+    startDistance: 3300,
+    nextDistance: null,
+    baseSpeed: 42,
+    maxSpeed: 51,
+    spawnIntervalSec: 0.76,
+    scoreMultiplier: 2.0,
+    bypassChance: 0.16,
+    doubleLaneChance: 0.8,
+    accentHex: '#F6E29C',
+    secondaryHex: '#F59E0B',
+    fogHex: 0x15110b,
+    isOverdrive: true,
+  },
+];
+
+export function getLevelForDistance(distanceMeters: number): SmorzaLevelConfig {
+  for (let i = SMORZA_LEVELS.length - 1; i >= 0; i -= 1) {
+    if (distanceMeters >= SMORZA_LEVELS[i].startDistance) {
+      return SMORZA_LEVELS[i];
+    }
+  }
+  return SMORZA_LEVELS[0];
+}
+
 export const SMORZA_OBSTACLE_BLUEPRINTS: readonly ObstacleBlueprint[] = [
   {
     kind: 'five_min',
+    category: 'low',
     label: '5 MINUTI!',
-    sublabel: 'STIMA OTTIMISTA',
-    lane: 'ground',
-    width: 68,
-    height: 62,
+    sublabel: 'SALTA SOPRA',
     accentColor: '#F59E0B',
     secondaryColor: '#FDE68A',
-    minScore: 0,
-    weight: 30,
+    minLevel: 1,
+    weight: 32,
   },
   {
     kind: 'deadline_ieri',
+    category: 'low',
     label: 'DEADLINE IERI',
-    sublabel: 'URGENZA',
-    lane: 'ground',
-    width: 58,
-    height: 70,
-    accentColor: '#EF4444',
-    secondaryColor: '#FCA5A5',
-    minScore: 0,
+    sublabel: 'SALTA SOPRA',
+    accentColor: '#FB923C',
+    secondaryColor: '#FED7AA',
+    minLevel: 1,
     weight: 26,
   },
   {
-    kind: 'zero_req',
-    label: 'ZERO REQUISITI',
-    sublabel: 'SCOPE APERTO',
-    lane: 'ground',
-    width: 78,
-    height: 58,
-    accentColor: '#64748B',
-    secondaryColor: '#CBD5E1',
-    minScore: 80,
+    kind: 'hype_ai',
+    category: 'high',
+    label: 'HYPE AI',
+    sublabel: 'SCIVOLA SOTTO',
+    accentColor: '#E879F9',
+    secondaryColor: '#00E6FF',
+    minLevel: 2,
+    weight: 28,
+  },
+  {
+    kind: 'slide_infinite',
+    category: 'high',
+    label: 'SLIDE INFINITE',
+    sublabel: 'SCIVOLA SOTTO',
+    accentColor: '#00E6FF',
+    secondaryColor: '#E879F9',
+    minLevel: 2,
     weight: 24,
   },
   {
-    kind: 'big_bang',
-    label: 'BIG BANG REWRITE',
-    sublabel: 'TUTTO SUBITO',
-    lane: 'ground',
-    width: 64,
-    height: 98,
-    accentColor: '#F97316',
-    secondaryColor: '#FED7AA',
-    minScore: 220,
-    weight: 18,
-  },
-  {
-    kind: 'hype_ai',
-    label: 'HYPE AI',
-    sublabel: 'DRONE',
-    lane: 'air',
-    width: 84,
-    height: 46,
-    accentColor: '#00E6FF',
-    secondaryColor: '#A5F3FC',
-    minScore: 140,
-    weight: 22,
-  },
-  {
     kind: 'cambiamo_tutto',
+    category: 'high',
     label: 'CAMBIAMO TUTTO',
-    sublabel: 'VENERDÌ SERA',
-    lane: 'air',
-    width: 112,
-    height: 50,
+    sublabel: 'SCIVOLA SOTTO',
     accentColor: '#C084FC',
     secondaryColor: '#F5D0FE',
-    minScore: 260,
-    weight: 20,
+    minLevel: 3,
+    weight: 24,
+  },
+  {
+    kind: 'zero_req',
+    category: 'tall',
+    label: 'ZERO REQUISITI',
+    sublabel: 'CAMBIA CORSIA',
+    accentColor: '#EF4444',
+    secondaryColor: '#FCA5A5',
+    minLevel: 2,
+    weight: 26,
+  },
+  {
+    kind: 'big_bang',
+    category: 'tall',
+    label: 'BIG BANG REWRITE',
+    sublabel: 'CAMBIA CORSIA',
+    accentColor: '#F97316',
+    secondaryColor: '#EF4444',
+    minLevel: 4,
+    weight: 28,
   },
 ];
 
@@ -124,7 +241,6 @@ export const SMORZA_COLLECTIBLES: Record<CollectibleKind, CollectibleBlueprint> 
     kind: 'poc',
     label: 'PoC',
     points: 100,
-    radius: 21,
     accentColor: '#00E6FF',
     glowColor: 'rgba(0, 230, 255, 0.5)',
   },
@@ -132,7 +248,6 @@ export const SMORZA_COLLECTIBLES: Record<CollectibleKind, CollectibleBlueprint> 
     kind: 'un_passo',
     label: 'UN PASSO',
     points: 150,
-    radius: 23,
     accentColor: '#F5C451',
     glowColor: 'rgba(245, 196, 81, 0.55)',
   },
@@ -140,7 +255,6 @@ export const SMORZA_COLLECTIBLES: Record<CollectibleKind, CollectibleBlueprint> 
     kind: 'ceo_bypass',
     label: 'CEO BYPASS',
     points: 300,
-    radius: 26,
     accentColor: '#F6E29C',
     glowColor: 'rgba(246, 226, 156, 0.78)',
   },

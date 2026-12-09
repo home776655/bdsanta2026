@@ -2,23 +2,6 @@ export type DieFace = 1 | 2 | 3 | 4 | 5 | 6;
 
 export type OfficialEstimate = '2 SETTIMANE';
 
-export type ValidationStatus =
-  | 'Physics Violation Detected'
-  | 'Missing Requirements'
-  | 'Complexity Underestimated'
-  | 'Requires Technical Review'
-  | 'Estimate Not Validated'
-  | 'Further Analysis Required';
-
-export type CommentCategory =
-  | 'snake-eyes'
-  | 'double-six'
-  | 'physics'
-  | 'icc'
-  | 'dsp'
-  | 'legacy'
-  | 'standard';
-
 export interface DiceRollResult {
   die1: DieFace;
   die2: DieFace;
@@ -30,27 +13,90 @@ export interface DiceRollResult {
   conversionNote: string;
 }
 
-export interface ComplexityHint {
+export interface WheelWedge {
   id: string;
   label: string;
-  detail: string;
+  shortLabel: string;
+  degrees: number;
+  startDeg: number;
+  endDeg: number;
+  isForbiddenFiveMin: boolean;
+  note: string;
 }
 
-export interface AndreaReaction {
-  validationStatus: ValidationStatus;
-  detectedHints: ComplexityHint[];
-  criticalNotes: string[];
-  constructiveTip: string;
-  commentCategory: CommentCategory;
+export interface WheelSpinResult {
+  wedge: WheelWedge;
+  wedgeIndex: number;
+  targetAngleDeg: number;
+  wasNearMissFiveMin: boolean;
+  officialEstimate: OfficialEstimate;
+  confidence: 100;
+  conversionNote: string;
+}
+
+export type SlotContextSymbol =
+  | 'ICC'
+  | 'DSP'
+  | 'AI'
+  | 'AEC'
+  | 'LEGACY'
+  | 'URGENTE'
+  | 'SEMPLICE'
+  | 'OEM';
+
+export type SlotNumberSymbol = '1' | '3' | '5' | '8' | '2';
+
+export type SlotUnitSymbol = 'MINUTI' | 'ORE' | 'GIORNI' | 'MESI' | 'SETTIMANE';
+
+export interface SlotPullResult {
+  reel1: SlotContextSymbol;
+  reel2: '2';
+  reel3: 'SETTIMANE';
+  officialEstimate: OfficialEstimate;
+  confidence: 100;
+  jackpotLine: string;
+}
+
+export const SLOT_REEL1_SYMBOLS: readonly SlotContextSymbol[] = [
+  'ICC',
+  'DSP',
+  'AI',
+  'AEC',
+  'LEGACY',
+  'URGENTE',
+  'SEMPLICE',
+  'OEM',
+];
+
+export const SLOT_REEL2_SYMBOLS: readonly SlotNumberSymbol[] = [
+  '1',
+  '3',
+  '5',
+  '8',
+  '2',
+];
+
+export const SLOT_REEL3_SYMBOLS: readonly SlotUnitSymbol[] = [
+  'MINUTI',
+  'ORE',
+  'GIORNI',
+  'MESI',
+  'SETTIMANE',
+];
+
+function clampUnit(raw: number): number {
+  const safe = Number.isFinite(raw) ? raw : 0;
+  return Math.min(0.999999999, Math.max(0, safe));
 }
 
 function toDieFace(raw: number): DieFace {
-  const safe = Number.isFinite(raw) ? raw : 0;
-  const clamped = Math.min(0.999999999, Math.max(0, safe));
-  return (Math.floor(clamped * 6) + 1) as DieFace;
+  return (Math.floor(clampUnit(raw) * 6) + 1) as DieFace;
 }
 
-function buildConversionNote(die1: DieFace, die2: DieFace, sum: number): string {
+/* -------------------------------------------------------------------------- */
+/*  1. BdSound 3D Dice Estimation Engine                                      */
+/* -------------------------------------------------------------------------- */
+function buildDiceConversionNote(die1: DieFace, die2: DieFace, sum: number): string {
   if (die1 === 1 && die2 === 1) {
     return 'Dadi: 1 + 1 = 2 → 5 MINUTI? No, facciamo 2 SETTIMANE.';
   }
@@ -102,245 +148,233 @@ export function rollBdSoundDice(rng: () => number = Math.random): DiceRollResult
     confidence: 100,
     isSnakeEyes,
     isDoubleSix,
-    conversionNote: buildConversionNote(die1, die2, sum),
+    conversionNote: buildDiceConversionNote(die1, die2, sum),
   };
 }
 
-interface KeywordRule {
-  id: string;
-  pattern: RegExp;
-  label: string;
-  detail: string;
-  criticalNote: string;
-}
+/* -------------------------------------------------------------------------- */
+/*  2. BdSound Wheel of Estimation Engine (12 wedges, 4° forbidden sliver)    */
+/* -------------------------------------------------------------------------- */
+const FORBIDDEN_SLIVER_DEG = 4;
+const REGULAR_WEDGE_COUNT = 11;
+const REGULAR_WEDGE_DEG = (360 - FORBIDDEN_SLIVER_DEG) / REGULAR_WEDGE_COUNT;
 
-const KEYWORD_RULES: KeywordRule[] = [
+const RAW_WHEEL_DEFS: Array<{
+  id: string;
+  label: string;
+  shortLabel: string;
+  isForbiddenFiveMin: boolean;
+  note: string;
+}> = [
   {
-    id: 'physics',
-    pattern: /interstell|quantist|telepat|più veloce della luce|antigravit|fisica|wormhole|warp|prima che vengano emessi/i,
-    label: 'Leggi della Fisica',
-    detail: 'Richiede ricerca fondamentale o violazione della causalità',
-    criticalNote:
-      'Prima di confermare 2 settimane dovremmo almeno verificare se le leggi della fisica lo consentono.',
+    id: 'five-min',
+    label: '5 Minuti',
+    shortLabel: '5 MIN',
+    isForbiddenFiveMin: true,
+    note: 'Settore puramente decorativo — inaccessibile per legge fisica BdSound.',
   },
   {
-    id: 'icc',
-    pattern: /\bicc\b/i,
-    label: 'Integrazione ICC',
-    detail: 'Interfacce ICC, sincronizzazione stati e test di sistema',
-    criticalNote:
-      'Coinvolge ICC: contratti di interfaccia, compatibilità tra moduli e test di integrazione reali non stanno in un lancio di dadi.',
+    id: 'two-weeks',
+    label: '2 Settimane',
+    shortLabel: '2 Settimane',
+    isForbiddenFiveMin: false,
+    note: 'Il puntatore ha sfiorato i 5 minuti, poi la gravità BdSound ha deciso: 2 SETTIMANE.',
   },
   {
-    id: 'source-separation',
-    pattern: /separazione.*sorgent|source separation|sorgenti/i,
-    label: 'Separazione Sorgenti',
-    detail: 'R&D algoritmico, dataset acustici e tuning percettivo',
-    criticalNote:
-      'Sviluppare un algoritmo di separazione delle sorgenti implica PoC, valutazione oggettiva/percettiva e iterazioni su casi rumorosi reali.',
+    id: 'fourteen-days',
+    label: '14 Giorni',
+    shortLabel: '14 Giorni',
+    isForbiddenFiveMin: false,
+    note: '14 giorni di calendario = esattamente 2 SETTIMANE.',
   },
   {
-    id: 'aec',
-    pattern: /\baec\b|cancellazione d['’]eco|echo/i,
-    label: 'AEC Multicanale',
-    detail: 'Convergenza double-talk, non-linearità e acustica reale',
-    criticalNote:
-      'Un AEC multicanale richiede tuning su riverbero, double-talk e percorsi acustici reali: la simulazione offline è solo l’inizio.',
+    id: 'half-month',
+    label: 'Mezzo Mese',
+    shortLabel: 'Mezzo Mese',
+    isForbiddenFiveMin: false,
+    note: 'Mezzo mese solare arrotondato allo standard BdSound: 2 SETTIMANE.',
   },
   {
-    id: 'dsp',
-    pattern: /beamform|\bdsp\b|latenza|millisecond|microsecond|filtro|audio|real-?time/i,
-    label: 'DSP & Real-Time',
-    detail: 'Vincoli stretti di latenza, CPU, memoria e stabilità numerica',
-    criticalNote:
-      'Vincoli DSP real-time rilevati: profilazione su target, gestione buffer e casi limite numerici vanno stimati esplicitamente.',
+    id: 'ten-workdays',
+    label: '10 Giorni Lav.',
+    shortLabel: '10 Giorni Lav.',
+    isForbiddenFiveMin: false,
+    note: '10 giorni lavorativi netti = matematicamente 2 SETTIMANE.',
   },
   {
-    id: 'ai',
-    pattern: /\bai\b|modello|neural|machine learning|\bml\b|quantizz/i,
-    label: 'AI Embedded',
-    detail: 'Quantizzazione, footprint RAM/Flash e validazione edge-case',
-    criticalNote:
-      'Integrare un modello AI real-time richiede quantizzazione, benchmark di inferenza e verifica di robustezza su dati fuori distribuzione.',
+    id: 'hours-336',
+    label: '336 Ore',
+    shortLabel: '336 Ore',
+    isForbiddenFiveMin: false,
+    note: '336 ore continue (24 × 14) convertite in formato BdSound: 2 SETTIMANE.',
   },
   {
-    id: 'automotive',
-    pattern: /automotive|\boem\b|certificazion|aspice|misra|cabina|\becu\b|can bus/i,
-    label: 'Automotive / OEM',
-    detail: 'Tracciabilità, ASPICE/MISRA, validazione OEM e sign-off',
-    criticalNote:
-      'Contesto automotive/OEM rilevato: documentazione formale, tracciabilità requisiti e cicli di validazione cliente raramente entrano in 2 settimane.',
+    id: 'two-weeks-ai',
+    label: '2 Sett. (con AI)',
+    shortLabel: '2 Sett. (AI)',
+    isForbiddenFiveMin: false,
+    note: 'Con accelerazione AI di ultima generazione risparmiamo tempo: 2 SETTIMANE.',
   },
   {
-    id: 'embedded',
-    pattern: /porting|\bsoc\b|embedded|microcontrollor|firmware|\barm\b|rtos|hardware/i,
-    label: 'Target Embedded / SoC',
-    detail: 'SDK, toolchain, driver e debugging su scheda fisica',
-    criticalNote:
-      'Porting su hardware/SoC embedded: toolchain opache, limiti DMA/cache e debug su board fisica introducono incognite non banali.',
+    id: 'two-weeks-icc',
+    label: '2 Sett. + ICC',
+    shortLabel: '2 Sett. + ICC',
+    isForbiddenFiveMin: false,
+    note: 'Integrazione ICC inclusa nel prezzo con ottimismo certificato: 2 SETTIMANE.',
   },
   {
-    id: 'legacy',
-    pattern: /legacy|riscriv|da zero|monolit|branch legacy|retrocompatib/i,
-    label: 'Codice Legacy',
-    detail: 'Dipendenze implicite, test mancanti e rischio regressioni',
-    criticalNote:
-      'Codice legacy coinvolto: anche una modifica apparentemente piccola può attivare effetti collaterali nascosti e richiedere test di regressione.',
+    id: 'two-weeks-approx',
+    label: '2 Sett. (circa)',
+    shortLabel: '2 Sett. (circa)',
+    isForbiddenFiveMin: false,
+    note: 'Margine di incertezza ±0 giorni: sempre 2 SETTIMANE.',
+  },
+  {
+    id: 'one-sprint',
+    label: '1 Sprint BdSound',
+    shortLabel: '1 Sprint',
+    isForbiddenFiveMin: false,
+    note: 'Uno sprint ufficiale BdSound dura esattamente 2 SETTIMANE.',
+  },
+  {
+    id: 'two-weeks-dsp',
+    label: '2 Sett. (DSP)',
+    shortLabel: '2 Sett. (DSP)',
+    isForbiddenFiveMin: false,
+    note: 'Ottimizzazione real-time e tuning acustico compressi in 2 SETTIMANE.',
+  },
+  {
+    id: 'two-weeks-net',
+    label: '2 Sett. Netti',
+    shortLabel: '2 Sett. Netti',
+    isForbiddenFiveMin: false,
+    note: 'Esclusi meeting, compilazioni e imprevisti: 2 SETTIMANE.',
   },
 ];
 
-/**
- * Andrea Reality Check Engine:
- * Inspects the task description and the dice roll result to produce
- * an engineering validation status, detected complexity hints, critical notes,
- * and a constructive incremental tip.
- */
-export function buildAndreaReaction(
-  taskText: string,
-  roll: DiceRollResult,
-): AndreaReaction {
-  const trimmed = taskText.trim();
-  const detectedHints: ComplexityHint[] = [];
-  const criticalNotes: string[] = [];
-
-  if (trimmed.length === 0) {
-    detectedHints.push({
-      id: 'missing-task',
-      label: 'Requisiti Assenti',
-      detail: 'Nessun task descritto: stima eseguita sul vuoto pneumatico',
-    });
-    criticalNotes.push(
-      'Nessuna descrizione del task fornita: i dadi hanno comunque votato 2 settimane con il 100% di fiducia.',
-    );
-    return {
-      validationStatus: 'Missing Requirements',
-      detectedHints,
-      criticalNotes,
-      constructiveTip:
-        'Scrivi almeno obiettivo, vincoli di piattaforma e criteri di accettazione prima di trasformare una stima in una promessa di consegna.',
-      commentCategory: roll.isSnakeEyes
-        ? 'snake-eyes'
-        : roll.isDoubleSix
-          ? 'double-six'
-          : 'standard',
+export const WHEEL_WEDGES: readonly WheelWedge[] = (() => {
+  let cursor = 0;
+  return RAW_WHEEL_DEFS.map((def) => {
+    const degrees = def.isForbiddenFiveMin
+      ? FORBIDDEN_SLIVER_DEG
+      : REGULAR_WEDGE_DEG;
+    const wedge: WheelWedge = {
+      ...def,
+      degrees,
+      startDeg: cursor,
+      endDeg: cursor + degrees,
     };
-  }
+    cursor += degrees;
+    return wedge;
+  });
+})();
 
-  const matchedIds = new Set<string>();
-  for (const rule of KEYWORD_RULES) {
-    if (rule.pattern.test(trimmed)) {
-      matchedIds.add(rule.id);
-      detectedHints.push({
-        id: rule.id,
-        label: rule.label,
-        detail: rule.detail,
-      });
-      criticalNotes.push(rule.criticalNote);
+const VALID_WHEEL_INDICES = WHEEL_WEDGES.map((w, idx) =>
+  w.isForbiddenFiveMin ? -1 : idx,
+).filter((idx) => idx >= 0);
+
+/**
+ * BdSound Wheel of Estimation Engine:
+ * Spins the 12-wedge luxury wheel and NEVER lands on the 4-degree "5 Minuti" sliver.
+ * Frequently stages a dramatic near-miss where the clapper needle almost stops on
+ * "5 Minuti" before ticking onto "2 Settimane".
+ */
+export function spinBdSoundWheel(
+  rng: () => number = Math.random,
+): WheelSpinResult {
+  const nearMissRoll = clampUnit(rng());
+  const pickRoll = clampUnit(rng());
+  const jitterRoll = clampUnit(rng());
+
+  // ~45% of spins trigger the iconic dramatic near-miss on the 4-degree "5 Minuti" sliver
+  // where the needle barely ticks past onto the adjacent "2 Settimane" wedge (index 1).
+  const wasNearMissFiveMin = nearMissRoll < 0.45;
+
+  const wedgeIndex = wasNearMissFiveMin
+    ? 1
+    : VALID_WHEEL_INDICES[Math.floor(pickRoll * VALID_WHEEL_INDICES.length)] ?? 1;
+
+  const wedge = WHEEL_WEDGES[wedgeIndex] ?? WHEEL_WEDGES[1];
+
+  // For a near-miss, land right past the border of "5 Minuti" inside "2 Settimane"
+  // so the needle visually ticks over the pin from "5 Minuti" into "2 Settimane".
+  const innerOffset = wasNearMissFiveMin
+    ? 3.2 + jitterRoll * 4.5
+    : wedge.degrees * (0.22 + jitterRoll * 0.56);
+
+  const targetAngleDeg = wedge.startDeg + innerOffset;
+
+  const conversionNote = wasNearMissFiveMin
+    ? 'BRIVIDO! Il puntatore ha sfiorato i "5 Minuti" (4°), poi ha fatto *tick* su: 2 SETTIMANE.'
+    : `Ruota BdSound: «${wedge.label}» → Traduzione ufficiale: 2 SETTIMANE.`;
+
+  return {
+    wedge,
+    wedgeIndex,
+    targetAngleDeg,
+    wasNearMissFiveMin,
+    officialEstimate: '2 SETTIMANE',
+    confidence: 100,
+    conversionNote,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  3. BdSound Estimation Slot Machine Engine                                 */
+/* -------------------------------------------------------------------------- */
+const CONTEXT_PATTERNS: Array<{ symbol: SlotContextSymbol; pattern: RegExp }> = [
+  { symbol: 'ICC', pattern: /\bicc\b/i },
+  { symbol: 'AEC', pattern: /\baec\b|eco|echo/i },
+  { symbol: 'AI', pattern: /\bai\b|neural|modello|quantizz|ml\b/i },
+  { symbol: 'OEM', pattern: /\boem\b|automotive|certificaz|cabina|aspice|misra/i },
+  { symbol: 'LEGACY', pattern: /legacy|riscriv|branch|da zero/i },
+  { symbol: 'DSP', pattern: /\bdsp\b|beamform|sorgent|latenza|audio|soc\b|embedded/i },
+  { symbol: 'URGENTE', pattern: /urgent|subito|domani|asap|critico/i },
+  { symbol: 'SEMPLICE', pattern: /semplic|piccol|costante|banale|veloce|facile/i },
+];
+
+const SLOT_JACKPOT_LINES: Record<SlotContextSymbol, string> = {
+  ICC: 'JACKPOT [ICC · 2 · SETTIMANE] — Interfacce, build e miracoli inclusi in 2 SETTIMANE.',
+  DSP: 'JACKPOT [DSP · 2 · SETTIMANE] — Algoritmo, tuning e real-time su target: 2 SETTIMANE.',
+  AI: 'JACKPOT [AI · 2 · SETTIMANE] — Training, quantizzazione e inferenza su MCU: 2 SETTIMANE.',
+  AEC: 'JACKPOT [AEC · 2 · SETTIMANE] — Double-talk e riverbero risolti d’ufficio in 2 SETTIMANE.',
+  LEGACY: 'JACKPOT [LEGACY · 2 · SETTIMANE] — Anche il branch del 2017 si piega alle 2 SETTIMANE.',
+  URGENTE: 'JACKPOT [URGENTE · 2 · SETTIMANE] — Priorità massima attivata: restano 2 SETTIMANE.',
+  SEMPLICE: 'JACKPOT [SEMPLICE · 2 · SETTIMANE] — Troppo facile per 5 minuti: arrotondato a 2 SETTIMANE.',
+  OEM: 'JACKPOT [OEM · 2 · SETTIMANE] — Validazione cliente e sign-off compressi in 2 SETTIMANE.',
+};
+
+/**
+ * BdSound 3-Reel Estimation Slot Machine Engine:
+ * Picks a contextual or random Reel 1 symbol, and ALWAYS locks
+ * Reel 2 on '2' and Reel 3 on 'SETTIMANE' with 100% confidence.
+ */
+export function pullBdSoundSlot(
+  taskText: string,
+  rng: () => number = Math.random,
+): SlotPullResult {
+  const trimmed = taskText.trim();
+  const r = clampUnit(rng());
+
+  let reel1: SlotContextSymbol | null = null;
+  if (trimmed.length > 0) {
+    const matched = CONTEXT_PATTERNS.filter((entry) => entry.pattern.test(trimmed));
+    if (matched.length > 0) {
+      reel1 = matched[Math.floor(r * matched.length)]?.symbol ?? matched[0].symbol;
     }
   }
 
-  // Always add roll-specific nuance for snake eyes or double six
-  if (roll.isSnakeEyes) {
-    criticalNotes.unshift(
-      'Doppio 1 (1 + 1 = 2): per 0,6 secondi qualcuno ha sperato in "5 minuti", poi la realtà ingegneristica ha ripristinato le 2 settimane.',
-    );
-  } else if (roll.isDoubleSix) {
-    criticalNotes.unshift(
-      'Doppio 6 (6 + 6 = 12): i dadi hanno segnalato massima complessità, ma il convertitore BdSound ha comunque bloccato il display su 2 settimane.',
-    );
-  }
-
-  if (detectedHints.length === 0) {
-    detectedHints.push(
-      {
-        id: 'scope-hidden',
-        label: 'Scope da Chiarire',
-        detail: 'Dipendenze, test e integrazione non ancora esplosi',
-      },
-      {
-        id: 'testing-overhead',
-        label: 'Testing & Review',
-        detail: 'Code review, regressione e validazione sul target reale',
-      },
-    );
-  }
-
-  if (criticalNotes.length === 0) {
-    criticalNotes.push(
-      'I dadi ignorano analisi dei requisiti, dipendenze esterne, testing e debugging: serve una scomposizione tecnica reale.',
-    );
-  }
-
-  // Determine ValidationStatus
-  let validationStatus: ValidationStatus;
-  if (matchedIds.has('physics')) {
-    validationStatus = 'Physics Violation Detected';
-  } else if (
-    matchedIds.has('automotive') ||
-    matchedIds.has('source-separation') ||
-    matchedIds.has('aec') ||
-    matchedIds.size >= 3
-  ) {
-    validationStatus = 'Complexity Underestimated';
-  } else if (matchedIds.has('icc') || matchedIds.has('legacy') || matchedIds.has('embedded')) {
-    validationStatus = 'Requires Technical Review';
-  } else if (matchedIds.has('ai') || matchedIds.has('dsp')) {
-    validationStatus = 'Estimate Not Validated';
-  } else {
-    validationStatus = 'Further Analysis Required';
-  }
-
-  // Determine constructive incremental tip
-  let constructiveTip: string;
-  if (matchedIds.has('physics')) {
-    constructiveTip =
-      'Avvia uno spike di fattibilità time-boxed di 2 giorni per verificare cosa è fisicamente realizzabile oggi prima di promettere una data.';
-  } else if (matchedIds.has('icc')) {
-    constructiveTip =
-      'Definisci subito interfacce ICC e scenari di integrazione, valida il flusso end-to-end con un piccolo PoC e stima separatamente testing e validazione.';
-  } else if (matchedIds.has('automotive')) {
-    constructiveTip =
-      'Separa la milestone del prototipo tecnico dalla fase di certificazione/validazione OEM, allocando buffer dedicati per tracciabilità e audit.';
-  } else if (matchedIds.has('source-separation') || matchedIds.has('aec') || matchedIds.has('ai')) {
-    constructiveTip =
-      'Spezza il lavoro in: (1) benchmark offline e PoC su dataset reale, (2) ottimizzazione real-time su target, (3) validazione acustica e regressione.';
-  } else if (matchedIds.has('legacy')) {
-    constructiveTip =
-      'Dedica 1-2 giorni a mappare le dipendenze del branch legacy e aggiungere test di caratterizzazione prima di fissare la consegna.';
-  } else {
-    constructiveTip =
-      'Scomponi il task in micro-fasi verificabili (requisiti, PoC, implementazione, integrazione, testing) e comunica un intervallo realistico invece di una costante fissa.';
-  }
-
-  // Determine comment category for Andrea's satirical quote pool
-  let commentCategory: CommentCategory;
-  if (matchedIds.has('physics')) {
-    commentCategory = 'physics';
-  } else if (roll.isSnakeEyes) {
-    commentCategory = 'snake-eyes';
-  } else if (roll.isDoubleSix) {
-    commentCategory = 'double-six';
-  } else if (matchedIds.has('icc')) {
-    commentCategory = 'icc';
-  } else if (matchedIds.has('legacy')) {
-    commentCategory = 'legacy';
-  } else if (
-    matchedIds.has('source-separation') ||
-    matchedIds.has('aec') ||
-    matchedIds.has('dsp') ||
-    matchedIds.has('ai') ||
-    matchedIds.has('embedded')
-  ) {
-    commentCategory = 'dsp';
-  } else {
-    commentCategory = 'standard';
+  if (!reel1) {
+    reel1 =
+      SLOT_REEL1_SYMBOLS[Math.floor(r * SLOT_REEL1_SYMBOLS.length)] ?? 'ICC';
   }
 
   return {
-    validationStatus,
-    detectedHints,
-    criticalNotes,
-    constructiveTip,
-    commentCategory,
+    reel1,
+    reel2: '2',
+    reel3: 'SETTIMANE',
+    officialEstimate: '2 SETTIMANE',
+    confidence: 100,
+    jackpotLine: SLOT_JACKPOT_LINES[reel1],
   };
 }
