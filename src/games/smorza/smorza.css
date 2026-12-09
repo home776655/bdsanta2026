@@ -1,0 +1,64 @@
+.smorza-fx-flash { position: absolute; inset: 0; pointer-events: none; opacity: 0; z-index: 12; }
+@keyframes smorza-toast-pop {
+  0% { opacity: 0; transform: translate(-50%, 10px) scale(0.7); }
+  14% { opacity: 1; transform: translate(-50%, 0) scale(1.08); }
+  26% { transform: translate(-50%, 0) scale(1); }
+  82% { opacity: 1; }
+  100% { opacity: 0; transform: translate(-50%, -14px) scale(1); }
+}
+@keyframes smorza-start-pulse {
+  0%, 100% { box-shadow: 0 10px 26px rgba(2, 6, 14, 0.6), 0 0 18px rgba(212, 175, 55, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+  50% { box-shadow: 0 10px 26px rgba(2, 6, 14, 0.6), 0 0 34px rgba(246, 226, 156, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
+}
+@keyframes smorza-chip-in { from { opacity: 0; transform: translateY(-6px) scale(0.85); } to { opacity: 1; transform: none; } }
+@keyframes smorza-chip-warn { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+@keyframes smorza-combo-pop { 0% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes smorza-boss-pulse { 0%, 100% { box-shadow: 0 0 0 rgba(239, 68, 68, 0); } 50% { box-shadow: 0 0 16px rgba(239, 68, 68, 0.7); } }
+
+.smorza-intro {
+  position: absolute; inset: 0; z-index: 40;
+  display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+  gap: clamp(6px, 1.6dvh, 12px); padding: clamp(10px, 2dvh, 18px) 14px;
+  box-sizing: border-box; overflow-y: auto; text-align: center; color: #E2E8F0;
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(212, 175, 55, 0.18) 0%, transparent 52%),
+    radial-gradient(circle at 50% 100%, rgba(0, 230, 255, 0.1) 0%, transparent 55%),
+    linear-gradient(180deg, rgba(20, 34, 54, 0.985) 0%, rgba(7, 12, 22, 0.995) 100%);
+  border: 1.5px solid rgba(212, 175, 55, 0.55);
+  box-shadow: inset 0 1px 0 rgba(246, 226, 156, 0.3);
+}
+.smorza-intro h2 {
+  margin: 0; color: #F6E29C; font-family: 'Cinzel', 'Cormorant Garamond', Georgia, serif;
+  font-size: clamp(1.35rem, 6.4vw, 1.8rem); font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase;
+  text-shadow: 0 1px 12px rgba(212, 175, 55, 0.45);
+}
+.smorza-intro .kicker { font-size: 0.62rem; letter-spacing: 0.16em; color: #00E6FF; font-weight: 800; }
+.smorza-intro .story { margin: 0; font-size: 0.78rem; line-height: 1.35; color: #CBD5E1; max-width: 340px; }
+.smorza-intro .ctrls { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.smorza-intro .ctrls span {
+  padding: 3px 9px; border-radius: 999px; font-size: 0.66rem; font-weight: 800;
+  background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.4); color: #E2E8F0;
+}
+.smorza-intro .pgrid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 5px; width: 100%; max-width: 340px;
+}
+.smorza-intro .pitem {
+  display: flex; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 9px; text-align: left;
+  background: rgba(11, 18, 32, 0.8); border: 1px solid rgba(148, 163, 184, 0.22); min-width: 0;
+}
+.smorza-intro .pitem i { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.smorza-intro .pitem b { font-size: 0.64rem; letter-spacing: 0.04em; display: block; line-height: 1.15; }
+.smorza-intro .pitem small { font-size: 0.58rem; color: #94A3B8; display: block; line-height: 1.15; }
+.smorza-start {
+  margin-top: 4px; min-width: 210px; padding: 15px 40px; border-radius: 16px;
+  border: 1.5px solid rgba(246, 226, 156, 0.8);
+  background: linear-gradient(180deg, #F6E29C 0%, #D4AF37 55%, #A8861F 100%);
+  color: #0B1220; font-family: 'Cinzel', 'Cormorant Garamond', Georgia, serif;
+  font-size: 1.3rem; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase;
+  cursor: pointer; touch-action: manipulation; animation: smorza-start-pulse 1.8s ease-in-out infinite;
+}
+.smorza-start:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .smorza-start { animation: none; }
+}

@@ -8,7 +8,6 @@ import {
   ArrowUp,
   ChevronLeft,
   ChevronRight,
-  Crown,
   Maximize2,
   Minimize2,
   Pause,
@@ -21,8 +20,6 @@ import {
   Zap,
 } from 'lucide-react';
 import {
-  CEO_BYPASS_BANNER_TEXT,
-  CEO_BYPASS_DURATION_SEC,
   CEO_BYPASS_SMASH_POINTS,
   SMORZA_BEST_STORAGE_KEY,
   SMORZA_BYPASS_SUBTITLES,
@@ -47,6 +44,35 @@ import {
 } from '../utils/audioSettings';
 import { setGameMusicPaused, startGameMusic, stopGameMusic } from '../utils/gameMusic';
 import { AdaptiveQualityMonitor } from '../utils/adaptiveQuality';
+import '../games/smorza/smorza.css';
+import {
+  BOSS_ROW_SPACING,
+  POWER_DEFS,
+  POWER_ORDER,
+  activatePower,
+  activeList,
+  createBossState,
+  createPowerState,
+  magnetPull,
+  nextPowerDistance,
+  onBossRowCleared,
+  resetBoss,
+  resetPowerState,
+  resolveHit,
+  rollPickup,
+  shouldStartBoss,
+  startBoss,
+  streakTier,
+  tickPowers,
+  totalMultiplier,
+  worldSpeedFactor,
+} from '../games/smorza/powerups';
+import type { PickupKind, PowerKind } from '../games/smorza/powerups';
+import { createSceneFx } from '../games/smorza/sceneFx';
+import type { SceneFx } from '../games/smorza/sceneFx';
+import { createPowerMesh } from '../games/smorza/powerMeshes';
+import { BigToast, PowerChips, SmorzaIntro } from '../games/smorza/SmorzaOverlays';
+import type { ActivePower, BigToastState } from '../games/smorza/SmorzaOverlays';
 
 
 type GamePhase = 'ready' | 'playing' | 'paused' | 'gameover';
@@ -64,7 +90,7 @@ interface ObstacleEntity {
 
 interface CollectibleEntity {
   id: number;
-  kind: CollectibleKind;
+  kind: CollectibleKind | PickupKind;
   lane: LaneIndex;
   laneX: number;
   baseY: number;
@@ -121,6 +147,12 @@ interface HudSnapshot {
   bypassRemaining: number;
   smashedCount: number;
   isNewBest: boolean;
+  powers: ActivePower[];
+  streakMult: number;
+  streakName: string;
+  comboFrac: number;
+  bossRow: number;
+  bossTotal: number;
 }
 
 interface BirdRig {
@@ -158,7 +190,7 @@ const SLIDE_DURATION_SEC = 0.68;
 const COYOTE_TIME_SEC = 0.08;
 const JUMP_BUFFER_SEC = 0.11;
 const COMBO_WINDOW_SEC = 4.5;
-const PARTICLE_POOL_SIZE = 72;
+const PARTICLE_POOL_SIZE = 110;
 
 /* ============================================================================
    Local Storage Best Score Helpers (Exact Key: andrea-dsp-smorza-best)
@@ -432,6 +464,68 @@ class SmorzaRunnerSfx {
     toneGain.connect(ctx.destination);
     tone.start(t + 0.02);
     tone.stop(t + 0.32);
+  }
+
+  private tone(
+    ctx: AudioContext, type: OscillatorType, f0: number, f1: number, start: number, dur: number, vol: number,
+  ): void {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, start);
+    if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(f1, start + dur);
+    gain.gain.setValueAtTime(0.001, start);
+    gain.gain.linearRampToValueAtTime(vol, start + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(start);
+    osc.stop(start + dur + 0.02);
+  }
+
+  /** Power-up pickup: a different short arpeggio per kind. */
+  public playPower(muted: boolean, kind: PowerKind): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const seqs: Record<PowerKind, number[]> = {
+      bypass: [523.25, 659.25, 783.99, 1046.5],
+      shield: [392, 587.33, 784],
+      magnet: [440, 330, 494, 370],
+      lowpass: [880, 660, 440, 330],
+      gain: [440, 554.37, 659.25, 880],
+      drop: [261.63, 392, 523.25, 784, 1046.5],
+    };
+    seqs[kind].forEach((f, i) => this.tone(ctx, kind === 'lowpass' ? 'sine' : 'triangle', f, f * 1.01, t + i * 0.055, 0.2, 0.07));
+  }
+
+  public playShieldBreak(muted: boolean): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(ctx, 'square', 880, 180, t, 0.22, 0.06);
+    this.tone(ctx, 'sawtooth', 320, 70, t, 0.2, 0.05);
+  }
+
+  /** Boss warning (low double pulse) or THE DROP (rising sweep + chord). */
+  public playBoss(muted: boolean): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(ctx, 'sawtooth', 110, 98, t, 0.22, 0.07);
+    this.tone(ctx, 'sawtooth', 110, 82, t + 0.26, 0.3, 0.07);
+  }
+
+  public playDrop(muted: boolean): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this.tone(ctx, 'sawtooth', 120, 900, t, 0.28, 0.05);
+    [261.63, 329.63, 392, 523.25].forEach((f) => this.tone(ctx, 'triangle', f, f, t + 0.3, 0.7, 0.06));
   }
 
   public dispose(): void {
@@ -1137,9 +1231,6 @@ export function SmorzaUseiView() {
   const [gameOverQuote, setGameOverQuote] = useState<SmorzaQuoteItem>(
     () => SMORZA_GAMEOVER_QUOTES[0],
   );
-  const [bypassSubtitle, setBypassSubtitle] = useState<string>(
-    SMORZA_BYPASS_SUBTITLES[0].text,
-  );
 
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     score: 0,
@@ -1154,7 +1245,16 @@ export function SmorzaUseiView() {
     bypassRemaining: 0,
     smashedCount: 0,
     isNewBest: false,
+    powers: [],
+    streakMult: 1,
+    streakName: '',
+    comboFrac: 0,
+    bossRow: 0,
+    bossTotal: 0,
   }));
+  const [bigToast, setBigToast] = useState<BigToastState | null>(null);
+  const flashRef = useRef<HTMLDivElement | null>(null);
+  const bigToastTimerRef = useRef<number | null>(null);
 
   const mutedRef = useRef(globalMuted);
   mutedRef.current = globalMuted;
@@ -1185,6 +1285,7 @@ export function SmorzaUseiView() {
     hazardCache: Map<string, THREE.CanvasTexture>;
     preservedTextures: Set<THREE.Texture>;
     qualityMonitor: AdaptiveQualityMonitor;
+    fx: SceneFx;
   } | null>(null);
 
   // Mutable 60fps simulation state
@@ -1217,8 +1318,17 @@ export function SmorzaUseiView() {
     wingFlapPhase: 0,
     bankAngle: 0,
 
-    // CEO Bypass power-up
-    bypassTimer: 0,
+    // Power-ups (CEO Bypass, PoC Shield, FIFO Magnet, Low-pass, +6 dB, THE DROP) + boss waves
+    powers: createPowerState(),
+    powerBlend: createPowerState(),
+    boss: createBossState(),
+    bossRows: [] as Array<{ z: number; done: boolean }>,
+    bossPending: false,
+    powerNextAt: 200,
+    invuln: 0,
+    hitstop: 0,
+    lastTier: 0,
+    dustAcc: 0,
     bypassBlend: 0,
     bypassCooldown: 12,
     bypassTrailAcc: 0,
@@ -1241,6 +1351,24 @@ export function SmorzaUseiView() {
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 950);
+  }, []);
+
+  const showBigToast = useCallback((text: string, sub: string, color: string) => {
+    const id = toastIdRef.current++;
+    setBigToast({ id, text, sub, color });
+    if (bigToastTimerRef.current !== null) window.clearTimeout(bigToastTimerRef.current);
+    bigToastTimerRef.current = window.setTimeout(() => {
+      setBigToast(null);
+      bigToastTimerRef.current = null;
+    }, 1400);
+  }, []);
+
+  /** Full-screen colour flash (Web Animations API: no React re-render). */
+  const screenFlash = useCallback((color: string, peak = 0.38, ms = 380) => {
+    const el = flashRef.current;
+    if (!el || reducedMotionRef.current || typeof el.animate !== 'function') return;
+    el.style.background = `radial-gradient(circle at 50% 55%, transparent 25%, ${color} 130%)`;
+    el.animate([{ opacity: peak }, { opacity: 0 }], { duration: ms, easing: 'ease-out' });
   }, []);
 
   const showLevelBanner = useCallback((cfg: SmorzaLevelConfig) => {
@@ -1345,9 +1473,15 @@ export function SmorzaUseiView() {
       levelProgress,
       scoreMultiplier: lvl.scoreMultiplier,
       combo: s.combo,
-      bypassRemaining: s.bypassTimer,
+      bypassRemaining: s.powers.bypass,
       smashedCount: s.smashedCount,
       isNewBest: s.isNewBest,
+      powers: activeList(s.powers),
+      streakMult: streakTier(s.combo).mult,
+      streakName: streakTier(s.combo).name,
+      comboFrac: s.combo > 0 ? Math.max(0, Math.min(1, s.comboTimer / COMBO_WINDOW_SEC)) : 0,
+      bossRow: s.boss.rowsCleared,
+      bossTotal: s.boss.active ? s.boss.rowsTotal : 0,
     });
   }, []);
 
@@ -1376,7 +1510,15 @@ export function SmorzaUseiView() {
     s.slideTimer = 0;
     s.slideBlend = 0;
     s.bankAngle = 0;
-    s.bypassTimer = 0;
+    resetPowerState(s.powers);
+    resetPowerState(s.powerBlend);
+    resetBoss(s.boss);
+    s.bossRows = [];
+    s.bossPending = false;
+    s.powerNextAt = nextPowerDistance(0, Math.random) - 60;
+    s.invuln = 0;
+    s.hitstop = 0;
+    s.lastTier = 0;
     s.bypassBlend = 0;
     s.bypassCooldown = 11 + Math.random() * 4;
     s.spawnTimer = 0.85;
@@ -1416,10 +1558,7 @@ export function SmorzaUseiView() {
 
   const triggerJump = useCallback(() => {
     const s = simRef.current;
-    if (s.phase === 'ready') {
-      startNewRun();
-      return;
-    }
+    if (s.phase === 'ready') return; // the run starts only from the START button
     if (s.phase === 'gameover') {
       if (performance.now() - s.gameOverAtMs > 340) {
         startNewRun();
@@ -1527,6 +1666,9 @@ export function SmorzaUseiView() {
       if (bannerTimeoutRef.current !== null) {
         window.clearTimeout(bannerTimeoutRef.current);
       }
+      if (bigToastTimerRef.current !== null) {
+        window.clearTimeout(bigToastTimerRef.current);
+      }
       sfx.dispose();
       sfxRef.current = null;
     };
@@ -1535,6 +1677,13 @@ export function SmorzaUseiView() {
   // Keyboard controls
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (simRef.current.phase === 'ready') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          startNewRun();
+        }
+        return;
+      }
       if (e.repeat && (e.code === 'ArrowLeft' || e.code === 'ArrowRight' || e.code === 'KeyA' || e.code === 'KeyD')) {
         return;
       }
@@ -1570,7 +1719,7 @@ export function SmorzaUseiView() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [moveLane, togglePause, triggerJump, triggerSlide]);
+  }, [moveLane, startNewRun, togglePause, triggerJump, triggerSlide]);
 
   // Three.js Scene Setup + 60fps Game Loop + Full Disposal
   useEffect(() => {
@@ -1773,6 +1922,8 @@ export function SmorzaUseiView() {
         color: 0xf6e29c,
         transparent: true,
         opacity: 1,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
       });
       const mesh = new THREE.Mesh(particleGeo, mat);
       mesh.visible = false;
@@ -1795,6 +1946,24 @@ export function SmorzaUseiView() {
     const hazardCache = new Map<string, THREE.CanvasTexture>();
     const preservedTextures = new Set<THREE.Texture>([trackTexture]);
 
+    const fx = createSceneFx(scene, initialProfile.tier);
+
+    // Test hook (only with localStorage smorzadebug=1): grant power-ups, god mode, force the boss.
+    let debugOn = false;
+    try {
+      debugOn = window.localStorage.getItem('smorzadebug') === '1';
+    } catch {
+      debugOn = false;
+    }
+    if (debugOn) {
+      (window as unknown as { __smorza?: unknown }).__smorza = {
+        grant: (k: PowerKind) => activatePower(simRef.current.powers, k),
+        god: (on: boolean) => { simRef.current.invuln = on ? 1e9 : 0; },
+        boss: () => { simRef.current.boss.nextAt = 0; },
+        jump: (m: number) => { simRef.current.distance += m; },
+      };
+    }
+
     threeRef.current = {
       scene,
       camera,
@@ -1813,6 +1982,69 @@ export function SmorzaUseiView() {
       hazardCache,
       preservedTextures,
       qualityMonitor,
+      fx,
+    };
+
+    const addPickup = (
+      kind: CollectibleKind | PickupKind, lane: LaneIndex, y: number, z: number, phase = 0,
+    ) => {
+      const s = simRef.current;
+      const mesh =
+        kind === 'poc' || kind === 'un_passo' || kind === 'ceo_bypass'
+          ? createCollectibleMesh(kind)
+          : createPowerMesh(kind);
+      mesh.position.set(LANE_XS[lane], y, z);
+      scene.add(mesh);
+      s.collectibles.push({
+        id: s.nextEntityId++, kind, lane, laneX: LANE_XS[lane], baseY: y, z, phase, mesh, collected: false,
+      });
+    };
+
+    // Boss wave "SCOPE CREEP": rows of walls with one open lane that moves at most 1 lane per row.
+    const spawnBossWave = (lvl: SmorzaLevelConfig) => {
+      const s = simRef.current;
+      const rows = startBoss(s.boss, Math.random);
+      const bp =
+        SMORZA_OBSTACLE_BLUEPRINTS.find((b) => b.kind === (lvl.level >= 4 ? 'big_bang' : 'zero_req')) ??
+        SMORZA_OBSTACLE_BLUEPRINTS[0];
+      rows.forEach((row) => {
+        const z = SPAWN_Z - row.zOffset;
+        ([-1, 0, 1] as LaneIndex[]).forEach((lane) => {
+          if (lane === row.openLane) {
+            addPickup(row.zOffset % 2 === 0 ? 'poc' : 'un_passo', lane, 1.0, z, row.zOffset * 0.1);
+            return;
+          }
+          const mesh = createObstacleMesh(bp, signCache, hazardCache);
+          const signTex = signCache.get(bp.kind);
+          if (signTex) preservedTextures.add(signTex);
+          const hazTex = hazardCache.get(bp.accentColor);
+          if (hazTex) preservedTextures.add(hazTex);
+          mesh.position.set(LANE_XS[lane], 0, z);
+          scene.add(mesh);
+          s.obstacles.push({
+            id: s.nextEntityId++, blueprint: bp, lane, laneX: LANE_XS[lane], z, mesh, smashed: false,
+          });
+        });
+        s.bossRows.push({ z, done: false });
+      });
+      s.spawnTimer = ((rows.length - 1) * BOSS_ROW_SPACING + 28) / Math.max(18, s.speed);
+    };
+
+    // THE DROP: reward after the boss (x3 score + coin snake + flash).
+    const triggerDrop = () => {
+      const s = simRef.current;
+      activatePower(s.powers, 'drop');
+      sfxRef.current?.playDrop(mutedRef.current);
+      showBigToast(POWER_DEFS.drop.toast, POWER_DEFS.drop.sub, POWER_DEFS.drop.color);
+      screenFlash('rgba(255,216,74,0.95)', 0.55, 650);
+      s.shakeTime = 0.3;
+      s.shakeIntensity = 0.3;
+      fx.ring(s.birdX, 1.2, 0.5, 0xffd84a, 9);
+      spawnParticles3D(s.birdX, s.birdY + 1.2, 0, 30, 0xffd84a, 1.6, 0.2);
+      for (let i = 0; i < 16; i += 1) {
+        const lane = Math.round(Math.sin(i * 0.9)) as LaneIndex;
+        addPickup(i % 3 === 0 ? 'un_passo' : 'poc', lane, 1.0, SPAWN_Z - i * 4.2, i * 0.4);
+      }
     };
 
     // Helper: Spawn Wave (always fair — guarantees at least 1 valid path!)
@@ -1908,7 +2140,10 @@ export function SmorzaUseiView() {
       // Open lane collectibles (or rare CEO Bypass!)
       const openLane = lanes.find((l) => !usedLanes.has(l)) ?? 0;
       const shouldSpawnBypass =
-        s.bypassTimer <= 0 && s.bypassCooldown <= 0 && Math.random() < lvl.bypassChance * 2.2;
+        s.powers.bypass <= 0 && s.bypassCooldown <= 0 && Math.random() < lvl.bypassChance * 2.2;
+
+      const pickupKind =
+        !shouldSpawnBypass && s.distance >= s.powerNextAt ? rollPickup(s.powers, Math.random) : null;
 
       if (shouldSpawnBypass) {
         s.bypassCooldown = 18 + Math.random() * 6;
@@ -1926,6 +2161,9 @@ export function SmorzaUseiView() {
           mesh: cMesh,
           collected: false,
         });
+      } else if (pickupKind) {
+        s.powerNextAt = nextPowerDistance(s.distance, Math.random);
+        addPickup(pickupKind, openLane, 1.15, SPAWN_Z - 4, 0);
       } else if (Math.random() < 0.72) {
         const trailCount = Math.random() < 0.5 ? 3 : 2;
         const cKind: CollectibleKind = Math.random() < 0.62 ? 'poc' : 'un_passo';
@@ -1967,6 +2205,8 @@ export function SmorzaUseiView() {
     const targetFogColor = new THREE.Color();
     const goldColor = new THREE.Color(0xf6e29c);
     const cyanColor = new THREE.Color(0x00e6ff);
+    const auraTarget = new THREE.Color();
+    const fxPowers = createPowerState();
 
     let lastTime = performance.now();
     let rafId = 0;
@@ -1976,7 +2216,7 @@ export function SmorzaUseiView() {
       rafId = window.requestAnimationFrame(animate);
       const rawDtMs = now - lastTime;
       lastTime = now;
-      const dt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
+      const realDt = Math.min(0.05, Math.max(0.001, rawDtMs / 1000));
 
       // Adaptive quality sampling
       const nextTier = qualityMonitor.sampleFrame(rawDtMs);
@@ -1985,9 +2225,12 @@ export function SmorzaUseiView() {
         const prof = qualityMonitor.getProfile();
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.dprCap));
         renderer.shadowMap.enabled = prof.tier !== 'low';
+        fx.setTier(prof.tier);
       }
 
       const s = simRef.current;
+      const dt = s.hitstop > 0 ? realDt * 0.12 : realDt;
+      s.hitstop = Math.max(0, s.hitstop - realDt);
       const isPlaying = s.phase === 'playing';
       const isPaused = s.phase === 'paused';
       const motionScale = reducedMotionRef.current ? 0.35 : 1;
@@ -2011,13 +2254,13 @@ export function SmorzaUseiView() {
               );
         const targetSpeed =
           activeLevel.baseSpeed + (activeLevel.maxSpeed - activeLevel.baseSpeed) * lvlProgress;
-        const bypassBoost = s.bypassTimer > 0 ? 4.5 : 0;
-        s.speed += (targetSpeed + bypassBoost - s.speed) * Math.min(1, dt * 4);
+        const bypassBoost = s.powers.bypass > 0 ? 4.5 : 0;
+        s.speed += (targetSpeed * worldSpeedFactor(s.powers) + bypassBoost - s.speed) * Math.min(1, dt * 4);
 
         // Distance & score progression
         const deltaMeters = s.speed * dt * 0.72;
         s.distance += deltaMeters;
-        s.score += deltaMeters * 3.2 * activeLevel.scoreMultiplier;
+        s.score += deltaMeters * 3.2 * activeLevel.scoreMultiplier * totalMultiplier(s.powers, s.combo);
 
         if (s.score > s.best) {
           s.best = s.score;
@@ -2039,19 +2282,29 @@ export function SmorzaUseiView() {
           s.comboTimer -= dt;
           if (s.comboTimer <= 0) {
             s.combo = 0;
+            s.lastTier = 0;
           }
         }
 
-        // CEO Bypass countdown & golden trail
-        if (s.bypassTimer > 0) {
-          s.bypassTimer = Math.max(0, s.bypassTimer - dt);
+        // Power-up timers use the real dt (hit-stop must not stretch them)
+        tickPowers(s.powers, realDt);
+        s.invuln = Math.max(0, s.invuln - realDt);
+        if (s.powers.bypass > 0 || s.powers.drop > 0) {
           s.bypassTrailAcc += dt;
           if (s.bypassTrailAcc >= 0.055) {
             s.bypassTrailAcc = 0;
-            spawnParticles3D(s.birdX, s.birdY + 0.95, 0.55, 2, 0xf6e29c, 0.45, 0.12);
+            spawnParticles3D(s.birdX, s.birdY + 0.95, 0.55, 2, s.powers.bypass > 0 ? 0xf6e29c : 0xffd84a, 0.45, 0.12);
           }
-        } else {
+        }
+        if (s.powers.bypass <= 0) {
           s.bypassCooldown = Math.max(0, s.bypassCooldown - dt);
+        }
+        if (s.onGround) {
+          s.dustAcc += dt;
+          if (s.dustAcc > 0.09) {
+            s.dustAcc = 0;
+            spawnParticles3D(s.birdX, 0.08, 0.5, 1, 0x93a8c4, 0.25, 0.07);
+          }
         }
 
         // Lateral spring movement & banking
@@ -2071,8 +2324,13 @@ export function SmorzaUseiView() {
           s.birdY += s.birdVy * dt;
           s.wingFlapPhase += dt * 18;
           if (s.birdY <= 0) {
+            const landVy = s.birdVy;
             s.birdY = 0;
             s.birdVy = 0;
+            if (landVy < -9) {
+              spawnParticles3D(s.birdX, 0.1, 0.3, 8, 0xcbd5e1, 0.7, 0.09);
+              fx.ring(s.birdX, 0.08, 0.2, 0x9fb6d4, 2.2);
+            }
             s.onGround = true;
             if (s.jumpBufferTimer > 0) {
               s.birdVy = JUMP_VELOCITY;
@@ -2093,11 +2351,24 @@ export function SmorzaUseiView() {
         s.slideBlend += (targetSlide - s.slideBlend) * Math.min(1, dt * 18);
 
         // Spawn waves
+        if (!s.bossPending && shouldStartBoss(s.boss, s.distance)) {
+          s.bossPending = true;
+          showBigToast('SCOPE CREEP!', 'il cliente ha un altro requisito', '#FCA5A5');
+          screenFlash('rgba(239,68,68,0.9)', 0.4, 520);
+          sfxRef.current?.playBoss(mutedRef.current);
+          s.shakeTime = 0.22;
+          s.shakeIntensity = 0.2;
+        }
         s.spawnTimer -= dt;
         if (s.spawnTimer <= 0) {
-          spawnWave(nextLevel);
-          const jitter = 0.88 + Math.random() * 0.24;
-          s.spawnTimer = nextLevel.spawnIntervalSec * jitter;
+          if (s.bossPending) {
+            s.bossPending = false;
+            spawnBossWave(nextLevel);
+          } else {
+            spawnWave(nextLevel);
+            const jitter = 0.88 + Math.random() * 0.24;
+            s.spawnTimer = nextLevel.spawnIntervalSec * jitter;
+          }
         }
 
         // Move & check obstacles
@@ -2118,18 +2389,36 @@ export function SmorzaUseiView() {
                 collided = true;
               }
 
-              if (collided) {
-                if (s.bypassTimer > 0) {
+              if (collided && s.invuln <= 0) {
+                const hitRes = resolveHit(s.powers);
+                if (hitRes === 'shield') {
+                  // PoC Shield absorbs exactly one hit
+                  obs.smashed = true;
+                  obs.mesh.visible = false;
+                  s.invuln = 0.8;
+                  s.hitstop = 0.09;
+                  s.shakeTime = 0.16;
+                  s.shakeIntensity = 0.28;
+                  sfxRef.current?.playShieldBreak(mutedRef.current);
+                  spawnParticles3D(obs.laneX, 1.2, 0, 20, 0x38e8ff, 1.5, 0.18);
+                  fx.ring(s.birdX, 1.1, 0.4, 0x38e8ff, 5);
+                  screenFlash('rgba(56,232,255,0.9)', 0.4, 420);
+                  showBigToast('PARATO!', 'il PoC ha retto', '#7DF3FF');
+                } else if (hitRes === 'smash') {
                   // Smash right through in golden CEO Bypass mode!
                   obs.smashed = true;
                   obs.mesh.visible = false;
-                  const smashPts = Math.round(CEO_BYPASS_SMASH_POINTS * nextLevel.scoreMultiplier);
+                  const smashPts = Math.round(
+                    CEO_BYPASS_SMASH_POINTS * nextLevel.scoreMultiplier * totalMultiplier(s.powers, s.combo),
+                  );
                   s.score += smashPts;
                   s.smashedCount += 1;
                   s.shakeTime = 0.16;
                   s.shakeIntensity = 0.26;
                   sfxRef.current?.playSmash(mutedRef.current);
                   spawnParticles3D(obs.laneX, 1.3, 0, 18, 0xf6e29c, 1.45, 0.2);
+                  fx.ring(obs.laneX, 1.3, 0.2, 0xf6e29c, 4);
+                  s.hitstop = 0.05;
                   pushToast(`SMASH +${smashPts}!`, '#FEF08A');
                 } else {
                   // Game Over!
@@ -2144,6 +2433,8 @@ export function SmorzaUseiView() {
                   saveBestScore(s.best);
                   sfxRef.current?.playCrash(mutedRef.current);
                   spawnParticles3D(s.birdX, s.birdY + 1.0, 0, 24, 0xf59e0b, 1.5, 0.22);
+                  fx.ring(s.birdX, s.birdY + 1.0, 0.3, 0xef4444, 6);
+                  screenFlash('rgba(239,68,68,0.95)', 0.5, 600);
 
                   const quote =
                     pickWithoutRecentRepeat(SMORZA_GAMEOVER_QUOTES, 'smorza-gameover') ??
@@ -2164,9 +2455,26 @@ export function SmorzaUseiView() {
           }
         }
 
+        // Boss rows: each cleared row counts; the last one triggers THE DROP
+        for (let i = s.bossRows.length - 1; i >= 0; i -= 1) {
+          const row = s.bossRows[i];
+          row.z += s.speed * dt;
+          if (!row.done && row.z > 1.6 && s.phase === 'playing') {
+            row.done = true;
+            if (onBossRowCleared(s.boss)) triggerDrop();
+          }
+          if (row.z > DESPAWN_Z) s.bossRows.splice(i, 1);
+        }
+
         // Move & check collectibles
         for (let i = s.collectibles.length - 1; i >= 0; i -= 1) {
           const c = s.collectibles[i];
+          if (s.powers.magnet > 0 && !c.collected && (c.kind === 'poc' || c.kind === 'un_passo')) {
+            const pulled = magnetPull(c.laneX, c.baseY, c.z, s.birdX, s.birdY + 1.0, dt);
+            c.laneX = pulled.x;
+            c.baseY = pulled.y;
+          }
+          c.mesh.position.x = c.laneX;
           c.z += s.speed * dt;
           c.phase += dt * 4.2;
           c.mesh.position.z = c.z;
@@ -2180,19 +2488,38 @@ export function SmorzaUseiView() {
             if (dx < 1.08 && dy < 1.15) {
               c.collected = true;
               c.mesh.visible = false;
-              const bp = SMORZA_COLLECTIBLES[c.kind];
+              const isPower = c.kind !== 'poc' && c.kind !== 'un_passo' && c.kind !== 'ceo_bypass';
+              const bp = SMORZA_COLLECTIBLES[isPower ? 'ceo_bypass' : (c.kind as CollectibleKind)];
               s.combo += 1;
               s.comboTimer = COMBO_WINDOW_SEC;
-              const comboBonus = 1 + Math.min(s.combo - 1, 8) * 0.12;
-              const pts = Math.round(bp.points * nextLevel.scoreMultiplier * comboBonus);
+              const pts = Math.round(
+                (isPower ? 200 : bp.points) * nextLevel.scoreMultiplier * totalMultiplier(s.powers, s.combo),
+              );
               s.score += pts;
+              const tierNow = streakTier(s.combo);
+              if (tierNow.tier > s.lastTier) {
+                showBigToast(`${tierNow.name} ×${tierNow.mult}`, 'combo!', '#FEF08A');
+                fx.ring(s.birdX, 1.0, 0.3, 0xfef08a, 5);
+              }
+              s.lastTier = tierNow.tier;
 
-              if (c.kind === 'ceo_bypass') {
-                s.bypassTimer = CEO_BYPASS_DURATION_SEC;
+              if (isPower) {
+                const pk = c.kind as PickupKind;
+                const def = POWER_DEFS[pk];
+                activatePower(s.powers, pk);
+                sfxRef.current?.playPower(mutedRef.current, pk);
+                showBigToast(def.toast, def.sub, def.color);
+                fx.ring(c.laneX, c.mesh.position.y, 0.3, def.hex, 6);
+                spawnParticles3D(c.laneX, c.mesh.position.y, 0, 22, def.hex, 1.4, 0.18);
+                screenFlash(def.color, 0.3, 380);
+              } else if (c.kind === 'ceo_bypass') {
+                activatePower(s.powers, 'bypass');
                 const sub =
                   pickWithoutRecentRepeat(SMORZA_BYPASS_SUBTITLES, 'smorza-bypass') ??
                   SMORZA_BYPASS_SUBTITLES[0];
-                setBypassSubtitle(sub.text);
+                showBigToast(POWER_DEFS.bypass.toast, sub.text.length > 40 ? POWER_DEFS.bypass.sub : sub.text, '#F6E29C');
+                fx.ring(c.laneX, c.mesh.position.y, 0.3, 0xf6e29c, 6);
+                screenFlash('rgba(246,226,156,0.95)', 0.45, 500);
                 sfxRef.current?.playCeoBypassChord(mutedRef.current);
                 spawnParticles3D(c.laneX, c.mesh.position.y, 0, 22, 0xf6e29c, 1.4, 0.18);
                 pushToast(`★ CEO BYPASS +${pts}!`, '#FEF08A');
@@ -2229,8 +2556,11 @@ export function SmorzaUseiView() {
       }
 
       // Smooth CEO Bypass visual blend
-      const bypassTarget = s.bypassTimer > 0 ? 1 : 0;
-      s.bypassBlend += (bypassTarget - s.bypassBlend) * Math.min(1, dt * 6);
+      const bypassTarget = s.powers.bypass > 0 ? 1 : 0;
+      s.bypassBlend += (bypassTarget - s.bypassBlend) * Math.min(1, realDt * 6);
+      for (const k of POWER_ORDER) {
+        s.powerBlend[k] += ((s.powers[k] > 0 ? 1 : 0) - s.powerBlend[k]) * Math.min(1, realDt * 9);
+      }
 
       // Scroll Highway Environment (active while playing, gentle idle glide in ready)
       const envSpeed = isPlaying ? s.speed : s.phase === 'ready' ? 9.5 : 0;
@@ -2283,6 +2613,31 @@ export function SmorzaUseiView() {
       if (scene.background instanceof THREE.Color) {
         scene.background.lerp(targetFogColor, dt * 2.5);
       }
+
+      // 120 BPM kick envelope drives the glow pulse of the whole set
+      const beat = Math.exp(-((s.time * 2) % 1) * 5.5) * motionScale;
+      dividerMat.emissiveIntensity = 1.25 + beat * 0.9 + s.powerBlend.drop * 0.6;
+      eqCapMat.emissiveIntensity = 1.2 + beat * 1.1;
+      railMat.emissiveIntensity = 1.1 + beat * 0.5;
+
+      fxPowers.bypass = s.bypassBlend;
+      fxPowers.shield = s.powerBlend.shield;
+      fxPowers.magnet = s.powerBlend.magnet;
+      fxPowers.lowpass = s.powerBlend.lowpass;
+      fxPowers.gain = s.powerBlend.gain;
+      fxPowers.drop = s.powerBlend.drop;
+      fx.update({
+        dt: isPaused ? 0 : dt,
+        time: s.time,
+        speed: isPaused ? 0 : s.phase === 'gameover' ? 0 : isPlaying ? s.speed : 9.5,
+        birdX: s.birdX,
+        birdY: s.birdY,
+        beat,
+        accent: targetAccentColor,
+        secondary: targetSecondaryColor,
+        powers: fxPowers,
+        motion: motionScale,
+      });
 
       // Animate 3D Bird Hero
       if (!isPaused) {
@@ -2339,7 +2694,13 @@ export function SmorzaUseiView() {
         const pulse = 0.95 + Math.sin(s.time * 10) * 0.08;
         bird.haloRing.scale.setScalar(pulse * s.bypassBlend);
       }
-      bird.bypassLight.intensity = s.bypassBlend * 4.5 + (activeLevel.isOverdrive ? 1.2 : 0);
+      const otherGlow =
+        s.powerBlend.shield + s.powerBlend.magnet + s.powerBlend.lowpass + s.powerBlend.gain + s.powerBlend.drop;
+      bird.bypassLight.intensity =
+        s.bypassBlend * 4.5 + otherGlow * 2.8 + (activeLevel.isOverdrive ? 1.2 : 0) + beat * 0.5;
+      const dominant = POWER_ORDER.find((k) => s.powers[k] > 0);
+      auraTarget.setHex(dominant ? POWER_DEFS[dominant].hex : 0xf6e29c);
+      bird.bypassLight.color.lerp(auraTarget, Math.min(1, realDt * 6));
       bird.bodyMat.emissiveIntensity = 0.18 + s.bypassBlend * 0.72;
       bird.headphoneGlowMat.color.lerp(s.bypassBlend > 0.2 ? goldColor : cyanColor, dt * 8);
       bird.headphoneGlowMat.emissive.lerp(s.bypassBlend > 0.2 ? goldColor : cyanColor, dt * 8);
@@ -2377,14 +2738,24 @@ export function SmorzaUseiView() {
       let shakeY = 0;
       if (s.shakeTime > 0 && !reducedMotionRef.current) {
         s.shakeTime = Math.max(0, s.shakeTime - dt);
-        shakeX = (Math.random() - 0.5) * s.shakeIntensity;
-        shakeY = (Math.random() - 0.5) * s.shakeIntensity;
+        const fade = Math.min(1, s.shakeTime / 0.16);
+        shakeX = (Math.random() - 0.5) * s.shakeIntensity * fade;
+        shakeY = (Math.random() - 0.5) * s.shakeIntensity * fade;
       }
       const targetCamX = s.birdX * 0.48 + shakeX;
       const targetCamY = 3.85 + s.birdY * 0.22 - s.slideBlend * 0.28 + shakeY;
       camera.position.x += (targetCamX - camera.position.x) * Math.min(1, dt * 8);
       camera.position.y += (targetCamY - camera.position.y) * Math.min(1, dt * 8);
       camera.lookAt(s.birdX * 0.34, 1.35 + s.birdY * 0.14, -15);
+      camera.rotateZ(-s.bankAngle * 0.1);
+      const fovTarget =
+        58 +
+        Math.min(1, Math.max(0, (s.speed - 22) / 30)) * 4 * motionScale +
+        (s.bypassBlend * 6 + s.powerBlend.drop * 6 - s.powerBlend.lowpass * 3) * motionScale;
+      if (Math.abs(camera.fov - fovTarget) > 0.04) {
+        camera.fov += (fovTarget - camera.fov) * Math.min(1, realDt * 4);
+        camera.updateProjectionMatrix();
+      }
 
       renderer.render(scene, camera);
     };
@@ -2395,6 +2766,8 @@ export function SmorzaUseiView() {
       window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       clearDynamicEntities();
+      fx.dispose();
+      if (debugOn) delete (window as unknown as { __smorza?: unknown }).__smorza;
       disposeObject3D(scene);
       signCache.forEach((t) => t.dispose());
       hazardCache.forEach((t) => t.dispose());
@@ -2405,7 +2778,7 @@ export function SmorzaUseiView() {
       }
       threeRef.current = null;
     };
-  }, [clearDynamicEntities, pushToast, showLevelBanner, spawnParticles3D, syncHudNow]);
+  }, [clearDynamicEntities, pushToast, screenFlash, showBigToast, showLevelBanner, spawnParticles3D, syncHudNow]);
 
   // Touch / Pointer Swipe Controls on 3D Canvas
   const handleStagePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -2448,6 +2821,7 @@ export function SmorzaUseiView() {
 
   const avatarSrc = `${import.meta.env.BASE_URL}assets/home/card_smorza_usei.jpg`;
   const isExpanded = isFullscreen || isPseudoFullscreen;
+  const auraColor = hud.powers.length > 0 ? POWER_DEFS[hud.powers[0].kind].color : null;
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     setHeaderSlot(document.getElementById('page-header-slot'));
@@ -2539,10 +2913,11 @@ export function SmorzaUseiView() {
             }
           : isFullscreen
             ? {
+                position: 'relative' as const,
                 background: '#070D17',
                 minHeight: '100dvh',
               }
-            : {}),
+            : { position: 'relative' as const }),
       }}
     >
       {/* Action buttons: in the page header (portal) when not fullscreen, own slim bar otherwise */}
@@ -2580,14 +2955,10 @@ export function SmorzaUseiView() {
           borderRadius: 16,
           overflow: 'hidden',
           background: '#070D17',
-          border:
-            hud.bypassRemaining > 0
-              ? '1.5px solid rgba(246, 226, 156, 0.78)'
-              : '1px solid rgba(0, 230, 255, 0.24)',
-          boxShadow:
-            hud.bypassRemaining > 0
-              ? '0 0 32px rgba(246, 226, 156, 0.25), 0 18px 40px rgba(2, 6, 14, 0.6)'
-              : '0 18px 42px rgba(2, 6, 14, 0.55)',
+          border: auraColor ? `1.5px solid ${auraColor}c8` : '1px solid rgba(0, 230, 255, 0.24)',
+          boxShadow: auraColor
+            ? `0 0 32px ${auraColor}40, 0 18px 40px rgba(2, 6, 14, 0.6)`
+            : '0 18px 42px rgba(2, 6, 14, 0.55)',
           touchAction: 'none',
           userSelect: 'none',
           WebkitUserSelect: 'none',
@@ -2770,76 +3141,35 @@ export function SmorzaUseiView() {
                   fontWeight: 900,
                 }}
               >
-                <Zap size={11} /> COMBO ×{hud.combo}
+                <Zap size={11} /> COMBO {hud.combo} · ×{hud.streakMult}
+                {hud.streakName ? ` ${hud.streakName}` : ''}
               </div>
             )}
           </div>
         </div>
 
-        {/* Active CEO Bypass Radiant Banner */}
-        {hud.bypassRemaining > 0 && phase === 'playing' && (
-          <div
-            style={{
-              position: 'absolute',
-              top: 76,
-              left: '50%',
-              transform: 'translateX(-50%)',
-              width: 'min(92%, 410px)',
-              padding: '7px 12px',
-              borderRadius: 12,
-              background:
-                'linear-gradient(135deg, rgba(120, 53, 15, 0.9) 0%, rgba(180, 83, 9, 0.88) 100%)',
-              border: '1.5px solid #FEF08A',
-              boxShadow: '0 0 26px rgba(246, 226, 156, 0.4)',
-              pointerEvents: 'none',
-              textAlign: 'center',
-            }}
-          >
-            <div
-              className="mono"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-                fontSize: '0.72rem',
-                fontWeight: 900,
-                color: '#FEF9C3',
-              }}
-            >
-              <Crown size={14} color="#FEF08A" />
-              <span>{CEO_BYPASS_BANNER_TEXT}</span>
-              <span>{hud.bypassRemaining.toFixed(1)}s</span>
-            </div>
-            <div style={{ fontSize: '0.66rem', color: '#FDE68A', marginTop: 2 }}>
-              {bypassSubtitle}
-            </div>
-            <div
-              style={{
-                marginTop: 5,
-                height: 4,
-                borderRadius: 999,
-                background: 'rgba(11, 18, 32, 0.45)',
-                overflow: 'hidden',
-              }}
-            >
-              <div
-                style={{
-                  width: `${Math.min(100, (hud.bypassRemaining / CEO_BYPASS_DURATION_SEC) * 100)}%`,
-                  height: '100%',
-                  background: 'linear-gradient(90deg, #FEF08A 0%, #F59E0B 100%)',
-                }}
-              />
-            </div>
-          </div>
+        {/* Power-up chips (seconds left), boss progress, centre toast, colour flash */}
+        {phase === 'playing' && (
+          <PowerChips powers={hud.powers} bossRow={hud.bossRow} bossTotal={hud.bossTotal} />
         )}
+        {phase === 'playing' && <BigToast toast={bigToast} />}
+        {auraColor && phase === 'playing' && (
+          <div
+            aria-hidden
+            style={{
+              position: 'absolute', inset: 0, pointerEvents: 'none',
+              background: `radial-gradient(ellipse at 50% 55%, transparent 52%, ${auraColor}30 128%)`,
+            }}
+          />
+        )}
+        <div ref={flashRef} className="smorza-fx-flash" aria-hidden />
 
         {/* Crisp Floating Level-Up Banner */}
         {levelBanner && phase === 'playing' && (
           <div
             style={{
               position: 'absolute',
-              top: hud.bypassRemaining > 0 ? 148 : 82,
+              top: 152,
               left: '50%',
               transform: 'translateX(-50%)',
               width: 'min(90%, 420px)',
@@ -2902,157 +3232,6 @@ export function SmorzaUseiView() {
                 {t.text}
               </span>
             ))}
-          </div>
-        )}
-
-        {/* START OVERLAY */}
-        {phase === 'ready' && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '12px 14px',
-              background:
-                'radial-gradient(circle at 50% 42%, rgba(11, 18, 32, 0.72) 0%, rgba(6, 11, 21, 0.9) 100%)',
-              backdropFilter: 'blur(4px)',
-              WebkitBackdropFilter: 'blur(4px)',
-            }}
-          >
-            <div
-              style={{
-                width: '100%',
-                maxWidth: 480,
-                padding: '16px 18px',
-                borderRadius: 16,
-                background: 'rgba(11, 18, 32, 0.92)',
-                border: '1px solid rgba(212, 175, 55, 0.42)',
-                boxShadow: '0 18px 44px rgba(0, 0, 0, 0.65)',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                gap: 11,
-                textAlign: 'center',
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                {!avatarFailed && (
-                  <img
-                    src={avatarSrc}
-                    alt="Smorza Usei"
-                    onError={() => setAvatarFailed(true)}
-                    style={{
-                      width: 58,
-                      height: 58,
-                      borderRadius: '50%',
-                      objectFit: 'cover',
-                      objectPosition: 'center 25%',
-                      border: '2px solid #F6E29C',
-                      boxShadow: '0 0 18px rgba(246, 226, 156, 0.35)',
-                      flexShrink: 0,
-                    }}
-                  />
-                )}
-                <div style={{ textAlign: 'left' }}>
-                  <div
-                    className="mono"
-                    style={{
-                      fontSize: '0.68rem',
-                      fontWeight: 800,
-                      color: '#00E6FF',
-                      letterSpacing: '0.08em',
-                    }}
-                  >
-                    3D REALITY-CHECK RUNNER · 5 LIVELLI
-                  </div>
-                  <div
-                    style={{
-                      fontSize: '1.14rem',
-                      fontWeight: 900,
-                      color: '#F8FAFC',
-                      letterSpacing: '0.04em',
-                    }}
-                  >
-                    SMORZA USEI
-                  </div>
-                  <div style={{ fontSize: '0.73rem', color: '#CBD5E1', marginTop: 2 }}>
-                    ← → / Swipe corsie · ↑ / Spazio salta · ↓ scivola
-                  </div>
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  justifyContent: 'center',
-                  gap: 6,
-                  fontSize: '0.66rem',
-                }}
-              >
-                <span
-                  className="mono"
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: 999,
-                    background: 'rgba(245, 158, 11, 0.16)',
-                    border: '1px solid rgba(245, 158, 11, 0.45)',
-                    color: '#FDE68A',
-                  }}
-                >
-                  ▲ SALTA: 5 MINUTI!
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: 999,
-                    background: 'rgba(232, 121, 249, 0.16)',
-                    border: '1px solid rgba(232, 121, 249, 0.45)',
-                    color: '#F5D0FE',
-                  }}
-                >
-                  ▼ SCIVOLA: HYPE AI
-                </span>
-                <span
-                  className="mono"
-                  style={{
-                    padding: '3px 8px',
-                    borderRadius: 999,
-                    background: 'rgba(246, 226, 156, 0.16)',
-                    border: '1px solid rgba(246, 226, 156, 0.45)',
-                    color: '#FEF08A',
-                  }}
-                >
-                  ★ CEO BYPASS (6s)
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={startNewRun}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 28px',
-                  borderRadius: 999,
-                  border: '1px solid #FEF08A',
-                  background: 'linear-gradient(135deg, #F6E29C 0%, #D4AF37 100%)',
-                  color: '#0B1220',
-                  fontWeight: 900,
-                  fontSize: '0.92rem',
-                  letterSpacing: '0.06em',
-                  boxShadow: '0 8px 24px rgba(212, 175, 55, 0.4)',
-                  cursor: 'pointer',
-                }}
-              >
-                <Play size={17} fill="#0B1220" />
-                INIZIA CORSA
-              </button>
-            </div>
           </div>
         )}
 
@@ -3451,6 +3630,9 @@ export function SmorzaUseiView() {
           BdSound · Un passo alla volta
         </span>
       </div>
+
+      {/* Full-bleed intro over the whole game area: the run starts only on START */}
+      {phase === 'ready' && <SmorzaIntro avatarSrc={avatarSrc} best={hud.best} onStart={startNewRun} />}
     </div>
   );
 }
