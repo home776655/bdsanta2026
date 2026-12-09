@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
-  Play,
-  RotateCcw,
-} from 'lucide-react';
+import { AlertTriangle, Play, RotateCcw } from 'lucide-react';
 import { ArcadeStage } from '../components/ArcadeStage';
 import { VirtualJoypad, type JoypadState } from '../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../hooks/useGamepad';
 import { ChiptuneSynth } from '../utils/chiptune';
+import { safeGetJson, safeSetJson } from '../utils/storage';
+import { EndCard } from './shared/EndCard';
+import { mergeBest, type BestRecord } from './shared/gameProgress';
 import { GargantuaRenderer3D } from './gargantua/GargantuaRenderer3D';
 import {
-  MISSIONS,
   buildHudSnapshot,
   clamp,
   createSim,
@@ -44,6 +40,58 @@ const INITIAL_JOYPAD: JoypadState = {
   actionA: false,
   actionB: false,
 };
+
+/* Campaign: 12 stages, 3 rounds (level 1, 2, 3) of the 4 missions, harder every round. */
+const MISSION_ORDER: readonly MissionId[] = ['docking', 'miller', 'mann', 'slingshot'];
+const TOTAL_STAGES = 12;
+const BEST_KEY = 'gargantua:best';
+
+const GOALS: Record<MissionId, string> = {
+  docking: 'OBIETTIVO: giri al target, asse al centro, poi DOCK',
+  miller: 'OBIETTIVO: tieni BURN, prendi le celle, evita l’onda',
+  mann: 'OBIETTIVO: tocca lo schermo e spara ai ghiacci',
+  slingshot: 'OBIETTIVO: trascina, rilascia e prendi tutte le boe',
+};
+
+function stageSpec(idx: number): { mission: MissionId; level: MissionLevel } {
+  const i = Math.max(0, Math.min(TOTAL_STAGES - 1, idx));
+  return {
+    mission: MISSION_ORDER[i % 4] ?? 'docking',
+    level: (Math.floor(i / 4) + 1) as MissionLevel,
+  };
+}
+
+interface EndInfo {
+  won: boolean;
+  stars: number;
+  timeSec: number;
+  detail: string;
+  best?: BestRecord;
+  newBest: boolean;
+}
+
+/** Stars by remaining hull (3 shields = 3 stars) or by probe launches used. */
+function rateStage(sim: SimState): { stars: number; detail: string } {
+  switch (sim.mission) {
+    case 'docking':
+      return { stars: clamp(sim.m1Hull, 1, 3), detail: `Scudi ${sim.m1Hull}/3` };
+    case 'miller':
+      return { stars: clamp(sim.m2Hull, 1, 3), detail: `Scudi ${sim.m2Hull}/3` };
+    case 'mann':
+      return { stars: clamp(sim.m3Hull, 1, 3), detail: `Scudi ${sim.m3Hull}/3` };
+    case 'slingshot':
+      return {
+        stars: sim.m4ShotsUsed <= 2 ? 3 : sim.m4ShotsUsed <= 3 ? 2 : 1,
+        detail: `Lanci ${sim.m4ShotsUsed}/${sim.m4MaxShots}`,
+      };
+  }
+}
+
+function firstSentence(text: string): string {
+  const m = text.match(/^.*?[.!?](\s|$)/);
+  const t = (m ? m[0] : text).trim();
+  return t.length > 120 ? `${t.slice(0, 117)}...` : t;
+}
 
 interface TacticalToast {
   id: number;
@@ -148,11 +196,19 @@ export function GargantuaLabGame() {
   const pointerAimingRef = useRef<boolean>(false);
   const toastSeqRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
+  const goalTimerRef = useRef<number | null>(null);
+  const stageIdxRef = useRef<number>(0);
+  const dbgStageRef = useRef<number>(Number(window.sessionStorage.getItem('gstage')));
+  const playStartRef = useRef<number>(0);
+  const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
   const [missionId, setMissionId] = useState<MissionId>('docking');
   const [paused, setPaused] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [toast, setToast] = useState<TacticalToast | null>(null);
+  const [stage, setStage] = useState<number>(0);
+  const [goal, setGoal] = useState<string | null>(null);
+  const [end, setEnd] = useState<EndInfo | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() => buildHudSnapshot(simRef.current));
 
   const syncHudNow = useCallback(() => {
@@ -219,6 +275,10 @@ export function GargantuaLabGame() {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
+      if (goalTimerRef.current !== null) {
+        window.clearTimeout(goalTimerRef.current);
+        goalTimerRef.current = null;
+      }
       synth.dispose();
       synthRef.current = null;
     };
@@ -229,53 +289,73 @@ export function GargantuaLabGame() {
     synthRef.current?.setLocalMuted(paused);
   }, [paused]);
 
-  const resetMission = useCallback(
-    (nextMission: MissionId, nextLevel: MissionLevel, targetPhase: MissionPhase) => {
+  const showGoal = useCallback((mission: MissionId) => {
+    if (goalTimerRef.current !== null) window.clearTimeout(goalTimerRef.current);
+    setGoal(GOALS[mission]);
+    goalTimerRef.current = window.setTimeout(() => {
+      goalTimerRef.current = null;
+      setGoal(null);
+    }, 4200);
+  }, []);
+
+  const beginStage = useCallback(
+    (idx: number, phase: MissionPhase) => {
+      const spec = stageSpec(idx);
       pendingPressARef.current = false;
       pendingPressBRef.current = false;
-      simRef.current = createSim(nextMission, nextLevel, targetPhase);
+      stageIdxRef.current = idx;
+      playStartRef.current = 0;
+      simRef.current = createSim(spec.mission, spec.level, phase);
+      setStage(idx);
       setPaused(false);
       setToast(null);
-      setMissionId(nextMission);
+      setEnd(null);
+      setMissionId(spec.mission);
       setHud(buildHudSnapshot(simRef.current));
+      if (phase === 'playing') {
+        showGoal(spec.mission);
+        synthRef.current?.playPoint();
+      }
     },
-    [],
+    [showGoal],
   );
 
-  const selectMission = useCallback(
-    (nextMission: MissionId) => {
-      resetMission(nextMission, 1, 'briefing');
-    },
-    [resetMission],
-  );
-
+  /** Called by the ArcadeStage intro START button: the first stage starts only then. */
   const startMission = useCallback(() => {
     const sim = simRef.current;
     if (sim.phase !== 'briefing') return;
+    // Debug/QA: sessionStorage 'gstage' = N (1..12) starts that stage directly.
+    const dbg = dbgStageRef.current;
+    if (Number.isInteger(dbg) && dbg >= 1 && dbg <= TOTAL_STAGES && dbg - 1 !== stageIdxRef.current) {
+      beginStage(dbg - 1, 'playing');
+      return;
+    }
     pendingPressARef.current = false;
     pendingPressBRef.current = false;
+    playStartRef.current = sim.time;
     const evs = startSimPlay(sim);
     dispatchSimEvents(evs);
     setPaused(false);
+    showGoal(sim.mission);
     syncHudNow();
-  }, [dispatchSimEvents, syncHudNow]);
+  }, [beginStage, dispatchSimEvents, showGoal, syncHudNow]);
 
-  const advanceLevel = useCallback(() => {
+  // End of a stage: rate it, save the best, show the end card.
+  useEffect(() => {
+    if (hud.phase !== 'won' && hud.phase !== 'lost') return;
     const sim = simRef.current;
-    if (sim.level >= 3) return;
-    const nextLvl = (sim.level + 1) as MissionLevel;
-    resetMission(sim.mission, nextLvl, 'playing');
-    const info = getLevelDescription(sim.mission, nextLvl);
-    showToast(info.levelLabel.toUpperCase(), '#00E6FF');
-    synthRef.current?.playPoint();
-  }, [resetMission, showToast]);
-
-  const advanceMission = useCallback(() => {
-    const order: MissionId[] = ['docking', 'miller', 'mann', 'slingshot'];
-    const idx = order.indexOf(missionId);
-    const next = order[(idx + 1) % order.length] ?? 'docking';
-    resetMission(next, 1, 'briefing');
-  }, [missionId, resetMission]);
+    const idx = stageIdxRef.current;
+    if (hud.phase === 'lost') {
+      setEnd({ won: false, stars: 0, timeSec: 0, detail: '', newBest: false });
+      return;
+    }
+    const timeSec = Math.max(1, sim.time - playStartRef.current - sim.cinematicDuration);
+    const { stars, detail } = rateStage(sim);
+    const bestMap = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {});
+    const { record, newBest } = mergeBest(bestMap[String(idx)], timeSec, stars);
+    safeSetJson(BEST_KEY, { ...bestMap, [String(idx)]: record });
+    setEnd({ won: true, stars, timeSec, detail, best: record, newBest });
+  }, [hud.phase]);
 
   const handleTogglePause = useCallback(() => {
     if (simRef.current.phase !== 'playing') return;
@@ -283,8 +363,9 @@ export function GargantuaLabGame() {
   }, []);
 
   const handleRestart = useCallback(() => {
-    resetMission(simRef.current.mission, simRef.current.level, 'playing');
-  }, [resetMission]);
+    if (simRef.current.phase === 'briefing') return;
+    beginStage(stageIdxRef.current, 'playing');
+  }, [beginStage]);
 
   const handleJoypadChange = useCallback((state: JoypadState) => {
     joypadRef.current = state;
@@ -292,34 +373,16 @@ export function GargantuaLabGame() {
 
   const handlePressA = useCallback(() => {
     const sim = simRef.current;
-    if (sim.phase === 'briefing') {
-      startMission();
-      return;
-    }
     if (sim.phase === 'playing' && !pausedRef.current) {
       pendingPressARef.current = true;
     }
-  }, [startMission]);
+  }, []);
 
   const handlePressB = useCallback(() => {
     if (simRef.current.phase === 'playing' && !pausedRef.current) {
       pendingPressBRef.current = true;
     }
   }, []);
-
-  // Enter starts briefing cleanly on desktop keyboard
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && simRef.current.phase === 'briefing') {
-        e.preventDefault();
-        startMission();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [startMission]);
 
   const handleCanvasPointer = useCallback(
     (clientX: number, clientY: number, isPress: boolean) => {
@@ -357,6 +420,7 @@ export function GargantuaLabGame() {
       if (simRef.current.mission !== 'mann' && simRef.current.mission !== 'slingshot') return;
       e.currentTarget.setPointerCapture(e.pointerId);
       pointerAimingRef.current = true;
+      dragRef.current = { x: e.clientX, y: e.clientY, moved: false };
       handleCanvasPointer(e.clientX, e.clientY, true);
     },
     [handleCanvasPointer],
@@ -365,6 +429,8 @@ export function GargantuaLabGame() {
   const onCanvasPointerMove = useCallback(
     (e: ReactPointerEvent<HTMLCanvasElement>) => {
       if (!pointerAimingRef.current) return;
+      const d = dragRef.current;
+      if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) > 8) d.moved = true;
       handleCanvasPointer(e.clientX, e.clientY, false);
     },
     [handleCanvasPointer],
@@ -372,6 +438,19 @@ export function GargantuaLabGame() {
 
   const onCanvasPointerUp = useCallback(() => {
     pointerAimingRef.current = false;
+    const d = dragRef.current;
+    dragRef.current = null;
+    // Slingshot: release after a drag launches the probe (the LAUNCH button still works).
+    const sim = simRef.current;
+    if (
+      d?.moved &&
+      sim.phase === 'playing' &&
+      sim.mission === 'slingshot' &&
+      sim.m4SubState === 'aiming' &&
+      !pausedRef.current
+    ) {
+      pendingPressARef.current = true;
+    }
   }, []);
 
   // Main WebGL 3D Renderer + Simulation Loop
@@ -421,8 +500,9 @@ export function GargantuaLabGame() {
       prevGamepadARef.current = gp.actionA;
       prevGamepadBRef.current = gp.actionB;
 
-      if (sim.phase === 'briefing' && gpJustA) {
-        startMission();
+      if (sim.phase === 'briefing') {
+        pendingPressARef.current = false;
+        pendingPressBRef.current = false;
       } else if (!pausedRef.current) {
         const joy = joypadRef.current;
         const input: SimInput = {
@@ -468,7 +548,7 @@ export function GargantuaLabGame() {
       renderer.dispose();
       rendererRef.current = null;
     };
-  }, [dispatchSimEvents, startMission, syncHudNow]);
+  }, [dispatchSimEvents, syncHudNow]);
 
   const activeMeta = getMissionMeta(missionId);
   const activeLevelInfo = getLevelDescription(missionId, hud.level);
@@ -478,15 +558,15 @@ export function GargantuaLabGame() {
   let inlinePrompt: string | null = null;
   if (hud.phase === 'playing' && !paused) {
     if (missionId === 'docking' && simSnapshot.m1LockProgress >= 0.72) {
-      inlinePrompt = 'COLLARE ALLINEATO — PREMI A: DOCK!';
+      inlinePrompt = 'ALLINEATO: PREMI DOCK!';
     } else if (missionId === 'miller') {
       if (simSnapshot.m2GraceTimer > 0) {
-        inlinePrompt = `ONDA ${activeLevelInfo.levelLabel} · TIENI A: BURN!`;
+        inlinePrompt = 'ONDA! TIENI BURN';
       } else if (simSnapshot.m2Fuel <= 50 && !simSnapshot.m2Staged) {
-        inlinePrompt = 'FUEL < 50% — PREMI B: STAGE!';
+        inlinePrompt = 'FUEL BASSO: PREMI STAGE';
       }
     } else if (missionId === 'slingshot' && simSnapshot.m4SubState === 'aiming') {
-      inlinePrompt = 'TRASCINA O USA PAD · PREMI A: LAUNCH';
+      inlinePrompt = 'TRASCINA E RILASCIA PER LANCIARE';
     }
   }
 
@@ -508,9 +588,9 @@ export function GargantuaLabGame() {
         background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
         border: '1px solid rgba(212, 175, 55, 0.34)',
       }}
-      title={`${hud.levelBadge} · ${activeLevelInfo.levelLabel}`}
+      title={`Fase ${stage + 1}/${TOTAL_STAGES} · ${activeLevelInfo.levelLabel}`}
     >
-      <span style={{ color: '#F6E29C', flexShrink: 0 }}>{hud.levelBadge.replace(/\s+/g, '')}</span>
+      <span style={{ color: '#F6E29C', flexShrink: 0 }}>{`${stage + 1}/${TOTAL_STAGES}`}</span>
       <span
         style={{
           color: pillStyle.text,
@@ -524,7 +604,7 @@ export function GargantuaLabGame() {
     </div>
   );
 
-  /* Mission tabs + live metrics float on top of the canvas (the toolbar has one line only). */
+  /* Mission name + live metrics float on top of the canvas (the toolbar has one line only). */
   const topOverlay = (
     <div
       style={{
@@ -540,44 +620,6 @@ export function GargantuaLabGame() {
       }}
     >
       <div
-        role="tablist"
-        aria-label="Seleziona missione Gargantua"
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}
-      >
-        {MISSIONS.map((m) => {
-          const active = m.id === missionId;
-          return (
-            <button
-              key={m.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              onClick={() => selectMission(m.id)}
-              style={{
-                pointerEvents: 'auto',
-                minHeight: 32,
-                padding: '0 2px',
-                borderRadius: 999,
-                border: active
-                  ? '1px solid rgba(0, 230, 255, 0.76)'
-                  : '1px solid rgba(212, 175, 55, 0.28)',
-                background: active ? 'rgba(8, 40, 52, 0.9)' : 'rgba(23, 36, 52, 0.82)',
-                color: active ? '#ECFEFF' : '#94A3B8',
-                fontSize: '0.6rem',
-                fontWeight: 700,
-                fontFamily: 'var(--font-mono)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'clip',
-                cursor: 'pointer',
-              }}
-            >
-              {m.shortLabel}
-            </button>
-          );
-        })}
-      </div>
-      <div
         className="mono"
         style={{
           display: 'flex',
@@ -591,6 +633,9 @@ export function GargantuaLabGame() {
           overflow: 'hidden',
         }}
       >
+        <span style={{ fontSize: '0.64rem', fontWeight: 800, color: '#F6E29C' }}>
+          {activeMeta.shortLabel}
+        </span>
         {hud.metrics.map((metric) => (
           <span key={metric.label} style={{ fontSize: '0.64rem' }}>
             <span style={{ color: '#94A3B8' }}>{metric.label} </span>
@@ -617,8 +662,9 @@ export function GargantuaLabGame() {
   return (
     <ArcadeStage
       title="GARGANTUA: No Time for Hollywood"
-      subtitle={hud.phase === 'briefing' ? undefined : activeLevelInfo.levelLabel}
-      tutorialHint={hud.phase === 'briefing' ? undefined : activeMeta.line1}
+      subtitle="Campagna in 12 fasi: dock, onda, ghiaccio, fionda. Più stelle con meno danni."
+      tutorialHint="Usa il joypad e i tasti A/B. Nelle fasi Mann e Fionda trascina sullo schermo per mirare: tocca per sparare, rilascia per lanciare."
+      onStart={startMission}
       paused={paused}
       onTogglePause={hud.phase === 'playing' ? handleTogglePause : undefined}
       onRestart={handleRestart}
@@ -674,7 +720,7 @@ export function GargantuaLabGame() {
             className="mono"
             style={{
               position: 'absolute',
-              top: 72,
+              top: 36,
               left: '50%',
               transform: 'translateX(-50%)',
               padding: '4px 11px',
@@ -696,7 +742,34 @@ export function GargantuaLabGame() {
         )}
 
         {/* Contextual Non-Blocking Tactical Prompt */}
-        {inlinePrompt && !toast && (
+        {goal && hud.phase === 'playing' && !paused && (
+          <div
+            className="mono"
+            style={{
+              position: 'absolute',
+              bottom: 12,
+              left: '50%',
+              transform: 'translateX(-50%)',
+              maxWidth: 'calc(100% - 16px)',
+              padding: '5px 11px',
+              borderRadius: 999,
+              background: 'rgba(11, 18, 32, 0.9)',
+              border: '1px solid rgba(212, 175, 55, 0.7)',
+              color: '#F6E29C',
+              fontSize: '0.66rem',
+              fontWeight: 800,
+              pointerEvents: 'none',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              zIndex: 8,
+            }}
+          >
+            {goal}
+          </div>
+        )}
+
+        {inlinePrompt && !toast && !goal && (
           <div
             className="mono"
             style={{
@@ -782,182 +855,31 @@ export function GargantuaLabGame() {
           </div>
         )}
 
-        {/* Pre-Start Briefing Overlay */}
-        {hud.phase === 'briefing' && !webglError && (
-          <div style={OVERLAY_BACKDROP_STYLE}>
-            <div style={MODAL_CARD_STYLE}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                <strong style={{ fontSize: '0.86rem', color: '#E2E8F0', lineHeight: 1.2 }}>
-                  {activeMeta.title}
-                </strong>
-                <span className="mono" style={{ fontSize: '0.64rem', color: '#F6E29C', fontWeight: 700 }}>
-                  {`${hud.levelBadge} · ${activeLevelInfo.levelLabel}`}
-                </span>
-              </div>
-
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 4,
-                  fontSize: '0.75rem',
-                  lineHeight: 1.36,
-                  color: '#E2E8F0',
-                }}
-              >
-                <div>• {activeMeta.line1}</div>
-                <div>• {activeMeta.line2}</div>
-              </div>
-
-              <div
-                style={{
-                  padding: '5px 8px',
-                  borderRadius: 9,
-                  background: 'rgba(212, 175, 55, 0.1)',
-                  border: '1px solid rgba(212, 175, 55, 0.34)',
-                  fontSize: '0.72rem',
-                  lineHeight: 1.35,
-                  color: '#F6E29C',
-                  fontStyle: 'italic',
-                }}
-              >
-                {activeLevelInfo.joke}
-              </div>
-
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ width: '100%', minHeight: 40, fontSize: '0.84rem' }}
-                onClick={startMission}
-              >
-                <Play size={15} fill="currentColor" />
-                <span>AVVIA MISSIONE ({hud.levelBadge})</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Victory / Defeat Debrief Overlay */}
-        {(hud.phase === 'won' || hud.phase === 'lost') && (
-          <div style={OVERLAY_BACKDROP_STYLE}>
-            <div
-              style={{
-                ...MODAL_CARD_STYLE,
-                border:
-                  hud.phase === 'won'
-                    ? '1px solid rgba(16, 185, 129, 0.58)'
-                    : '1px solid rgba(239, 68, 68, 0.58)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                  {hud.phase === 'won' ? (
-                    <CheckCircle2 size={18} color="#10B981" style={{ flexShrink: 0 }} />
-                  ) : (
-                    <AlertTriangle size={18} color="#EF4444" style={{ flexShrink: 0 }} />
-                  )}
-                  <strong
-                    style={{
-                      fontSize: '0.86rem',
-                      color: hud.phase === 'won' ? '#A7F3D0' : '#FECACA',
-                      lineHeight: 1.2,
-                    }}
-                  >
-                    {hud.outcomeTitle}
-                  </strong>
-                </div>
-                <span
-                  className="mono"
-                  style={{
-                    flexShrink: 0,
-                    padding: '2px 6px',
-                    borderRadius: 999,
-                    border: '1px solid rgba(212, 175, 55, 0.5)',
-                    background: 'rgba(212, 175, 55, 0.14)',
-                    color: '#F6E29C',
-                    fontSize: '0.62rem',
-                    fontWeight: 700,
-                  }}
-                >
-                  {hud.levelBadge}
-                </span>
-              </div>
-
-              <p
-                style={{
-                  margin: 0,
-                  fontSize: '0.76rem',
-                  lineHeight: 1.42,
-                  color: '#E2E8F0',
-                }}
-              >
-                {hud.outcomeBody}
-              </p>
-
-              {hud.phase === 'won' && hud.level < 3 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ width: '100%', minHeight: 44, padding: '8px 12px', fontSize: '0.84rem' }}
-                    onClick={advanceLevel}
-                  >
-                    <span>Livello Successivo (LV {hud.level + 1}/3)</span>
-                    <ChevronRight size={15} />
-                  </button>
-                  <div style={{ display: 'flex', gap: 7 }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ flex: 1, minHeight: 44, padding: '8px 10px', fontSize: '0.78rem' }}
-                      onClick={() => resetMission(missionId, hud.level, 'playing')}
-                    >
-                      <RotateCcw size={13} />
-                      <span>Riprova</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      style={{ flex: 1, minHeight: 44, padding: '8px 10px', fontSize: '0.78rem' }}
-                      onClick={advanceMission}
-                    >
-                      <span>Cambia Missione</span>
-                      <ChevronRight size={13} />
-                    </button>
-                  </div>
-                </div>
+        {/* End of stage: stars, best, retry / next (shared EndCard) */}
+        {(hud.phase === 'won' || hud.phase === 'lost') && end && (
+          <EndCard
+            caption={`FASE ${stage + 1}/${TOTAL_STAGES} · ${hud.levelBadge}`}
+            title={end.won ? hud.outcomeTitle : 'Missione fallita'}
+            stars={end.stars}
+            victory={end.won && stage >= TOTAL_STAGES - 1}
+            lines={
+              end.won ? (
+                <span>{`${end.detail} · ${end.timeSec.toFixed(0)}s`}</span>
               ) : (
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ flex: 1, minHeight: 44, padding: '8px 10px', fontSize: '0.82rem' }}
-                    onClick={() => resetMission(missionId, hud.level, 'playing')}
-                  >
-                    <RotateCcw size={14} />
-                    <span>Riprova</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ flex: 1, minHeight: 44, padding: '8px 10px', fontSize: '0.8rem' }}
-                    onClick={advanceMission}
-                  >
-                    <span>Prossima Missione</span>
-                    <ChevronRight size={14} />
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
+                <span style={{ fontSize: '0.72rem' }}>{firstSentence(hud.outcomeBody)}</span>
+              )
+            }
+            bestLine={end.won && end.best ? `${end.best.time.toFixed(0)}s · ${end.best.stars}/3` : undefined}
+            newBest={end.newBest}
+            tagline={end.won && stage >= TOTAL_STAGES - 1 ? 'Gargantua è tuo: campagna completata!' : undefined}
+            onRetry={() => beginStage(stage, 'playing')}
+            onNext={
+              end.won
+                ? () => beginStage(stage >= TOTAL_STAGES - 1 ? 0 : stage + 1, 'playing')
+                : undefined
+            }
+            nextLabel={end.won ? (stage >= TOTAL_STAGES - 1 ? 'Rigioca' : `Fase ${stage + 2}`) : undefined}
+          />
         )}
       </div>
     </ArcadeStage>

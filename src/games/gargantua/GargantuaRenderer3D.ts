@@ -47,132 +47,205 @@ interface ParticlePool {
   color: THREE.Color;
 }
 
-const ACCRETION_VERT = /* glsl */ `
-  varying vec3 vLocalPos;
-  varying vec2 vUv;
+const BH_VERT = /* glsl */ `
+  uniform float uHalf;
+  varying vec2 vP;
   void main() {
-    vUv = uv;
-    vLocalPos = position;
+    vP = position.xy / max(0.0001, uHalf);
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
-const ACCRETION_FRAG = /* glsl */ `
+/*
+ * Screen-space black hole (billboard facing the camera). p is in shadow radii (r = 1 is the shadow edge).
+ * Analytic look of a lensed thin disk: direct disk (ellipse by tilt), lensed far side arching over the
+ * shadow, photon ring, Doppler beaming (approaching side left: brighter and bluer), gravitational
+ * redshift/dimming near the inner edge, turbulent differential rotation, lensed starfield, soft glow.
+ * Output is premultiplied: rgb = light, a = how much of the background is hidden.
+ */
+const BH_FRAG = /* glsl */ `
   uniform float uTime;
-  uniform float uInnerR;
-  uniform float uOuterR;
-  uniform float uIntensity;
-  varying vec3 vLocalPos;
-  varying vec2 vUv;
+  uniform float uTilt;
+  uniform float uRoll;
+  uniform float uRin;
+  uniform float uRout;
+  uniform float uExt;
+  uniform int uOct;
+  uniform float uStars;
+  varying vec2 vP;
 
   float hash(vec2 p) {
     return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
   }
-
   float noise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash(i);
-    float b = hash(i + vec2(1.0, 0.0));
-    float c = hash(i + vec2(0.0, 1.0));
-    float d = hash(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
   }
-
   float fbm(vec2 p) {
-    float val = 0.0;
-    float amp = 0.5;
+    float v = 0.0;
+    float a = 0.5;
     for (int i = 0; i < 4; i++) {
-      val += amp * noise(p);
-      p *= 2.05;
-      amp *= 0.5;
+      if (i >= uOct) break;
+      v += a * noise(p);
+      p = p * 2.03 + vec2(1.7, 9.2);
+      a *= 0.5;
     }
-    return val;
+    return v;
+  }
+
+  // Emission colour (rgb, premultiplied by intensity) of the disk at radius R, azimuth a (0 = right), dop in [-1, 1]
+  vec3 diskLight(float R, float a, float dop) {
+    float rn = clamp((R - uRin) / max(0.01, uRout - uRin), 0.0, 1.0);
+    float temp = pow(uRin / max(R, 0.01), 0.8);
+    float omega = 2.4 / pow(max(R, 0.5), 1.5);
+    float aa = a + uTime * omega;
+    vec2 q = vec2(cos(aa), sin(aa)) * (R * 1.9) + vec2(R * 0.6, 0.0);
+    float n = fbm(q);
+    float rings = 0.5 + 0.5 * sin(R * 31.0 + n * 7.0 - uTime * 0.8);
+    float dens = 0.18 + 1.35 * n * n * (0.45 + 0.55 * rings);
+    float edgeIn = smoothstep(uRin, uRin + 0.16, R);
+    float edgeOut = 1.0 - smoothstep(uRin + (uRout - uRin) * 0.35, uRout, R);
+    // Doppler beaming (intensity ~ D^3) and colour shift
+    float beam = pow(clamp(1.0 + 0.55 * dop, 0.3, 1.7), 3.0);
+    // gravitational redshift dims the innermost radii a little
+    float grav = mix(0.55, 1.0, smoothstep(uRin, uRin + 0.7, R));
+    vec3 cold = vec3(1.0, 0.30, 0.06);
+    vec3 warm = vec3(1.0, 0.68, 0.26);
+    vec3 hot = vec3(1.0, 0.95, 0.84);
+    vec3 col = mix(cold, warm, smoothstep(0.1, 0.55, temp));
+    col = mix(col, hot, smoothstep(0.5, 1.0, temp));
+    col = mix(col, vec3(0.72, 0.86, 1.0), 0.38 * max(dop, 0.0));
+    col *= mix(vec3(1.0), vec3(1.0, 0.62, 0.42), 0.55 * max(-dop, 0.0));
+    float e = temp * 1.25 * dens * edgeIn * edgeOut * beam * grav;
+    return col * e;
+  }
+
+  float starLayer(vec2 q, float scale, float thr) {
+    vec2 g = q * scale;
+    vec2 id = floor(g);
+    vec2 f = fract(g) - 0.5;
+    float h = hash(id);
+    if (h < thr) return 0.0;
+    vec2 o = vec2(hash(id + 7.3), hash(id + 1.9)) - 0.5;
+    float d = length(f - o * 0.6);
+    return smoothstep(0.11, 0.0, d) * (0.45 + 0.55 * hash(id + 3.1));
   }
 
   void main() {
-    float r = length(vLocalPos.xy);
-    if (r < uInnerR || r > uOuterR) {
-      discard;
+    float cr = cos(uRoll);
+    float sr = sin(uRoll);
+    vec2 p = vec2(cr * vP.x + sr * vP.y, -sr * vP.x + cr * vP.y) * uExt;
+    float r = length(p);
+    if (r > uExt) discard;
+
+    float s = max(0.08, uTilt);
+    vec3 light = vec3(0.0);
+
+    // soft glow hugging the hole + wide faint bloom
+    float outside = smoothstep(0.96, 1.04, r);
+    light += vec3(1.0, 0.62, 0.28) * (0.09 * exp(-(r - 1.0) * 1.3) + 0.018 * exp(-(r - 1.0) * 0.4)) * outside;
+
+    // lensed starfield (point-lens deflection: source = p * (1 - thetaE^2 / r^2))
+    if (uStars > 0.5 && r > 0.98) {
+      float k = 2.4 / (r * r);
+      vec2 ps = p * (1.0 - k);
+      float st = starLayer(ps + vec2(3.1, 1.7), 2.6, 0.9) + 0.7 * starLayer(ps * 1.7 + vec2(8.3, 4.1), 3.3, 0.93);
+      float fade = 1.0 - smoothstep(uExt * 0.45, uExt * 0.92, r);
+      float mag = 1.0 + 2.2 * exp(-(r - 1.0) * 2.2);
+      light += vec3(0.85, 0.92, 1.0) * st * fade * mag * 0.9;
     }
-    float rn = clamp((r - uInnerR) / (uOuterR - uInnerR), 0.0, 1.0);
-    float angle = atan(vLocalPos.y, vLocalPos.x);
 
-    // Differential Keplerian rotation speed
-    float omega = 1.65 / pow(max(0.28, rn + 0.25), 1.25);
-    float swirlA = angle + uTime * omega - rn * 7.5;
-    float swirlB = angle + uTime * (omega * 0.68) - rn * 12.0;
+    // far side of the disk lensed over (and under) the shadow
+    {
+      float rl = 1.0 + (r - 1.0) * 2.1;
+      if (r > 1.0 && rl >= uRin && rl <= uRout) {
+        float up = p.y / r;
+        float w = mix(0.3, 1.0, smoothstep(-0.35, 0.85, up)) * mix(1.0, 0.5, s);
+        float dop = (-p.x / r) * (1.0 - 0.35 * s);
+        float a = atan(p.y, p.x);
+        light += diskLight(rl, a, dop) * w * 0.85;
+      }
+    }
 
-    vec2 p1 = vec2(cos(swirlA), sin(swirlA)) * (2.2 + rn * 5.0);
-    vec2 p2 = vec2(cos(swirlB), sin(swirlB)) * (3.8 + rn * 9.0);
-    float turb = fbm(p1 + vec2(rn * 4.5, uTime * 0.14)) * 0.65 +
-                 fbm(p2 - vec2(uTime * 0.1, rn * 6.0)) * 0.35;
+    // direct image of the disk (ellipse): back half behind the shadow, front half in front of it
+    float ay = p.y / s;
+    float R1 = length(vec2(p.x, ay));
+    float aD = atan(ay, p.x);
+    bool front = p.y < 0.0;
+    vec3 dl = vec3(0.0);
+    float dopD = (-p.x / max(R1, 0.001)) * (1.0 - 0.35 * s);
+    if (R1 > uRin && R1 < uRout) {
+      dl = diskLight(R1, aD, dopD);
+    }
 
-    float streaks = 0.55 + 0.45 * sin(rn * 36.0 + turb * 6.5 - uTime * 2.1);
-    float innerEdge = smoothstep(0.0, 0.08, rn);
-    float outerEdge = 1.0 - smoothstep(0.42, 1.0, rn);
-    float photonBoost = exp(-rn * 9.0) * 1.35;
+    // photon ring: thin and bright at the shadow edge, brighter on the approaching side
+    float ringBeam = 0.8 + 0.5 * clamp(-p.x / max(r, 0.001), -1.0, 1.0);
+    float ring = exp(-pow((r - 1.035) / 0.03, 2.0)) * 2.2 + exp(-(r - 1.0) * 7.0) * 0.55;
+    light += vec3(1.0, 0.93, 0.8) * ring * ringBeam * outside;
 
-    // Relativistic Doppler beaming: approaching side (-x) blueshifted, receding (+x) redshifted
-    float doppler = clamp(-vLocalPos.x / max(0.001, r), -1.0, 1.0);
-    float beam = mix(0.62, 1.55, doppler * 0.5 + 0.5);
+    // shadow
+    float shadow = 1.0 - smoothstep(0.985, 1.0, r);
+    float aOut = shadow;
+    vec3 rgb = light;
 
-    vec3 hotCore = vec3(1.0, 0.96, 0.86);
-    vec3 blueShift = vec3(0.45, 0.88, 1.0);
-    vec3 goldMid = vec3(0.95, 0.68, 0.22);
-    vec3 redOuter = vec3(0.72, 0.24, 0.07);
+    if (!front) {
+      // back half only where it is not behind the shadow
+      rgb += dl * outside;
+    } else {
+      float aF = clamp(dot(dl, vec3(0.5, 0.4, 0.3)) * 1.4, 0.0, 0.94);
+      rgb = rgb * (1.0 - aF) + dl;
+      aOut = aOut * (1.0 - aF) + aF;
+    }
 
-    vec3 baseCol = mix(goldMid, redOuter, smoothstep(0.18, 0.88, rn));
-    baseCol = mix(baseCol, blueShift, smoothstep(0.15, 0.95, doppler) * (1.0 - rn * 0.55));
-    baseCol = mix(baseCol, hotCore, clamp(photonBoost + streaks * (1.0 - rn) * 0.55, 0.0, 1.0));
-
-    float alpha = innerEdge * outerEdge * (0.38 + 0.62 * turb * streaks) * beam;
-    alpha = clamp(alpha * uIntensity, 0.0, 1.0);
-
-    gl_FragColor = vec4(baseCol * (0.85 + photonBoost * 0.9) * beam, alpha);
+    // gentle soft clip to keep highlights warm instead of clipping to flat white
+    rgb = rgb / (1.0 + 0.35 * rgb);
+    gl_FragColor = vec4(rgb, clamp(aOut, 0.0, 1.0));
   }
 `;
 
-const EINSTEIN_HALO_VERT = /* glsl */ `
-  varying vec3 vPos;
-  void main() {
-    vPos = position;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+class BlackHoleBillboard {
+  public readonly mesh: THREE.Mesh;
+  private readonly mat: THREE.ShaderMaterial;
+
+  constructor(unit: number, rin: number, rout: number, ext: number, roll: number) {
+    this.mat = new THREE.ShaderMaterial({
+      vertexShader: BH_VERT,
+      fragmentShader: BH_FRAG,
+      uniforms: {
+        uTime: { value: 0 },
+        uTilt: { value: 0.3 },
+        uRoll: { value: roll },
+        uRin: { value: rin },
+        uRout: { value: rout },
+        uExt: { value: ext },
+        uHalf: { value: ext * unit },
+        uOct: { value: 4 },
+        uStars: { value: 1 },
+      },
+      transparent: true,
+      premultipliedAlpha: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const size = ext * unit;
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(size * 2, size * 2), this.mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 5;
   }
-`;
 
-const EINSTEIN_HALO_FRAG = /* glsl */ `
-  uniform float uTime;
-  uniform float uInnerR;
-  uniform float uOuterR;
-  varying vec3 vPos;
-
-  void main() {
-    float r = length(vPos.xy);
-    if (r < uInnerR || r > uOuterR) discard;
-    float rn = clamp((r - uInnerR) / (uOuterR - uInnerR), 0.0, 1.0);
-    float theta = atan(vPos.y, vPos.x);
-
-    // Strongest top & bottom gravitationally lensed arches + razor-bright photon sphere edge
-    float polarArch = pow(abs(sin(theta)), 1.35);
-    float photonRing = exp(-rn * 18.0);
-    float doubleArc = exp(-pow((rn - 0.22) * 5.2, 2.0)) * polarArch;
-    float shimmer = 0.82 + 0.18 * sin(theta * 6.0 - uTime * 2.4 + rn * 10.0);
-
-    vec3 colInner = vec3(1.0, 0.97, 0.9);
-    vec3 colCyan = vec3(0.45, 0.9, 1.0);
-    vec3 colGold = vec3(0.92, 0.65, 0.2);
-
-    float doppler = clamp(-vPos.x / max(0.001, r), -1.0, 1.0);
-    vec3 tint = mix(colGold, colCyan, doppler * 0.5 + 0.5);
-    vec3 finalCol = mix(tint, colInner, clamp(photonRing * 1.2, 0.0, 1.0));
-
-    float fadeOut = 1.0 - smoothstep(0.5, 1.0, rn);
-    float alpha = clamp((photonRing * 1.05 + doubleArc * 0.72) * shimmer * fadeOut, 0.0, 1.0);
-    gl_FragColor = vec4(finalCol * 1.25, alpha);
+  /** Face the camera (copy its orientation so camera roll applies) and update the animated uniforms. */
+  public update(camera: THREE.Camera, time: number, tilt: number, tier: QualityProfile['tier']): void {
+    this.mesh.quaternion.copy(camera.quaternion);
+    const u = this.mat.uniforms;
+    (u['uTime'] as { value: number }).value = time;
+    (u['uTilt'] as { value: number }).value = tilt;
+    (u['uOct'] as { value: number }).value = tier === 'high' ? 4 : tier === 'med' ? 3 : 2;
+    (u['uStars'] as { value: number }).value = tier === 'low' ? 0 : 1;
   }
-`;
+}
 
 const OCEAN_VERT = /* glsl */ `
   uniform float uTime;
@@ -1013,8 +1086,7 @@ export class GargantuaRenderer3D {
   private readonly dockTargetReticle: THREE.Mesh;
   private readonly dockReticleMat: THREE.MeshBasicMaterial;
   private readonly dockCorridorRings: THREE.Mesh[] = [];
-  private readonly dockAccretionMat: THREE.ShaderMaterial;
-  private readonly dockHaloMesh: THREE.Mesh;
+  private readonly dockBh: BlackHoleBillboard;
   private readonly dockStars: THREE.Points;
   private readonly dockParticles: ParticlePool;
 
@@ -1061,9 +1133,7 @@ export class GargantuaRenderer3D {
   // M4: Slingshot Scene
   private readonly sceneSlingshot = new THREE.Scene();
   private readonly camSlingshot = new THREE.PerspectiveCamera(50, 1, 0.1, 260);
-  private readonly slingAccretionMat: THREE.ShaderMaterial;
-  private readonly slingHaloMesh: THREE.Mesh;
-  private readonly slingHaloMat: THREE.ShaderMaterial;
+  private readonly slingBh: BlackHoleBillboard;
   private readonly slingProbe: ReturnType<typeof createDeepSpaceProbe>;
   private readonly slingProbeLight: THREE.PointLight;
   private readonly slingLaunchRing: THREE.Mesh;
@@ -1106,47 +1176,10 @@ export class GargantuaRenderer3D {
     this.dockStars = createStarfield(480, 48, 120);
     this.sceneDocking.add(this.dockStars);
 
-    this.dockAccretionMat = new THREE.ShaderMaterial({
-      vertexShader: ACCRETION_VERT,
-      fragmentShader: ACCRETION_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uInnerR: { value: 3.4 },
-        uOuterR: { value: 13.5 },
-        uIntensity: { value: 0.9 },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-
     const dockBhGroup = new THREE.Group();
-    dockBhGroup.position.set(0, 0, -48);
-    const dockShadow = new THREE.Mesh(
-      new THREE.SphereGeometry(3.35, 32, 24),
-      new THREE.MeshBasicMaterial({ color: 0x000000 }),
-    );
-    const dockDisk = new THREE.Mesh(new THREE.RingGeometry(3.3, 13.5, 96, 4), this.dockAccretionMat);
-    dockDisk.rotation.x = Math.PI * 0.42;
-    dockDisk.rotation.y = -0.22;
-    this.dockHaloMesh = new THREE.Mesh(
-      new THREE.RingGeometry(3.3, 6.2, 72, 2),
-      new THREE.ShaderMaterial({
-        vertexShader: EINSTEIN_HALO_VERT,
-        fragmentShader: EINSTEIN_HALO_FRAG,
-        uniforms: {
-          uTime: { value: 0 },
-          uInnerR: { value: 3.3 },
-          uOuterR: { value: 6.2 },
-        },
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-      }),
-    );
-    dockBhGroup.add(dockShadow, dockDisk, this.dockHaloMesh);
+    dockBhGroup.position.set(15, 10, -52);
+    this.dockBh = new BlackHoleBillboard(4.6, 1.5, 4.6, 5.6, -0.2);
+    dockBhGroup.add(this.dockBh.mesh);
     this.sceneDocking.add(dockBhGroup);
 
     this.dockEndurance = createEnduranceStation();
@@ -1418,52 +1451,8 @@ export class GargantuaRenderer3D {
     this.sceneSlingshot.add(createStarfield(560, 42, 130));
 
     // Gargantua Event Horizon & Accretion Disk
-    const bhShadow = new THREE.Mesh(
-      new THREE.SphereGeometry(SLINGSHOT_HORIZON_R, 42, 30),
-      new THREE.MeshBasicMaterial({ color: 0x000000 }),
-    );
-    this.sceneSlingshot.add(bhShadow);
-
-    this.slingAccretionMat = new THREE.ShaderMaterial({
-      vertexShader: ACCRETION_VERT,
-      fragmentShader: ACCRETION_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uInnerR: { value: SLINGSHOT_HORIZON_R * 1.02 },
-        uOuterR: { value: SLINGSHOT_HORIZON_R * 4.15 },
-        uIntensity: { value: 1.08 },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    const diskMesh = new THREE.Mesh(
-      new THREE.RingGeometry(SLINGSHOT_HORIZON_R * 1.02, SLINGSHOT_HORIZON_R * 4.15, 110, 6),
-      this.slingAccretionMat,
-    );
-    diskMesh.rotation.x = Math.PI * 0.45;
-    diskMesh.rotation.y = -0.14;
-    this.sceneSlingshot.add(diskMesh);
-
-    this.slingHaloMat = new THREE.ShaderMaterial({
-      vertexShader: EINSTEIN_HALO_VERT,
-      fragmentShader: EINSTEIN_HALO_FRAG,
-      uniforms: {
-        uTime: { value: 0 },
-        uInnerR: { value: SLINGSHOT_HORIZON_R * 0.99 },
-        uOuterR: { value: SLINGSHOT_HORIZON_R * 2.2 },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
-    });
-    this.slingHaloMesh = new THREE.Mesh(
-      new THREE.RingGeometry(SLINGSHOT_HORIZON_R * 0.99, SLINGSHOT_HORIZON_R * 2.2, 84, 3),
-      this.slingHaloMat,
-    );
-    this.sceneSlingshot.add(this.slingHaloMesh);
+    this.slingBh = new BlackHoleBillboard(SLINGSHOT_HORIZON_R, 1.5, 4.0, 5.2, 0);
+    this.sceneSlingshot.add(this.slingBh.mesh);
 
     // Spacetime Gravity-Well Polar Grid dipping into Gargantua
     this.sceneSlingshot.add(this.buildGravityWellGrid());
@@ -1788,11 +1777,7 @@ export class GargantuaRenderer3D {
     this.dockEndurance.clampMat.emissive.setHex(locked ? 0x10b981 : 0x00e6ff);
     this.dockEndurance.clampMat.emissiveIntensity = locked ? 1.4 : 0.75;
 
-    this.dockHaloMesh.lookAt(this.camDocking.position);
-    const dockDiskTime = this.dockAccretionMat.uniforms['uTime'];
-    if (dockDiskTime) dockDiskTime.value = sim.time;
-    const haloTime = (this.dockHaloMesh.material as THREE.ShaderMaterial).uniforms['uTime'];
-    if (haloTime) haloTime.value = sim.time;
+    this.dockBh.update(this.camDocking, sim.time, 0.26 + 0.02 * Math.sin(sim.time * 0.3), profile.tier);
 
     this.dockStars.rotation.z = sim.m1HorizonRoll * 0.35;
 
@@ -2174,11 +2159,11 @@ export class GargantuaRenderer3D {
         ? smoothstep(0, 1, sim.cinematicTimer / Math.max(0.1, sim.cinematicDuration))
         : 0;
 
-    const slingDiskU = this.slingAccretionMat.uniforms['uTime'];
-    if (slingDiskU) slingDiskU.value = sim.time;
-    const slingHaloU = this.slingHaloMat.uniforms['uTime'];
-    if (slingHaloU) slingHaloU.value = sim.time;
-    this.slingHaloMesh.lookAt(this.camSlingshot.position);
+    {
+      const cp = this.camSlingshot.position;
+      const elev = Math.asin(clamp(cp.y / Math.max(0.01, cp.length()), 0.1, 0.99));
+      this.slingBh.update(this.camSlingshot, sim.time, Math.sin(elev), profile.tier);
+    }
 
     const launch = getSlingshotLaunchPoint(sim.level);
     this.slingLaunchRing.position.set(launch.x, evalGravityWellY(launch.x, launch.z) + 0.08, launch.z);
