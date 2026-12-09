@@ -59,15 +59,17 @@ vec3 skyCol(vec3 d){
   vec3 c = mix(horizon, mid, smoothstep(0.0, 0.20, h));
   c = mix(c, top, smoothstep(0.14, 0.75, h));
   float sd = dot(d, SUN);
+  c = mix(c, vec3(1.0, 0.78, 0.52), exp(-max(d.y, 0.0) * 14.0) * 0.38); // horizon haze
   c += vec3(1.0, 0.62, 0.22) * pow(max(sd, 0.0), 18.0) * 0.55;
   c += vec3(1.0, 0.80, 0.40) * pow(max(sd, 0.0), 220.0) * 1.1;
   c = mix(c, vec3(1.0, 0.86, 0.50), smoothstep(0.99935, 0.99975, sd));
   if (uOct > 1.5 && d.y > 0.01) {
     vec2 q = vec2(d.x / (d.y + 0.16) * 1.6, d.y * 7.0 + uTime * 0.012);
     float cl = fbm(q * vec2(1.0, 2.4));
-    cl = smoothstep(0.50, 0.85, cl) * smoothstep(0.0, 0.10, d.y) * (1.0 - smoothstep(0.30, 0.55, d.y));
+    cl = smoothstep(0.42, 0.95, cl) * smoothstep(0.0, 0.10, d.y) * (1.0 - smoothstep(0.30, 0.55, d.y));
     vec3 clc = mix(vec3(0.95, 0.48, 0.28), vec3(0.28, 0.18, 0.36), smoothstep(0.02, 0.25, d.y));
-    c = mix(c, clc, cl * 0.55);
+    c = mix(c, clc, cl * 0.6);
+    c += vec3(1.0, 0.7, 0.35) * cl * pow(max(sd, 0.0), 6.0) * 0.45; // sun-lit cloud edges
   }
   if (d.y > 0.22) {
     vec2 g = d.xz / (d.y + 0.3) * 38.0;
@@ -102,6 +104,7 @@ const OCEAN_FRAG_BODY = /* glsl */ `
 uniform vec3 uSurf; // surfer x, y, lateral velocity
 uniform float uLock;
 uniform float uWake;
+uniform vec3 uPocket; // x-min, x-max of the green pocket, glow amount
 varying vec3 vWP;
 varying vec3 vN;
 varying vec2 vP;
@@ -112,7 +115,8 @@ vec3 shade(vec3 N, vec3 wp, float k, vec2 P, float lip, bool front){
   vec3 V = normalize(cameraPosition - wp);
   vec2 mp = P * vec2(2.6, 1.4) + vec2(uTime * 0.25, 0.0);
   float n1 = vnoise(mp) - 0.5, n2 = vnoise(mp * 2.3 + 11.0) - 0.5;
-  N = normalize(N + vec3(n1, 0.0, n2) * 0.16 * (0.5 + uChop));
+  N = normalize(N + vec3(n1, 0.0, n2) * 0.09 * (0.5 + uChop));
+  N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(22.0, 75.0, length(cameraPosition - wp)) * 0.85 * (1.0 - smoothstep(0.3, 0.8, k)))); // calm the far ripples (no aliasing)
   if (dot(N, V) < 0.0) N = -N;
   float ndv = max(dot(N, V), 0.0);
   float fres = 0.03 + 0.97 * pow(1.0 - ndv, 4.0);
@@ -130,16 +134,23 @@ vec3 shade(vec3 N, vec3 wp, float k, vec2 P, float lip, bool front){
   vec3 col = mix(body, refl, clamp(fres, 0.0, 1.0));
   vec3 Hh = normalize(SUN + V);
   float nh = max(dot(N, Hh), 0.0);
-  float glint = pow(nh, 260.0) * 3.0 + pow(nh, 34.0) * 0.30;
-  float spark = 0.5 + 0.6 * step(0.75, vnoise(P * 9.0 + uTime * 0.6));
-  col += vec3(1.0, 0.76, 0.38) * glint * spark;
+  // soft sun path instead of noisy glitter: broad warm lobe + a gentle, smooth sparkle
+  float glint = pow(nh, 220.0) * 1.6 + pow(nh, 30.0) * 0.17;
+  float spark = 0.75 + 0.35 * vnoise(P * 1.6 + uTime * 0.3);
+  col += vec3(1.0, 0.76, 0.38) * glint * spark * (1.0 - 0.6 * step(k, 0.04));
   // foam: crest, ripple tops, surfer wake
   float fn = fbm(P * vec2(1.7, 1.1) + vec2(0.0, -uTime * 0.2));
   float crest = smoothstep(0.80, 0.97, k) * smoothstep(0.30, 0.72, fn + 0.18);
   float streak = smoothstep(0.55, 0.9, k) * smoothstep(0.62, 0.86, fbm(vec2(P.x * 1.4, P.y * 0.12))) * 0.55;
   float foam = max(crest, streak);
-  foam = max(foam, lip * smoothstep(0.55, 1.0, fn + 0.45) * 0.9);
-  foam = max(foam, smoothstep(0.5, 0.85, fn) * uChop * (1.0 - smoothstep(0.0, 0.35, k)) * 0.35);
+  foam = max(foam, lip * smoothstep(0.50, 1.0, fn + 0.45) * 0.95);
+  // whitewater where the lip lands on the face: streaky, flowing down the wave
+  float ww = smoothstep(0.52, 0.74, k) * (1.0 - smoothstep(0.84, 0.97, k));
+  float wf = fbm(vec2(P.x * 0.8 - uTime * 1.1, P.y * 0.55 + P.x * 0.2));
+  foam = max(foam, ww * smoothstep(0.50, 0.78, wf) * (0.55 + 0.35 * uLock));
+  // thick foam line on the very crest
+  foam = max(foam, smoothstep(0.93, 0.995, k) * (0.6 + 0.4 * fn));
+  foam = max(foam, smoothstep(0.55, 0.9, fn) * uChop * (1.0 - smoothstep(0.0, 0.35, k)) * 0.28);
   float dz = wp.z; // surfer is at z = 0
   if (dz < 0.6 && dz > -16.0) {
     float cx = uSurf.x + uSurf.z * (-dz) * 0.10;
@@ -148,9 +159,27 @@ vec3 shade(vec3 N, vec3 wp, float k, vec2 P, float lip, bool front){
     float breakup = smoothstep(0.30, 0.65, fbm(vec2(wp.x * 3.0, (wp.z + uScroll) * 1.6)) + 0.1);
     foam = max(foam, tr * breakup * uWake);
   }
+  // subsurface-like turquoise glow of the thin curl when the sun is behind it
+  float sss = lip * pow(max(dot(-V, SUN), 0.0), 1.5) * (1.0 - foam) * (0.55 + 0.7 * uLock);
+  col += vec3(0.05, 0.95, 0.78) * sss * (0.55 + 0.4 * (1.0 - smoothstep(0.0, 0.7, lip)));
+  col += vec3(0.02, 0.35, 0.32) * lip * (1.0 - foam) * 0.3;
   vec3 foamCol = vec3(0.94, 0.97, 1.0) * (0.62 + 0.38 * nh) + vec3(0.12, 0.07, 0.0) * back;
   col = mix(col, foamCol, clamp(foam, 0.0, 1.0));
   float dist = length(cameraPosition - wp);
+  // distant swell lines: long soft bands, only far away where the small ripples vanish
+  float sw = sin(P.y * 0.16 + P.x * 0.03 + uTime * 0.5) * 0.5 + 0.5;
+  sw *= 0.5 + 0.5 * sin(P.y * 0.047 + 1.3 + P.x * 0.05);
+  float swF = smoothstep(30.0, 75.0, dist) * (1.0 - smoothstep(0.0, 0.35, k));
+  col = mix(col, col * vec3(0.7, 0.8, 0.95), (1.0 - sw) * swF * 0.45);
+  col += vec3(1.0, 0.7, 0.4) * pow(sw, 4.0) * swF * 0.10;
+  // PLL BOOST pocket: glowing lane on the water + bright edge lines
+  if (uPocket.z > 0.001 && lip < 0.01 && k > 0.02) {
+    float lane = smoothstep(uPocket.x - 0.35, uPocket.x + 0.15, wp.x) * (1.0 - smoothstep(uPocket.y - 0.15, uPocket.y + 0.35, wp.x));
+    float edgeL = exp(-pow((wp.x - uPocket.x) * 3.2, 2.0)) + exp(-pow((wp.x - uPocket.y) * 3.2, 2.0));
+    float zf = (1.0 - smoothstep(6.0, 70.0, wp.z)) * smoothstep(-6.0, 0.0, wp.z);
+    float pulse = 0.75 + 0.25 * sin(uTime * 4.0 - wp.z * 0.25);
+    col += (vec3(1.0, 0.78, 0.22) * lane * 0.30 + vec3(1.0, 0.92, 0.5) * edgeL * 0.35) * uPocket.z * zf * pulse;
+  }
   float fog = 1.0 - exp(-pow(dist * 0.0125, 1.5));
   vec3 hz = skyCol(normalize(vec3(-V.x, 0.03, -V.z)));
   col = mix(col, hz, clamp(fog, 0.0, 1.0));

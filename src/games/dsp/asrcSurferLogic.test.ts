@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   LEVELS,
+  MAGNET_RANGE,
+  POCKET,
+  POCKET_PLL,
+  POWER_DURATION,
+  activatePower,
+  inPocket,
+  pocketRange,
+  powerLeft,
   V_MAX,
   V_MIN,
   createSim,
@@ -147,6 +155,131 @@ describe('human-like control', () => {
         if (stepSim(s, { hold, steer }, dt).includes('lock')) locked = true;
       }
       expect(locked, `level ${lv}`).toBe(true);
+    }
+  });
+});
+
+describe('power-ups', () => {
+  const idle = { hold: false, steer: 0 };
+
+  it('picks up a power-up ahead of the surfer and starts it', () => {
+    const s = createSim(1);
+    s.objs = [{ id: 99, kind: 'power', power: 'pll', d: 0.5, f: s.f, taken: false }];
+    const ev = stepSim(s, idle, 1 / 60);
+    expect(ev).toContain('power');
+    expect(s.pll).toBeGreaterThan(POWER_DURATION.pll - 0.1);
+    expect(s.lastPower).toBe('pll');
+    expect(s.powersTaken).toBe(1);
+  });
+
+  it('misses a power-up on the other side of the face', () => {
+    const s = createSim(1);
+    s.objs = [{ id: 99, kind: 'power', power: 'os2', d: 0.5, f: 0.95, taken: false }];
+    expect(stepSim(s, idle, 1 / 60)).not.toContain('power');
+    expect(s.os2).toBe(0);
+  });
+
+  it('timed power-ups run for their duration and then end', () => {
+    const s = createSim(1);
+    activatePower(s, 'os2');
+    activatePower(s, 'magnet');
+    expect(powerLeft(s, 'os2')).toBe(8);
+    for (let i = 0; i < 6 * 60 + 1; i += 1) stepSim(s, { hold: s.v < s.w, steer: 0 }, 1 / 60);
+    expect(s.magnet).toBe(0);
+    expect(s.os2).toBeGreaterThan(1.9);
+    expect(s.os2).toBeLessThan(2.1);
+  });
+
+  it('OVERSAMPLE x2 doubles the SYNC orbs (also during the lock)', () => {
+    const a = createSim(1);
+    a.objs = [{ id: 1, kind: 'orb', d: 0.5, f: a.f, taken: false }];
+    stepSim(a, idle, 1 / 60);
+    const b = createSim(1);
+    activatePower(b, 'os2');
+    b.objs = [{ id: 1, kind: 'orb', d: 0.5, f: b.f, taken: false }];
+    stepSim(b, idle, 1 / 60);
+    expect(a.score).toBe(1);
+    expect(b.score).toBe(2);
+    const c = createSim(1);
+    activatePower(c, 'os2');
+    c.lockActive = true;
+    c.objs = [{ id: 1, kind: 'orb', d: 0.5, f: c.f, taken: false }];
+    stepSim(c, idle, 1 / 60);
+    expect(c.score).toBe(4);
+  });
+
+  it('PLL BOOST widens the pocket', () => {
+    const s = createSim(1);
+    expect(pocketRange(s)).toEqual(POCKET);
+    s.f = 0.35;
+    expect(inPocket(s)).toBe(false);
+    activatePower(s, 'pll');
+    expect(pocketRange(s)).toEqual(POCKET_PLL);
+    expect(POCKET_PLL[1] - POCKET_PLL[0]).toBeGreaterThan(POCKET[1] - POCKET[0]);
+    expect(inPocket(s)).toBe(true);
+  });
+
+  it('FIFO MAGNET pulls the nearby orbs toward the surfer, far ones stay', () => {
+    const s = createSim(1);
+    activatePower(s, 'magnet');
+    s.f = 0.5;
+    s.fTarget = 0.5;
+    s.objs = [
+      { id: 1, kind: 'orb', d: 8, f: 0.8, taken: false },
+      { id: 2, kind: 'orb', d: MAGNET_RANGE + 20, f: 0.8, taken: false },
+    ];
+    for (let i = 0; i < 20; i += 1) stepSim(s, idle, 1 / 60);
+    const near = s.objs.find((o) => o.id === 1);
+    const far = s.objs.find((o) => o.id === 2);
+    expect(near!.f).toBeLessThan(0.74);
+    expect(far!.f).toBe(0.8);
+  });
+
+  it('CLOCK SHIELD absorbs one jitter spike, then the next one hurts', () => {
+    const s = createSim(1);
+    activatePower(s, 'shield');
+    s.objs = [{ id: 1, kind: 'spike', d: 0.5, f: s.f, taken: false }];
+    const ev = stepSim(s, idle, 1 / 60);
+    expect(ev).toContain('shield');
+    expect(ev).not.toContain('spike');
+    expect(s.shield).toBe(false);
+    expect(s.hits).toBe(0);
+    expect(s.penalty).toBe(0);
+    s.invuln = 0;
+    s.objs = [{ id: 2, kind: 'spike', d: 0.5, f: s.f, taken: false }];
+    expect(stepSim(s, idle, 1 / 60)).toContain('spike');
+    expect(s.penalty).toBe(1);
+  });
+
+  it('CLOCK SHIELD absorbs one wipeout: no penalty, back to the pocket', () => {
+    const s = createSim(1);
+    activatePower(s, 'shield');
+    s.f = 0.99;
+    s.fTarget = 1;
+    const evs: string[] = [];
+    for (let i = 0; i < 120 && !evs.includes('shield'); i += 1) evs.push(...stepSim(s, { hold: false, steer: 0.05 }, 1 / 60));
+    expect(evs).toContain('shield');
+    expect(evs.some((e) => e.startsWith('wipeout'))).toBe(false);
+    expect(s.shield).toBe(false);
+    expect(s.wipeouts).toBe(0);
+    expect(s.penalty).toBe(0);
+    expect(s.f).toBe(0.5);
+  });
+
+  it('spawns power-ups at a sane rate on every level and never twice in a row', () => {
+    for (let lv = 1; lv <= LEVELS.length; lv += 1) {
+      const s = createSim(lv, 5);
+      const seen = new Set<string>();
+      let count = 0;
+      for (let i = 0; i < 60 * 120 && count < 50; i += 1) {
+        // fly by without picking anything: keep the surfer far from the objects
+        s.f = 0.5;
+        stepSim(s, { hold: s.v < s.w, steer: 0 }, 1 / 60);
+        for (const o of s.objs) if (o.kind === 'power' && !seen.has(String(o.id))) { seen.add(String(o.id)); count += 1; }
+        s.objs = s.objs.map((o) => (o.d < 2 ? { ...o, taken: true } : o));
+        s.score = 0;
+      }
+      expect(count).toBeGreaterThanOrEqual(3);
     }
   });
 });

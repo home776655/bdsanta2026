@@ -25,14 +25,15 @@ export interface LevelDef {
   lockTol: number; // |v/w - 1| band for RATIO LOCKED
   spikeRate: number; // probability that a gap holds a jitter spike
   stars: readonly [number, number]; // seconds for 3 / 2 stars
+  powerRate: number; // probability that a spawn slot also holds a power-up
 }
 
 export const LEVELS: readonly LevelDef[] = [
-  { title: 'Onda calma', rate: '44,1 → 48 kHz', tag: 'calma', waveSpeed: 1.0, drift: 0, jitter: 0, height: 4.2, target: 10, lockTol: 0.15, spikeRate: 0.18, stars: [24, 40] },
-  { title: 'Onda veloce', rate: '96 kHz', tag: 'veloce', waveSpeed: 1.25, drift: 0, jitter: 0.1, height: 4.8, target: 12, lockTol: 0.13, spikeRate: 0.25, stars: [24, 40] },
-  { title: 'Clock drift', rate: '48 kHz ±ppm', tag: 'drift', waveSpeed: 1.1, drift: 0.2, jitter: 0.15, height: 5, target: 12, lockTol: 0.12, spikeRate: 0.3, stars: [28, 46] },
-  { title: 'Mare mosso', rate: '48 kHz + jitter', tag: 'jitter', waveSpeed: 1.15, drift: 0.08, jitter: 1, height: 5.2, target: 13, lockTol: 0.11, spikeRate: 0.4, stars: [30, 50] },
-  { title: 'Onda gigante', rate: '192 kHz', tag: 'gigante', waveSpeed: 1.45, drift: 0.12, jitter: 0.5, height: 7, target: 14, lockTol: 0.1, spikeRate: 0.45, stars: [32, 55] },
+  { title: 'Onda calma', rate: '44,1 → 48 kHz', tag: 'calma', waveSpeed: 1.0, drift: 0, jitter: 0, height: 4.2, target: 10, lockTol: 0.15, spikeRate: 0.18, stars: [24, 40], powerRate: 0.07 },
+  { title: 'Onda veloce', rate: '96 kHz', tag: 'veloce', waveSpeed: 1.25, drift: 0, jitter: 0.1, height: 4.8, target: 12, lockTol: 0.13, spikeRate: 0.25, stars: [24, 40], powerRate: 0.07 },
+  { title: 'Clock drift', rate: '48 kHz ±ppm', tag: 'drift', waveSpeed: 1.1, drift: 0.2, jitter: 0.15, height: 5, target: 12, lockTol: 0.12, spikeRate: 0.3, stars: [28, 46], powerRate: 0.08 },
+  { title: 'Mare mosso', rate: '48 kHz + jitter', tag: 'jitter', waveSpeed: 1.15, drift: 0.08, jitter: 1, height: 5.2, target: 13, lockTol: 0.11, spikeRate: 0.4, stars: [30, 50], powerRate: 0.09 },
+  { title: 'Onda gigante', rate: '192 kHz', tag: 'gigante', waveSpeed: 1.45, drift: 0.12, jitter: 0.5, height: 7, target: 14, lockTol: 0.1, spikeRate: 0.45, stars: [32, 55], powerRate: 0.1 },
 ];
 
 export const LOCK_HOLD_SEC = 2;
@@ -48,6 +49,7 @@ export const EDGE = 0.09; // f below / above: danger zone
 export const EDGE_GRACE = 0.65; // s in the danger zone before the wipeout
 export const WIPEOUT_PENALTY = 3; // s
 export const DRIFT_GAIN = 0.32;
+export const POCKET_CALM = 0.55;
 export const ORB_HIT_F = 0.12;
 export const SPIKE_HIT_F = 0.085;
 
@@ -95,13 +97,30 @@ export function starsFromTime(level: number, seconds: number): 1 | 2 | 3 {
   return 1;
 }
 
-export type ObjKind = 'orb' | 'spike';
+export type PowerKind = 'pll' | 'shield' | 'os2' | 'magnet';
+export const POWER_KINDS: readonly PowerKind[] = ['pll', 'shield', 'os2', 'magnet'];
+export const POWER_DURATION: Record<PowerKind, number> = { pll: 6, shield: 0, os2: 8, magnet: 6 };
+export const POCKET_PLL: readonly [number, number] = [0.3, 0.7];
+export const MAGNET_RANGE = 16; // distance ahead where orbs are pulled
+export const POWER_MIN_GAP = 70; // min distance between two power-ups
+export const POWER_HIT_F = 0.15;
+/** Relative spawn weights per level (pll, shield, os2, magnet): harder levels drop more shields. */
+const POWER_WEIGHTS: readonly (readonly number[])[] = [
+  [3, 1, 2, 2],
+  [3, 1, 2, 2],
+  [2, 2, 2, 2],
+  [2, 3, 2, 2],
+  [2, 3, 2, 2],
+];
+
+export type ObjKind = 'orb' | 'spike' | 'power';
 export interface SimObj {
   id: number;
   kind: ObjKind;
   d: number; // distance ahead of the surfer
   f: number;
   taken: boolean;
+  power?: PowerKind; // only for kind 'power'
 }
 
 export interface SimInput {
@@ -109,7 +128,7 @@ export interface SimInput {
   steer: number; // change of the target fill level (f units), already scaled
 }
 
-export type SimEvent = 'orb' | 'spike' | 'wipeout-lip' | 'wipeout-flat' | 'lock' | 'unlock' | 'done';
+export type SimEvent = 'orb' | 'spike' | 'wipeout-lip' | 'wipeout-flat' | 'lock' | 'unlock' | 'done' | 'power' | 'shield';
 
 export interface SimState {
   level: number;
@@ -137,6 +156,55 @@ export interface SimState {
   objs: SimObj[];
   done: boolean;
   noise: number; // smooth jitter noise
+  pseed: number; // separate random stream for the power-ups (keeps the orb layout stable)
+  powerLeft: number; // distance to the next possible power-up
+  pll: number; // remaining seconds of each timed power-up
+  os2: number;
+  magnet: number;
+  shield: boolean;
+  lastPower: PowerKind | null;
+  powersTaken: number;
+}
+
+/** Is the buffer in the green pocket? */
+export function pocketRange(s: Pick<SimState, 'pll'>): readonly [number, number] {
+  return s.pll > 0 ? POCKET_PLL : POCKET;
+}
+
+export function inPocket(s: Pick<SimState, 'pll' | 'f'>): boolean {
+  const [lo, hi] = pocketRange(s);
+  return s.f >= lo && s.f <= hi;
+}
+
+/** Remaining time of a power-up (shield: 1 when armed). */
+export function powerLeft(s: SimState, k: PowerKind): number {
+  return k === 'shield' ? (s.shield ? 1 : 0) : s[k];
+}
+
+function prng(s: SimState): number {
+  s.pseed = (s.pseed + 0x6d2b79f5) | 0;
+  let t = s.pseed;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function pickPowerKind(s: SimState): PowerKind {
+  const w = POWER_WEIGHTS[clamp(s.level, 1, POWER_WEIGHTS.length) - 1];
+  let r = prng(s) * w.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < POWER_KINDS.length; i += 1) {
+    r -= w[i];
+    if (r <= 0) return POWER_KINDS[i];
+  }
+  return POWER_KINDS[0];
+}
+
+/** Starts a power-up (public for tests and the UI). */
+export function activatePower(s: SimState, k: PowerKind): void {
+  if (k === 'shield') s.shield = true;
+  else s[k] = POWER_DURATION[k];
+  s.lastPower = k;
+  s.powersTaken += 1;
 }
 
 function rng(s: SimState): number {
@@ -176,6 +244,14 @@ export function createSim(level: number, seed = 1234): SimState {
     objs: [],
     done: false,
     noise: 0,
+    pseed: seed * 31 + 7,
+    powerLeft: 55,
+    pll: 0,
+    os2: 0,
+    magnet: 0,
+    shield: false,
+    lastPower: null,
+    powersTaken: 0,
   };
 }
 
@@ -194,9 +270,25 @@ function spawnSlot(s: SimState, def: LevelDef, d: number): void {
     const fs = clamp(s.chainF + side * (0.22 + rng(s) * 0.12), 0.16, 0.84);
     s.objs.push({ id: s.nextId++, kind: 'spike', d: d + SPAWN_GAP * 0.5, f: fs, taken: false });
   }
+  if (s.powerLeft <= 0 && prng(s) < def.powerRate * 2.2) {
+    // a power-up floats between two orbs, away from the chain
+    const fp = clamp(s.chainF + (prng(s) < 0.5 ? -1 : 1) * (0.2 + prng(s) * 0.1), 0.24, 0.76);
+    s.objs.push({ id: s.nextId++, kind: 'power', d: d + SPAWN_GAP * 0.5, f: fp, taken: false, power: pickPowerKind(s) });
+    s.powerLeft = POWER_MIN_GAP;
+  }
 }
 
 function wipeout(s: SimState, ev: SimEvent[], kind: 'wipeout-lip' | 'wipeout-flat'): void {
+  if (s.shield) {
+    // the clock shield eats the wipeout: back to the pocket, no penalty
+    s.shield = false;
+    s.f = 0.5;
+    s.fTarget = 0.5;
+    s.edgeTimer = 0;
+    s.invuln = 1.2;
+    ev.push('shield');
+    return;
+  }
   s.wipeouts += 1;
   s.penalty += WIPEOUT_PENALTY;
   s.f = 0.5;
@@ -219,6 +311,9 @@ export function stepSim(s: SimState, input: SimInput, dt: number): SimEvent[] {
   s.t += dt;
   s.w = waveSpeedAt(def, s.t);
   s.invuln = Math.max(0, s.invuln - dt);
+  s.pll = Math.max(0, s.pll - dt);
+  s.os2 = Math.max(0, s.os2 - dt);
+  s.magnet = Math.max(0, s.magnet - dt);
 
   // speed: crouch accelerates, stand slows (first order lag)
   const vTarget = input.hold ? V_MAX : V_MIN;
@@ -227,16 +322,18 @@ export function stepSim(s: SimState, input: SimInput, dt: number): SimEvent[] {
 
   // fill level: steer + push of the rate mismatch (+ jitter noise)
   s.noise += (((rng(s) - 0.5) * 2 - s.noise) * Math.min(1, dt * 6));
-  const push = ((s.w - s.v) / s.w) * DRIFT_GAIN * dt;
+  const calm = inPocket(s) ? POCKET_CALM : 1; // the green pocket damps the push and the noise
+  const push = ((s.w - s.v) / s.w) * DRIFT_GAIN * dt * calm;
   s.fTarget = clamp(s.fTarget + input.steer + push, 0, 1);
   s.f += (s.fTarget - s.f) * Math.min(1, dt * 7);
-  s.f = clamp(s.f + s.noise * def.jitter * 0.55 * dt, 0, 1);
+  s.f = clamp(s.f + s.noise * def.jitter * 0.55 * dt * calm, 0, 1);
 
   // world scroll and spawner
   const dist = s.v * SPEED_UNIT * dt;
   s.scroll += dist;
   for (const o of s.objs) o.d -= dist;
   s.spawnLeft -= dist;
+  s.powerLeft -= dist;
   while (s.spawnLeft <= 0) {
     spawnSlot(s, def, SPAWN_AHEAD + s.spawnLeft);
     s.spawnLeft += SPAWN_GAP;
@@ -261,14 +358,31 @@ export function stepSim(s: SimState, input: SimInput, dt: number): SimEvent[] {
 
   // pickups
   const magnet = s.lockActive ? 0.05 : 0;
+  if (s.magnet > 0) {
+    // FIFO magnet: orbs ahead slide toward the surfer's level
+    for (const o of s.objs) {
+      if (o.kind === 'orb' && !o.taken && o.d > 0 && o.d < MAGNET_RANGE) {
+        o.f += (s.f - o.f) * Math.min(1, dt * (2 + (MAGNET_RANGE - o.d) * 0.5));
+      }
+    }
+  }
   for (const o of s.objs) {
     if (o.taken || o.d > 1.1 || o.d < -1.1) continue;
     const df = Math.abs(o.f - s.f);
-    if (o.kind === 'orb' && df < ORB_HIT_F + magnet) {
+    if (o.kind === 'orb' && df < ORB_HIT_F + magnet + (s.magnet > 0 ? 0.04 : 0)) {
       o.taken = true;
       s.orbsCaught += 1;
-      s.score += s.lockActive ? 2 : 1;
+      s.score += (s.lockActive ? 2 : 1) * (s.os2 > 0 ? 2 : 1);
       ev.push('orb');
+    } else if (o.kind === 'power' && o.power && df < POWER_HIT_F) {
+      o.taken = true;
+      activatePower(s, o.power);
+      ev.push('power');
+    } else if (o.kind === 'spike' && df < SPIKE_HIT_F && s.invuln <= 0 && s.shield) {
+      o.taken = true;
+      s.shield = false;
+      s.invuln = 0.8;
+      ev.push('shield');
     } else if (o.kind === 'spike' && df < SPIKE_HIT_F && s.invuln <= 0) {
       o.taken = true;
       s.hits += 1;

@@ -2,12 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ChevronRight, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
+import { ChiptuneSynth } from '../../utils/chiptune';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { AdaptiveQualityMonitor } from '../../utils/adaptiveQuality';
 import { safeGetJson, safeSetJson } from '../../utils/storage';
 import {
   LEVELS,
   LOCK_HOLD_SEC,
+  POCKET,
+  POWER_DURATION,
+  pocketRange,
   SPEED_UNIT,
   clamp,
   createSim,
@@ -18,7 +22,7 @@ import {
   stepSim,
   totalTime,
 } from './asrcSurferLogic';
-import type { BestRecord, SimEvent, SimState } from './asrcSurferLogic';
+import type { BestRecord, PowerKind, SimEvent, SimState } from './asrcSurferLogic';
 import type { SceneHandle } from './asrc/scene';
 
 /*
@@ -48,10 +52,23 @@ interface LevelModal {
 interface Hud {
   score: number;
   time: number;
+  pll: number; // remaining seconds (shield: 1 when armed), rounded to 0.1
+  os2: number;
+  magnet: number;
+  shield: number;
 }
+
+const POWER_UI: Record<PowerKind, { label: string; toast: string; sub: string; color: string }> = {
+  pll: { label: 'PLL', toast: 'PLL BOOST', sub: 'tasca larga', color: '#FFC83A' },
+  shield: { label: 'SHD', toast: 'CLOCK SHIELD', sub: 'para un colpo', color: '#38E8FF' },
+  os2: { label: 'OS×2', toast: 'OVERSAMPLE ×2', sub: 'SYNC doppi', color: '#B37BFF' },
+  magnet: { label: 'MAG', toast: 'FIFO MAGNET', sub: 'attira i SYNC', color: '#34F5A0' },
+};
+const POWER_ORDER: readonly PowerKind[] = ['pll', 'shield', 'os2', 'magnet'];
 
 const TOAST_BY_EVENT: Partial<Record<SimEvent, { text: string; sub: string; color: string }>> = {
   lock: { text: 'RATIO LOCKED', sub: 'tubo! SYNC doppi', color: '#6EE7B7' },
+  shield: { text: 'SHIELD!', sub: 'colpo parato', color: '#7DF3FF' },
   spike: { text: 'JITTER!', sub: '+1 s', color: '#FCA5A5' },
   'wipeout-lip': { text: 'OVERRUN', sub: "l'onda si chiude · +3 s", color: '#FCA5A5' },
   'wipeout-flat': { text: 'UNDERRUN', sub: "l'onda muore · +3 s", color: '#FCA5A5' },
@@ -67,7 +84,7 @@ export function AsrcSurferGame() {
   const [level, setLevel] = useState(1);
   const [phase, setPhase] = useState<Phase>('intro');
   const [paused, setPaused] = useState(false);
-  const [hud, setHud] = useState<Hud>({ score: 0, time: 0 });
+  const [hud, setHud] = useState<Hud>({ score: 0, time: 0, pll: 0, os2: 0, magnet: 0, shield: 0 });
   const [modal, setModal] = useState<LevelModal | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string; sub: string; color: string } | null>(null);
   const [flash, setFlash] = useState(0);
@@ -90,6 +107,7 @@ export function AsrcSurferGame() {
   const prevPad = useRef({ pause: false, a: false });
   const toastId = useRef(0);
   const toastTimer = useRef<number | undefined>(undefined);
+  const synthRef = useRef<ChiptuneSynth | null>(null);
 
   const bufMarkRef = useRef<HTMLDivElement | null>(null);
   const ratioMarkRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +139,7 @@ export function AsrcSurferGame() {
     setLevel(lv);
     setModal(null);
     setToast(null);
-    setHud({ score: 0, time: 0 });
+    setHud({ score: 0, time: 0, pll: 0, os2: 0, magnet: 0, shield: 0 });
     setPaused(false);
     setPhase('intro');
   }, []);
@@ -200,18 +218,37 @@ export function AsrcSurferGame() {
     };
 
     const handleEvents = (evs: SimEvent[], s: SimState) => {
+      const sfx = synthRef.current; // SFX only: the per-game music is a separate system; ChiptuneSynth honors the global mute
       for (const ev of evs) {
-        if (ev === 'orb') handle?.event('orb', s.f, 0);
-        else if (ev === 'spike') {
+        if (ev === 'orb') {
+          handle?.event('orb', s.f, 0);
+          sfx?.playPoint();
+        } else if (ev === 'power') {
+          handle?.event('power', s.f, 0);
+          sfx?.playPowerup();
+          const k = s.lastPower;
+          if (k) showToast(POWER_UI[k].toast, POWER_UI[k].sub, POWER_UI[k].color);
+        } else if (ev === 'shield') {
+          handle?.event('shield', s.f, 0);
+          sfx?.playBlip(true);
+        } else if (ev === 'spike') {
           handle?.event('spike', s.f, 0);
+          sfx?.playHit();
         } else if (ev === 'wipeout-lip' || ev === 'wipeout-flat') {
           wipeTimer.current = 1.1;
+          sfx?.playFail();
           handle?.event('wipeout', s.f, 0);
           setFlash((n) => n + 1);
-        } else if (ev === 'lock') handle?.event('lock', s.f, 0);
+        } else if (ev === 'lock') {
+          handle?.event('lock', s.f, 0);
+          sfx?.playLevelUp();
+        }
         const t = TOAST_BY_EVENT[ev];
         if (t) showToast(t.text, t.sub, t.color);
-        if (ev === 'done') finishLevel(s);
+        if (ev === 'done') {
+          finishLevel(s);
+          sfx?.playWin();
+        }
       }
     };
 
@@ -278,6 +315,12 @@ export function AsrcSurferGame() {
         objs: playing || phaseRef.current === 'done' ? s.objs : [],
         tumble: wipeTimer.current > 0 ? wipeTimer.current / 1.1 : 0,
         steerVel: lastSteerVel * 3,
+        pll: s.pll > 0 ? Math.min(1, s.pll / POWER_DURATION.pll) : 0,
+        os2: s.os2 > 0 ? Math.min(1, s.os2 / POWER_DURATION.os2) : 0,
+        magnet: s.magnet > 0 ? Math.min(1, s.magnet / POWER_DURATION.magnet) : 0,
+        shield: s.shield,
+        pocketLo: pocketRange(s)[0],
+        pocketHi: pocketRange(s)[1],
       });
 
       // DOM gauges (no React re-render)
@@ -306,7 +349,9 @@ export function AsrcSurferGame() {
         if (phaseRef.current === 'play') {
           setHud((h) => {
             const time = Math.round(totalTime(s) * 10) / 10;
-            return h.score === s.score && h.time === time ? h : { score: s.score, time };
+            const r1 = (n: number) => Math.round(n * 10) / 10;
+            const n = { score: s.score, time, pll: r1(s.pll), os2: r1(s.os2), magnet: r1(s.magnet), shield: s.shield ? 1 : 0 };
+            return h.score === n.score && h.time === n.time && h.pll === n.pll && h.os2 === n.os2 && h.magnet === n.magnet && h.shield === n.shield ? h : n;
           });
         }
       }
@@ -341,6 +386,16 @@ export function AsrcSurferGame() {
   }, [finishLevel, showToast, startPlay]);
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+
+  // sound effects only (global mute is handled inside ChiptuneSynth)
+  useEffect(() => {
+    const synth = new ChiptuneSynth();
+    synthRef.current = synth;
+    return () => {
+      synth.dispose();
+      synthRef.current = null;
+    };
+  }, []);
 
   const handleRetry = useCallback(() => prepareLevel(levelRef.current), [prepareLevel]);
   const handleNext = useCallback(() => {
@@ -377,6 +432,9 @@ export function AsrcSurferGame() {
     </div>
   );
 
+  const pocketNow = hud.pll > 0 ? [0.3, 0.7] : POCKET;
+  const gLo = Math.round((1 - pocketNow[1]) * 100);
+  const gHi = Math.round((1 - pocketNow[0]) * 100);
   const stageStars = modal?.stars ?? 0;
   const tierTimes = modal ? LEVELS[modal.completedLevel - 1].stars : null;
   const mono10: CSSProperties = { fontSize: '0.66rem', fontWeight: 800, letterSpacing: '0.06em' };
@@ -465,10 +523,33 @@ export function AsrcSurferGame() {
           />
         </div>
 
+        {/* active power-ups: chip with remaining time */}
+        <div aria-hidden style={{ position: 'absolute', left: 6, top: 6, display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none' }}>
+          {POWER_ORDER.map((k) => {
+            const left = hud[k];
+            if (left <= 0) return null;
+            const ui = POWER_UI[k];
+            const total = k === 'shield' ? 1 : POWER_DURATION[k];
+            return (
+              <div
+                key={k}
+                data-testid={`power-chip-${k}`}
+                className="mono"
+                style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 5, height: 24, padding: '0 8px 0 6px', borderRadius: 12, overflow: 'hidden', fontSize: '0.66rem', fontWeight: 900, color: '#fff', background: 'rgba(5, 10, 20, 0.72)', border: `1.5px solid ${ui.color}`, boxShadow: `0 0 10px ${ui.color}66`, opacity: left < 1.5 && k !== 'shield' ? 0.65 : 1 }}
+              >
+                <span style={{ width: 9, height: 9, borderRadius: '50%', background: ui.color, boxShadow: `0 0 6px ${ui.color}` }} />
+                <span style={{ color: ui.color, letterSpacing: '0.05em' }}>{ui.label}</span>
+                {k !== 'shield' && <span>{left.toFixed(1)}s</span>}
+                <span style={{ position: 'absolute', left: 0, bottom: 0, height: 2.5, width: `${Math.min(1, left / total) * 100}%`, background: ui.color }} />
+              </div>
+            );
+          })}
+        </div>
+
         {/* buffer gauge: lip (overrun) on top, flats (underrun) below, pocket in the middle */}
         <div aria-hidden style={{ position: 'absolute', right: 7, top: '16%', bottom: '24%', width: 26, pointerEvents: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 3 }}>
           <span style={{ ...mono10, color: '#FCA5A5' }}>OVR</span>
-          <div style={{ position: 'relative', flex: 1, width: 9, borderRadius: 5, background: 'linear-gradient(180deg, rgba(255,70,70,0.9) 0%, rgba(255,70,70,0.9) 9%, rgba(212,175,55,0.35) 9%, rgba(212,175,55,0.35) 40%, rgba(52,211,153,0.9) 40%, rgba(52,211,153,0.9) 60%, rgba(212,175,55,0.35) 60%, rgba(212,175,55,0.35) 91%, rgba(255,70,70,0.9) 91%)', border: '1px solid rgba(226,232,240,0.55)', boxShadow: '0 0 8px rgba(0,0,0,0.6)' }}>
+          <div style={{ position: 'relative', flex: 1, width: 9, borderRadius: 5, background: `linear-gradient(180deg, rgba(255,70,70,0.9) 0%, rgba(255,70,70,0.9) 9%, rgba(212,175,55,0.35) 9%, rgba(212,175,55,0.35) ${gLo}%, rgba(52,211,153,0.9) ${gLo}%, rgba(52,211,153,0.9) ${gHi}%, rgba(212,175,55,0.35) ${gHi}%, rgba(212,175,55,0.35) 91%, rgba(255,70,70,0.9) 91%)`, border: '1px solid rgba(226,232,240,0.55)', boxShadow: '0 0 8px rgba(0,0,0,0.6)' }}>
             <div
               ref={bufMarkRef}
               style={{ position: 'absolute', left: '50%', top: '50%', width: 17, height: 17, marginLeft: -8.5, marginTop: -8.5, borderRadius: '50%', background: 'radial-gradient(circle at 35% 30%, #FFF3C4, #D4AF37 60%, #8A6A12)', boxShadow: '0 0 10px rgba(246,226,156,0.9)' }}

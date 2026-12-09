@@ -12,12 +12,19 @@ import {
   Group,
   HemisphereLight,
   IcosahedronGeometry,
+  LatheGeometry,
   Mesh,
+  MeshBasicMaterial,
+  MeshPhysicalMaterial,
   MeshStandardMaterial,
   OctahedronGeometry,
   PerspectiveCamera,
+  PlaneGeometry,
   Points,
   Quaternion,
+  RepeatWrapping,
+  TorusGeometry,
+  Vector2,
   Scene,
   ShaderMaterial,
   Shape,
@@ -29,7 +36,7 @@ import {
 } from 'three';
 import type { QualityProfile } from '../../../utils/adaptiveQuality';
 import { faceHeight, fToX, X_CREST } from '../asrcSurferLogic';
-import type { SimObj } from '../asrcSurferLogic';
+import type { PowerKind, SimObj } from '../asrcSurferLogic';
 import {
   DOTS_FRAG,
   DOTS_VERT,
@@ -58,9 +65,15 @@ export interface FrameState {
   objs: readonly SimObj[];
   tumble: number; // 0..1 wipeout animation
   steerVel: number; // lateral velocity of the surfer
+  pll: number; // 0..1 remaining fraction of each timed power-up (0 = off)
+  os2: number;
+  magnet: number;
+  shield: boolean;
+  pocketLo: number; // pocket range in f units (widens with PLL BOOST)
+  pocketHi: number;
 }
 
-export type SceneEvent = 'orb' | 'spike' | 'wipeout' | 'lock';
+export type SceneEvent = 'orb' | 'spike' | 'wipeout' | 'lock' | 'power' | 'shield';
 
 export interface SceneHandle {
   render(fr: FrameState): void;
@@ -73,6 +86,9 @@ export interface SceneHandle {
 const MAX_PARTS = 420;
 const ORB_POOL = 14;
 const SPIKE_POOL = 10;
+const POWER_POOL = 2; // per kind
+const POWER_COLORS: Record<PowerKind, number> = { pll: 0xffc83a, shield: 0x38e8ff, os2: 0xb37bff, magnet: 0x34f5a0 };
+const POWER_RGB: Record<PowerKind, string> = { pll: '255,200,58', shield: '56,232,255', os2: '179,123,255', magnet: '52,245,160' };
 
 function rand(a: number, b: number): number {
   return a + Math.random() * (b - a);
@@ -137,6 +153,83 @@ function buildGrid(nx: number, nz: number, x0: number, x1: number, z0: number, z
   return g;
 }
 
+function suitTexture(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  const gr = g.createLinearGradient(0, 0, 0, 128);
+  gr.addColorStop(0, '#1a3a6e');
+  gr.addColorStop(1, '#0f2447');
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 64, 128);
+  // gold chest/back stripes and a collar
+  g.fillStyle = '#D4AF37';
+  g.fillRect(0, 70, 64, 5);
+  g.fillRect(0, 80, 64, 2);
+  g.fillStyle = '#0a1a36';
+  g.fillRect(0, 0, 64, 12);
+  const t = new CanvasTexture(c);
+  t.wrapS = RepeatWrapping;
+  return t;
+}
+
+function waxTexture(): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, 128, 128);
+  for (let i = 0; i < 260; i += 1) {
+    g.fillStyle = `rgba(255,255,255,${0.05 + Math.random() * 0.1})`;
+    g.beginPath();
+    g.arc(Math.random() * 128, Math.random() * 128, 3 + Math.random() * 7, 0, Math.PI * 2);
+    g.fill();
+  }
+  const t = new CanvasTexture(c);
+  return t;
+}
+
+/** Unit-height lathe, thick at +y and slim at -y, rounded ends: thigh, shin, arm. */
+function taperedGeometry(): LatheGeometry {
+  const pts: Vector2[] = [];
+  const N = 12;
+  for (let i = 0; i <= N; i += 1) {
+    const t = i / N;
+    const r = (0.62 + 0.38 * t) * Math.pow(Math.sin(Math.PI * (0.04 + 0.92 * t)), 0.32);
+    pts.push(new Vector2(Math.max(0.001, r), t - 0.5));
+  }
+  return new LatheGeometry(pts, 14);
+}
+
+/** Unit-height torso: hips -> waist -> chest -> shoulders (y from -0.5 hip to +0.5 shoulder). */
+function torsoGeometry(): LatheGeometry {
+  const prof: [number, number][] = [
+    [0.001, -0.5],
+    [0.15, -0.49],
+    [0.19, -0.42],
+    [0.17, -0.2],
+    [0.155, 0.0],
+    [0.18, 0.2],
+    [0.215, 0.36],
+    [0.2, 0.46],
+    [0.13, 0.52],
+    [0.001, 0.54],
+  ];
+  return new LatheGeometry(prof.map(([r, y]) => new Vector2(r, y)), 18);
+}
+
+/** Adds a sunset fresnel rim light to a standard material (the surfer is back-lit by the sun). */
+function addRim(mat: MeshStandardMaterial, strength: number): void {
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float rimF = pow(1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0), 2.4);
+       outgoingLight += vec3(1.0, 0.62, 0.26) * rimF * ${strength.toFixed(2)} * 1.15 + vec3(0.25, 0.7, 0.9) * rimF * rimF * 0.25 * ${strength.toFixed(2)};
+       #include <opaque_fragment>`,
+    );
+  };
+}
+
 function boardGeometry(): ExtrudeGeometry {
   const s = new Shape();
   // outline in (x = width, y = length); nose at +y
@@ -175,6 +268,7 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
     uSurf: { value: new Vector3() },
     uLock: { value: 0 },
     uWake: { value: 1 },
+    uPocket: { value: new Vector3(0, 0, 0) },
     uPx: { value: 1 },
   };
 
@@ -215,54 +309,94 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
   scene.add(dots);
 
   // lights for the standard materials
-  scene.add(new HemisphereLight(0xffb070, 0x0a1a33, 0.9));
+  scene.add(new HemisphereLight(0xffc890, 0x16345a, 1.15));
   const sun = new DirectionalLight(0xffc880, 2.2);
   sun.position.set(2, 3, 30);
   scene.add(sun);
-  const fill = new DirectionalLight(0x6fb9ff, 0.7);
+  const fill = new DirectionalLight(0xffe2c4, 1.6);
   fill.position.set(-3, 5, -10);
   scene.add(fill);
 
   // surfer
   const surfer = new Group();
+  surfer.scale.setScalar(1.18); // a bit larger so the pose reads on a phone
   scene.add(surfer);
   const tilt = new Group();
   surfer.add(tilt);
-  const wet = new MeshStandardMaterial({ color: 0x0b1a33, roughness: 0.42, metalness: 0.15, emissive: 0x081226 });
-  const boardMat = new MeshStandardMaterial({ color: 0xe8dcae, roughness: 0.25, metalness: 0.25, emissive: 0x1a1608 });
-  const board = new Mesh(boardGeometry(), boardMat);
+  const wet = new MeshStandardMaterial({ color: 0x102a52, roughness: 0.45, metalness: 0.05, emissive: 0x050e20 });
+  const wetDark = new MeshStandardMaterial({ color: 0x0b1a36, roughness: 0.5, metalness: 0.05, emissive: 0x060f22 });
+  const skin = new MeshStandardMaterial({ color: 0xd69a74, roughness: 0.65, metalness: 0, emissive: 0x2a140a });
+  const hairMat = new MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.55, metalness: 0.1, emissive: 0x120a05 });
+  const suitTex = suitTexture();
+  const torsoMat = new MeshStandardMaterial({ map: suitTex, color: 0x9aa6c0, roughness: 0.45, metalness: 0.05, emissive: 0x050c1c });
+  for (const m of [wet, wetDark, torsoMat, skin, hairMat]) addRim(m, m === skin ? 0.55 : 1.0);
+
+  // board: two-tone (deck + dark underside gives the rail), glossy, wax, fins, BdSound decal
+  const boardMat = new MeshPhysicalMaterial({ color: 0xf1e6bd, roughness: 0.28, metalness: 0.05, clearcoat: 1, clearcoatRoughness: 0.12, emissive: 0x1a1608 });
+  addRim(boardMat, 0.8);
+  const underMat = new MeshStandardMaterial({ color: 0x0f2a52, roughness: 0.3, metalness: 0.1, emissive: 0x08162c });
+  const bgeo = boardGeometry();
+  const board = new Mesh(bgeo, boardMat);
   board.scale.set(1, 1, 1.15);
   tilt.add(board);
-  const stripe = new Mesh(new CylinderGeometry(0.012, 0.012, 2.35, 6), new MeshStandardMaterial({ color: 0xd4af37, emissive: 0x6b5410, roughness: 0.3, metalness: 0.7 }));
+  const under = new Mesh(bgeo, underMat);
+  under.scale.set(1.02, 0.55, 1.14);
+  under.position.y = -0.045;
+  tilt.add(under);
+  const stripe = new Mesh(new CylinderGeometry(0.012, 0.012, 2.3, 6), new MeshStandardMaterial({ color: 0xd4af37, emissive: 0x6b5410, roughness: 0.3, metalness: 0.7 }));
   stripe.rotation.x = Math.PI / 2;
-  stripe.position.set(0, 0.1, 0.03);
+  stripe.position.set(0, 0.085, 0.0);
   tilt.add(stripe);
+  const waxTex = waxTexture();
+  const wax = new Mesh(new PlaneGeometry(0.4, 1.0), new MeshStandardMaterial({ map: waxTex, transparent: true, roughness: 0.95, metalness: 0, emissive: 0x201c10 }));
+  wax.rotation.x = -Math.PI / 2;
+  wax.position.set(0, 0.088, 0.05);
+  tilt.add(wax);
   const markTex = markTexture();
-  const mark = new Mesh(new SphereGeometry(0.16, 20, 8, 0, Math.PI * 2, 0, 0.5), new MeshStandardMaterial({ map: markTex, roughness: 0.4, emissive: 0x222222 }));
-  mark.scale.set(1, 0.18, 1);
-  mark.position.set(0, 0.11, -0.78);
+  const mark = new Mesh(new PlaneGeometry(0.46, 0.46), new MeshStandardMaterial({ map: markTex, transparent: true, roughness: 0.35, emissive: 0x333333 }));
+  mark.rotation.x = -Math.PI / 2;
+  mark.rotation.z = Math.PI;
+  mark.position.set(0, 0.092, -0.74);
   tilt.add(mark);
+  const finShape = new Shape();
+  finShape.moveTo(0, 0);
+  finShape.quadraticCurveTo(0.02, -0.2, 0.16, -0.26);
+  finShape.lineTo(0.16, 0);
+  finShape.lineTo(0, 0);
+  const finGeo = new ExtrudeGeometry(finShape, { depth: 0.014, bevelEnabled: false });
+  const finMat = new MeshStandardMaterial({ color: 0x0f2a52, roughness: 0.3, metalness: 0.2 });
+  const fins: Mesh[] = [];
+  for (const [fx, fz, ry] of [[0, -0.92, 0], [0.16, -0.72, -0.1], [-0.16, -0.72, 0.1]] as const) {
+    const m = new Mesh(finGeo, finMat);
+    m.rotation.y = -Math.PI / 2 + ry;
+    m.position.set(fx, -0.02, fz + 0.07);
+    m.scale.set(1, 1, 1);
+    tilt.add(m);
+    fins.push(m);
+  }
 
   const rider = new Group();
   tilt.add(rider);
-  rider.position.set(0, 0.1, 0);
-  const jointGeo = new SphereGeometry(1, 12, 10);
-  const limbGeo = new CylinderGeometry(1, 1, 1, 10);
-  function joint(r: number): Mesh {
-    const m = new Mesh(jointGeo, wet);
+  rider.position.set(0, 0.085, 0);
+  const jointGeo = new SphereGeometry(1, 14, 10);
+  const limbGeo = taperedGeometry();
+  const torsoGeo = torsoGeometry();
+  const up = new Vector3(0, 1, 0);
+  const tmpQ = new Quaternion();
+  const tmpD = new Vector3();
+  function limb(r: number, mat: MeshStandardMaterial = wet): Mesh {
+    const m = new Mesh(limbGeo, mat);
+    m.scale.set(r, 1, r);
+    m.userData.r = r;
+    rider.add(m);
+    return m;
+  }
+  function joint(r: number, mat: MeshStandardMaterial = wet): Mesh {
+    const m = new Mesh(jointGeo, mat);
     m.scale.setScalar(r);
     rider.add(m);
     return m;
   }
-  function limb(r: number): Mesh {
-    const m = new Mesh(limbGeo, wet);
-    m.scale.set(r, 1, r);
-    rider.add(m);
-    return m;
-  }
-  const up = new Vector3(0, 1, 0);
-  const tmpQ = new Quaternion();
-  const tmpD = new Vector3();
   function place(m: Mesh, a: Vector3, b: Vector3): void {
     tmpD.subVectors(b, a);
     const len = tmpD.length();
@@ -270,43 +404,119 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
     m.scale.y = len;
     m.quaternion.copy(tmpQ.setFromUnitVectors(up, tmpD.normalize()));
   }
-  const thighF = limb(0.095), shinF = limb(0.075), thighB = limb(0.095), shinB = limb(0.075);
-  const kneeF = joint(0.1), kneeB = joint(0.1), hipJ = joint(0.17), shoulderJ = joint(0.17), headJ = joint(0.125);
-  const torso = limb(0.17), armL = limb(0.06), armR = limb(0.06), neck = limb(0.06);
-  const handL = joint(0.06), handR = joint(0.06);
-  const hair = new Mesh(jointGeo, new MeshStandardMaterial({ color: 0x1a120c, roughness: 0.8 }));
-  hair.scale.set(0.13, 0.1, 0.13);
+  // legs
+  const thighF = limb(0.105), shinF = limb(0.078), thighB = limb(0.105), shinB = limb(0.078);
+  const kneeF = joint(0.085), kneeB = joint(0.085), hipJ = joint(0.17, wetDark);
+  const footFm = joint(1, skin), footBm = joint(1, skin);
+  footFm.scale.set(0.15, 0.04, 0.07);
+  footBm.scale.set(0.15, 0.04, 0.07);
+  // torso (lathe, wider chest) + neck + head
+  const torso = new Mesh(torsoGeo, torsoMat);
+  rider.add(torso);
+  const neck = limb(0.055, skin);
+  const headJ = joint(1, skin);
+  headJ.scale.set(0.105, 0.125, 0.115);
+  const hair = new Mesh(new SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
+  hair.scale.set(0.118, 0.135, 0.126);
   rider.add(hair);
-  const footF = new Vector3(0.0, 0.0, 0.5);
-  const footB = new Vector3(0.0, 0.0, -0.45);
-  const v3a = new Vector3(), v3b = new Vector3(), v3c = new Vector3(), v3d = new Vector3(), v3e = new Vector3();
-  function pose(crouch: number, lean: number, wob: number): void {
-    const hipY = 1.0 - 0.34 * crouch;
-    const hip = v3a.set(0.05, hipY, 0.02 - 0.05 * crouch);
-    const kF = v3b.set(0.12 + 0.12 * crouch, 0.5 - 0.1 * crouch, 0.33 + 0.1 * crouch);
-    const kB = v3c.set(0.1 + 0.1 * crouch, 0.5 - 0.1 * crouch, -0.2 - 0.06 * crouch);
-    place(thighF, hip, kF);
-    place(shinF, kF, footF);
-    place(thighB, hip, kB);
-    place(shinB, kB, footB);
+  const hairTail = joint(0.06, hairMat);
+  hairTail.scale.set(0.05, 0.06, 0.08);
+  // shoulders, arms (upper arm + forearm), hands
+  const shA = joint(0.085), shB = joint(0.085);
+  const upA = limb(0.062), foreA = limb(0.05), upB = limb(0.062), foreB = limb(0.05);
+  const elA = joint(0.054), elB = joint(0.054);
+  const handA = joint(0.055, skin), handB = joint(0.055, skin);
+  const V = Array.from({ length: 10 }, () => new Vector3());
+  const AX = new Vector3(0.8, 0, 0.6); // shoulder axis: chest turned toward the wave face
+  const FWD = new Vector3(-0.6, 0, 0.8); // chest direction
+  const ankleF = new Vector3(), ankleB = new Vector3();
+  function pose(cr: number, lean: number, wob: number, t: number): void {
+    const [hip, kF, kB, sh, hd, sA, sB, hA, hB, tmp] = V;
+    const breathe = Math.sin(t * 2.2) * 0.008;
+    hip.set(0.0, 0.88 - 0.36 * cr + breathe, 0.0 - 0.04 * cr);
+    ankleF.set(0.0, 0.05, 0.5);
+    ankleB.set(0.0, 0.05, -0.42);
+    kF.set(-0.1 - 0.2 * cr, 0.5 - 0.1 * cr, 0.38 + 0.1 * cr);
+    kB.set(-0.05 - 0.14 * cr, 0.5 - 0.12 * cr, -0.18 - 0.02 * cr);
+    const hipF = tmp.set(hip.x, hip.y, hip.z + 0.12);
+    place(thighF, hipF, kF);
+    place(shinF, kF, ankleF);
+    place(thighB, hip.clone().setZ(hip.z - 0.12), kB);
+    place(shinB, kB, ankleB);
     kneeF.position.copy(kF);
     kneeB.position.copy(kB);
     hipJ.position.copy(hip);
-    const sh = v3d.set(0.0, hipY + 0.62 - 0.2 * crouch, 0.1 + 0.16 * crouch + lean * 0.1);
+    hipJ.scale.set(0.2, 0.15, 0.17);
+    footFm.position.set(-0.05, 0.07, 0.5);
+    footBm.position.set(-0.05, 0.07, -0.42);
+    // torso: leans into the carve, pitches forward when crouching
+    const pitch = 0.1 + 0.3 * cr;
+    sh.set(-0.04 - 0.06 * cr + lean * 0.12, hip.y + 0.58 - 0.16 * cr, hip.z + 0.03 + pitch * 0.55);
     place(torso, hip, sh);
-    shoulderJ.position.copy(sh);
-    const hd = v3e.set(0.0, sh.y + 0.27, sh.z + 0.06 + 0.06 * crouch);
-    place(neck, sh, hd);
+    torso.scale.set(1.18, torso.scale.y, 0.82);
+    torso.rotateY(-0.6435);
+    hd.set(sh.x + FWD.x * 0.04, sh.y + 0.27, sh.z + FWD.z * 0.06 + 0.04 * cr);
+    neck.scale.set(0.055, sh.distanceTo(hd), 0.055);
+    place(neck, sh.clone().setY(sh.y + 0.02), hd);
     headJ.position.copy(hd);
-    hair.position.set(hd.x, hd.y + 0.04, hd.z - 0.03);
-    // arms spread for balance, moving with the carve
-    const aL = new Vector3(-0.62, sh.y - 0.12 + wob * 0.18, sh.z + 0.05);
-    const aR = new Vector3(0.62, sh.y - 0.12 - wob * 0.18, sh.z + 0.05);
-    place(armL, sh, aL);
-    place(armR, sh, aR);
-    handL.position.copy(aL);
-    handR.position.copy(aR);
+    hair.position.set(hd.x, hd.y + 0.012, hd.z - 0.012);
+    hairTail.position.set(hd.x - FWD.x * 0.12, hd.y - 0.01, hd.z - FWD.z * 0.12);
+    sA.copy(sh).addScaledVector(AX, 0.22).setY(sh.y - 0.02);
+    sB.copy(sh).addScaledVector(AX, -0.22).setY(sh.y - 0.02);
+    shA.position.copy(sA);
+    shB.position.copy(sB);
+    // arms: balance spread, wobbling with the carve, pumping forward-down on crouch
+    const spread = 0.62 - 0.22 * cr;
+    hA.copy(sA).addScaledVector(AX, spread).setY(sA.y - 0.2 + 0.12 * cr + wob * 0.2 + lean * 0.3);
+    hB.copy(sB).addScaledVector(AX, -spread).setY(sB.y - 0.2 + 0.12 * cr - wob * 0.2 - lean * 0.3);
+    hA.z += 0.06 + 0.16 * cr;
+    hB.z += 0.06 + 0.16 * cr;
+    const eA = tmp.copy(sA).lerp(hA, 0.5);
+    eA.y -= 0.07;
+    eA.z += 0.05;
+    place(upA, sA, eA);
+    place(foreA, eA, hA);
+    elA.position.copy(eA);
+    handA.position.copy(hA);
+    const eB = tmp.copy(sB).lerp(hB, 0.5);
+    eB.y -= 0.07;
+    eB.z += 0.05;
+    place(upB, sB, eB);
+    place(foreB, eB, hB);
+    elB.position.copy(eB);
+    handB.position.copy(hB);
   }
+  void fins;
+
+  // power-up auras around the surfer
+  const auraGlow = glowTexture('255,255,255');
+  function auraRing(color: number, r: number, tube: number): Mesh {
+    const m = new Mesh(new TorusGeometry(r, tube, 8, 48), new MeshBasicMaterial({ color, transparent: true, opacity: 0.8, blending: AdditiveBlending, depthWrite: false }));
+    m.visible = false;
+    surfer.add(m);
+    return m;
+  }
+  const shieldMat = new MeshBasicMaterial({ color: 0x38e8ff, transparent: true, opacity: 0.16, blending: AdditiveBlending, depthWrite: false, side: DoubleSide });
+  const shieldBubble = new Mesh(new SphereGeometry(1, 28, 18), shieldMat);
+  shieldBubble.scale.set(1.25, 1.35, 1.9);
+  shieldBubble.position.y = 0.95;
+  shieldBubble.visible = false;
+  surfer.add(shieldBubble);
+  const shieldRing = auraRing(0x7df3ff, 1.1, 0.025);
+  shieldRing.rotation.x = Math.PI / 2;
+  const pllRing = auraRing(0xffd24a, 1.0, 0.04);
+  pllRing.rotation.x = Math.PI / 2;
+  const pllGlow = new Sprite(new SpriteMaterial({ map: auraGlow, color: 0xffc83a, blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.55 }));
+  pllGlow.scale.setScalar(4.2);
+  pllGlow.position.y = 1.0;
+  pllGlow.visible = false;
+  surfer.add(pllGlow);
+  const osRing = auraRing(0xb37bff, 0.9, 0.03);
+  const osRing2 = auraRing(0xd8b8ff, 0.7, 0.02);
+  const magRing = auraRing(0x34f5a0, 1.0, 0.035);
+  magRing.rotation.x = Math.PI / 2;
+  const magRing2 = auraRing(0x34f5a0, 1.0, 0.025);
+  magRing2.rotation.x = Math.PI / 2;
 
   // orbs and spikes
   const orbGlowTex = glowTexture('255,205,90');
@@ -342,6 +552,48 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
     g.visible = false;
     scene.add(g);
     spikes.push(g);
+  }
+
+  // power-up pickups: one pool per kind, each a distinct glowing shape
+  interface PowerItem { kind: PowerKind; g: Group; core: Group; glow: Sprite }
+  const powerItems: PowerItem[] = [];
+  const powerTex: Record<PowerKind, CanvasTexture> = {
+    pll: glowTexture(POWER_RGB.pll),
+    shield: glowTexture(POWER_RGB.shield),
+    os2: glowTexture(POWER_RGB.os2),
+    magnet: glowTexture(POWER_RGB.magnet),
+  };
+  for (const kind of ['pll', 'shield', 'os2', 'magnet'] as const) {
+    for (let i = 0; i < POWER_POOL; i += 1) {
+      const col = POWER_COLORS[kind];
+      const m = new MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.9, roughness: 0.25, metalness: 0.6 });
+      const core = new Group();
+      if (kind === 'pll') {
+        const d = new Mesh(new OctahedronGeometry(0.5, 0), m);
+        d.scale.set(0.85, 1.25, 0.85);
+        core.add(d);
+      } else if (kind === 'shield') {
+        core.add(new Mesh(new IcosahedronGeometry(0.46, 0), new MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6, roughness: 0.1, metalness: 0.2, transparent: true, opacity: 0.7, flatShading: true })));
+        core.add(new Mesh(new TorusGeometry(0.66, 0.045, 8, 32), m));
+      } else if (kind === 'os2') {
+        core.add(new Mesh(new TorusGeometry(0.42, 0.075, 10, 32), m));
+        const t2 = new Mesh(new TorusGeometry(0.42, 0.075, 10, 32), m);
+        t2.rotation.y = Math.PI / 2;
+        core.add(t2);
+      } else {
+        const hs = new Mesh(new TorusGeometry(0.4, 0.12, 10, 24, Math.PI * 1.5), m);
+        hs.rotation.z = Math.PI * 0.25 + Math.PI / 2;
+        core.add(hs);
+      }
+      const g = new Group();
+      g.add(core);
+      const glow = new Sprite(new SpriteMaterial({ map: powerTex[kind], blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.95 }));
+      glow.scale.setScalar(3.4);
+      g.add(glow);
+      g.visible = false;
+      scene.add(g);
+      powerItems.push({ kind, g, core, glow });
+    }
   }
 
   // particles
@@ -398,6 +650,7 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
   let shakeBoost = 0;
   let lipAcc = 0;
   let wakeAcc = 0;
+  let sprayAcc = 0;
   let lastSteer = 0;
   let camRoll = 0;
   let fovNow = 70;
@@ -408,7 +661,7 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
     U.uChop.value = fr.jitter;
     U.uTime.value = fr.time;
     U.uScroll.value = fr.scroll;
-    U.uCurl.value = 0.62 + fr.lock * 0.8 + fr.lockProgress * 0.1;
+    U.uCurl.value = 0.62 + fr.lock * 1.25 + fr.lockProgress * 0.12;
     U.uLock.value = fr.lock;
     U.uOct.value = oct.v;
     U.uWake.value = fr.tumble > 0 ? 0.5 : 1;
@@ -429,15 +682,64 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
     surfer.userData.px = sx;
     lastSteer += (Math.max(-6, Math.min(6, lateral)) - lastSteer) * Math.min(1, dt * 6);
     surfer.position.set(sx, sy + 0.0 - fr.tumble * 0.9, 0);
-    tilt.rotation.z = Math.atan(slope) * 0.9 - lastSteer * 0.04 + fr.tumble * 5.5;
-    tilt.rotation.y = -lastSteer * 0.05 + fr.tumble * 2;
-    tilt.rotation.x = -0.04 - cr * 0.05;
-    pose(cr, lastSteer * 0.05, Math.sin(fr.time * 4) * 0.3 + lastSteer * 0.1);
+    // board banks into the carve (roll), yaws a little, noses down when crouching
+    tilt.rotation.z = Math.atan(slope) * 0.9 - lastSteer * 0.07 + fr.tumble * 5.5;
+    tilt.rotation.y = -lastSteer * 0.06 + fr.tumble * 2;
+    tilt.rotation.x = -0.03 - cr * 0.07;
+    const lean = Math.max(-1, Math.min(1, lastSteer * 0.18));
+    pose(cr, lean, Math.sin(fr.time * 3.1) * 0.25 + lean * 0.9, fr.time);
     surfer.visible = true;
+
+    // auras: only the active power-ups, blinking in their last moments
+    const blink = (frac: number): number => (frac > 0.22 ? 1 : 0.35 + 0.65 * (Math.sin(fr.time * 22) * 0.5 + 0.5));
+    const pulse = Math.sin(fr.time * 5) * 0.5 + 0.5;
+    shieldBubble.visible = fr.shield;
+    shieldRing.visible = fr.shield;
+    if (fr.shield) {
+      shieldMat.opacity = 0.12 + 0.1 * pulse;
+      shieldBubble.rotation.y = fr.time * 0.4;
+      shieldRing.position.y = 0.5 + pulse * 0.9;
+      shieldRing.scale.setScalar(1.0 + 0.1 * pulse);
+    }
+    pllRing.visible = fr.pll > 0;
+    pllGlow.visible = fr.pll > 0;
+    if (fr.pll > 0) {
+      const b = blink(fr.pll);
+      pllRing.position.y = 0.12;
+      pllRing.scale.setScalar(0.9 + 0.25 * pulse);
+      (pllRing.material as MeshBasicMaterial).opacity = 0.85 * b;
+      (pllGlow.material as SpriteMaterial).opacity = (0.32 + 0.25 * pulse) * b;
+    }
+    osRing.visible = fr.os2 > 0;
+    osRing2.visible = fr.os2 > 0;
+    if (fr.os2 > 0) {
+      const b = blink(fr.os2);
+      osRing.position.y = 1.0;
+      osRing2.position.y = 1.0;
+      osRing.rotation.set(fr.time * 1.7, fr.time * 1.1, 0);
+      osRing2.rotation.set(fr.time * -1.3, fr.time * 1.9, 0.6);
+      (osRing.material as MeshBasicMaterial).opacity = 0.8 * b;
+      (osRing2.material as MeshBasicMaterial).opacity = 0.7 * b;
+    }
+    magRing.visible = fr.magnet > 0;
+    magRing2.visible = fr.magnet > 0;
+    if (fr.magnet > 0) {
+      const b = blink(fr.magnet);
+      const ph = (fr.time * 0.9) % 1;
+      magRing.position.y = 0.2;
+      magRing2.position.y = 0.2;
+      magRing.scale.setScalar(2.6 - ph * 1.8);
+      magRing2.scale.setScalar(2.6 - ((ph + 0.5) % 1) * 1.8);
+      (magRing.material as MeshBasicMaterial).opacity = 0.9 * ph * b;
+      (magRing2.material as MeshBasicMaterial).opacity = 0.9 * ((ph + 0.5) % 1) * b;
+    }
+    // pocket glow on the water: wide and bright with PLL BOOST, hidden otherwise
+    U.uPocket.value.set(fToX(fr.pocketHi), fToX(fr.pocketLo), fr.pll > 0 ? blink(fr.pll) : 0);
 
     // objects
     let oi = 0;
     let si = 0;
+    for (const it of powerItems) it.g.visible = false;
     for (const o of fr.objs) {
       if (o.taken) continue;
       const x = fToX(o.f);
@@ -450,6 +752,17 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
         g.rotation.x = fr.time * 1.3;
         const near = Math.max(0, 1 - o.d / 70);
         g.scale.setScalar(0.7 + near * 0.55);
+      } else if (o.kind === 'power' && o.power) {
+        const it = powerItems.find((p) => p.kind === o.power && !p.g.visible);
+        if (it) {
+          it.g.visible = true;
+          it.g.position.set(x, y + 0.25 + Math.sin(fr.time * 2.4 + o.id) * 0.18, o.d);
+          it.core.rotation.y = fr.time * 1.8 + o.id;
+          it.core.rotation.x = Math.sin(fr.time * 1.3 + o.id) * 0.4;
+          const near = Math.max(0, 1 - o.d / 70);
+          it.g.scale.setScalar(0.95 + near * 0.7);
+          it.glow.scale.setScalar(3.2 + Math.sin(fr.time * 6 + o.id) * 0.5);
+        }
       } else if (o.kind === 'spike' && si < SPIKE_POOL) {
         const g = spikes[si++];
         g.visible = true;
@@ -470,6 +783,16 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
       wakeAcc -= 1;
       emit(sx + rand(-0.3, 0.3), sy + 0.15, -0.95, rand(-1.4, 1.4) - lastSteer * 0.3, rand(1.5, 3.4), -fr.v * 5 + rand(-1, 1), rand(0.5, 1.0), rand(0.07, 0.16), 0.9, 0.97, 1, 0.8);
     }
+    // rail spray while carving: from the outside rail, proportional to the lateral speed
+    const carve = Math.min(1, Math.abs(lastSteer) / 3);
+    sprayAcc += dt * carve * (60 + fr.v * 30) * rate;
+    const side = lastSteer > 0 ? 1 : -1;
+    while (sprayAcc >= 1) {
+      sprayAcc -= 1;
+      emit(sx - side * 0.28 + rand(-0.1, 0.1), sy + 0.12, rand(-0.5, 0.7), -side * rand(1.5, 4.2), rand(1.8, 4.4), rand(-1.5, 2) - fr.v * 1.5, rand(0.45, 0.9), rand(0.08, 0.17), 1, 1, 1, 0.85);
+    }
+    // gold shimmer around the board while PLL BOOST is on
+    if (fr.pll > 0 && Math.random() < 0.5 * rate) emit(sx + rand(-0.9, 0.9), sy + 0.1, rand(-0.8, 0.8), 0, rand(0.5, 1.4), -fr.v * 3, 0.7, 0.09, 1, 0.8, 0.25, 0.8);
     lipAcc += dt * (10 + fr.lock * 20 + fr.jitter * 10) * rate;
     while (lipAcc >= 1) {
       lipAcc -= 1;
@@ -528,6 +851,15 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
       for (let i = 0; i < 60 * profile.particleScale + 12; i += 1) {
         emit(curSx + rand(-0.5, 0.5), curSy + 0.3, rand(-0.5, 0.5), rand(-5, 5), rand(2, 8), rand(-4, 4), rand(0.7, 1.5), rand(0.15, 0.34), 0.95, 0.98, 1, 0.9);
       }
+    } else if (kind === 'power') {
+      for (let i = 0; i < 26 * profile.particleScale + 8; i += 1) {
+        emit(x, y + 0.2, d, rand(-3.5, 3.5), rand(0.5, 5), rand(-2, 2) - 3, rand(0.6, 1.2), rand(0.13, 0.28), 1, 0.95, 0.6, 1);
+      }
+    } else if (kind === 'shield') {
+      shakeBoost = 0.7;
+      for (let i = 0; i < 36 * profile.particleScale + 8; i += 1) {
+        emit(curSx + rand(-0.6, 0.6), curSy + rand(0.3, 1.8), rand(-1, 1.5), rand(-5, 5), rand(0.5, 5), rand(-3, 3), rand(0.5, 1.0), rand(0.12, 0.26), 0.3, 0.95, 1, 1);
+      }
     } else {
       shakeBoost = 0.5;
       for (let i = 0; i < 30 * profile.particleScale + 8; i += 1) {
@@ -553,6 +885,10 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
       if (mat && mat.dispose) mat.dispose();
     });
     markTex.dispose();
+    suitTex.dispose();
+    waxTex.dispose();
+    auraGlow.dispose();
+    for (const k of Object.keys(powerTex) as PowerKind[]) powerTex[k].dispose();
     orbGlowTex.dispose();
     spikeGlowTex.dispose();
     renderer.dispose();
