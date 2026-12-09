@@ -1821,6 +1821,257 @@ function drawSpaceEnergySphereScene(
   ctx.restore();
 }
 
+
+/* ============================================================================
+ * Shared premium layers: cached backdrop / overlay / bloom, gold motes, phase wash
+ * ============================================================================ */
+const TARGET_FPS = 30;
+const FRAME_MS = 1000 / TARGET_FPS;
+const MAX_DPR = 2;
+const WARM_THEMES: ReadonlySet<OrbThemeId> = new Set<OrbThemeId>(['morning-boot', 'incremental-peace']);
+
+type Mote = { x: number; y: number; speed: number; size: number; phase: number; drift: number };
+
+function createMotes(): Mote[] {
+  const motes: Mote[] = [];
+  for (let i = 0; i < 26; i += 1) {
+    motes.push({
+      x: ((i * 47 + 9) % 100) / 100,
+      y: ((i * 31 + 5) % 100) / 100,
+      speed: 0.012 + ((i * 7) % 6) * 0.006,
+      size: i % 6 === 0 ? 2.1 : i % 2 === 0 ? 1.3 : 0.85,
+      phase: (i * 1.91) % (Math.PI * 2),
+      drift: 0.008 + ((i * 3) % 5) * 0.004,
+    });
+  }
+  return motes;
+}
+
+type Layers = {
+  key: string;
+  overlay: HTMLCanvasElement;
+  backdrop: HTMLCanvasElement | null;
+  bloomA: HTMLCanvasElement;
+  bloomB: HTMLCanvasElement;
+};
+
+function makeCanvas(w: number, h: number): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+function roundedRectPath(c: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+/** Vignette + depth fades + champagne-gold hairline frame with four screws (static, drawn once). */
+function buildOverlay(w: number, h: number, dpr: number): HTMLCanvasElement {
+  const canvas = makeCanvas(w * dpr, h * dpr);
+  const c = canvas.getContext('2d');
+  if (!c) return canvas;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const minDim = Math.min(w, h);
+
+  const vig = c.createRadialGradient(w / 2, h * 0.47, minDim * 0.28, w / 2, h * 0.47, Math.hypot(w, h) * 0.55);
+  vig.addColorStop(0, 'rgba(5, 9, 18, 0)');
+  vig.addColorStop(0.62, 'rgba(5, 9, 18, 0.34)');
+  vig.addColorStop(1, 'rgba(5, 9, 18, 0.9)');
+  c.fillStyle = vig;
+  c.fillRect(0, 0, w, h);
+
+  const depth = c.createLinearGradient(0, 0, 0, h);
+  depth.addColorStop(0, 'rgba(5, 9, 18, 0.5)');
+  depth.addColorStop(0.2, 'rgba(5, 9, 18, 0)');
+  depth.addColorStop(0.78, 'rgba(5, 9, 18, 0)');
+  depth.addColorStop(1, 'rgba(5, 9, 18, 0.62)');
+  c.fillStyle = depth;
+  c.fillRect(0, 0, w, h);
+
+  const frameGrad = c.createLinearGradient(0, 0, w, h);
+  frameGrad.addColorStop(0, 'rgba(246, 226, 156, 0.62)');
+  frameGrad.addColorStop(0.35, 'rgba(160, 124, 36, 0.22)');
+  frameGrad.addColorStop(0.65, 'rgba(160, 124, 36, 0.2)');
+  frameGrad.addColorStop(1, 'rgba(246, 226, 156, 0.5)');
+  c.strokeStyle = frameGrad;
+  c.lineWidth = 1.2;
+  roundedRectPath(c, 6.5, 6.5, w - 13, h - 13, 16);
+  c.stroke();
+  c.strokeStyle = 'rgba(246, 226, 156, 0.1)';
+  c.lineWidth = 1;
+  roundedRectPath(c, 10.5, 10.5, w - 21, h - 21, 12);
+  c.stroke();
+
+  const screwR = 2.7;
+  const inset = 15;
+  const spots: Array<[number, number, number]> = [
+    [inset, inset, 0.6],
+    [w - inset, inset, 2.1],
+    [inset, h - inset, 1.2],
+    [w - inset, h - inset, 2.6],
+  ];
+  for (const [sx, sy, ang] of spots) {
+    const g = c.createRadialGradient(sx - 0.8, sy - 0.9, 0.2, sx, sy, screwR);
+    g.addColorStop(0, '#FBEFC0');
+    g.addColorStop(0.55, '#D4AF37');
+    g.addColorStop(1, '#6B5115');
+    c.fillStyle = g;
+    c.globalAlpha = 0.85;
+    c.beginPath();
+    c.arc(sx, sy, screwR, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = 'rgba(40, 28, 6, 0.8)';
+    c.lineWidth = 0.9;
+    c.beginPath();
+    c.moveTo(sx - Math.cos(ang) * screwR * 0.75, sy - Math.sin(ang) * screwR * 0.75);
+    c.lineTo(sx + Math.cos(ang) * screwR * 0.75, sy + Math.sin(ang) * screwR * 0.75);
+    c.stroke();
+    c.globalAlpha = 1;
+  }
+  return canvas;
+}
+
+/** Cover image reduced to a tiny dimmed canvas: upscaling it each frame gives a free blur. */
+function buildBackdrop(img: HTMLImageElement, w: number, h: number): HTMLCanvasElement | null {
+  if (!img.complete || img.naturalWidth === 0) return null;
+  const cover = (c: CanvasRenderingContext2D, src: CanvasImageSource, sw: number, sh: number, dw: number, dh: number) => {
+    const s = Math.max(dw / sw, dh / sh);
+    const rw = sw * s;
+    const rh = sh * s;
+    c.drawImage(src, (dw - rw) / 2, (dh - rh) / 2, rw, rh);
+  };
+  const aw = 160;
+  const ah = Math.max(8, Math.round((aw * h) / w));
+  const a = makeCanvas(aw, ah);
+  const ac = a.getContext('2d');
+  const bw = 40;
+  const bh = Math.max(6, Math.round((bw * h) / w));
+  const b = makeCanvas(bw, bh);
+  const bc = b.getContext('2d');
+  if (!ac || !bc) return null;
+  ac.imageSmoothingQuality = 'high';
+  bc.imageSmoothingQuality = 'high';
+  cover(ac, img, img.naturalWidth, img.naturalHeight, aw, ah);
+  bc.drawImage(a, 0, 0, bw, bh);
+  bc.fillStyle = 'rgba(7, 13, 23, 0.32)';
+  bc.fillRect(0, 0, bw, bh);
+  return b;
+}
+
+function phaseWashColor(themeId: OrbThemeId, weights: PhaseWeights): Rgb {
+  const warm = WARM_THEMES.has(themeId);
+  const inhale: Rgb = warm ? [255, 206, 118] : [0, 230, 255];
+  const hold: Rgb = GOLD_RGB;
+  const exhale: Rgb = themeId === 'emergency-cooling' ? [56, 189, 248] : [16, 185, 129];
+  const rest: Rgb = [167, 139, 250];
+  const idle: Rgb = warm ? [212, 175, 55] : [0, 200, 230];
+  const total = weights.inhale + weights.hold + weights.exhale + weights.rest + weights.idle || 1;
+  const mix = (i: number) =>
+    (inhale[i] * weights.inhale +
+      hold[i] * weights.hold +
+      exhale[i] * weights.exhale +
+      rest[i] * weights.rest +
+      idle[i] * weights.idle) /
+    total;
+  return [mix(0), mix(1), mix(2)];
+}
+
+function drawPremiumLayers(
+  ctx: CanvasRenderingContext2D,
+  canvas: HTMLCanvasElement,
+  layers: Layers,
+  motes: Mote[],
+  sim: SimState,
+  themeId: OrbThemeId,
+  w: number,
+  h: number,
+  exp: number,
+  dt: number,
+  motionScale: number,
+): void {
+  const minDim = Math.min(w, h);
+
+  // Cover image as a soft dimmed light layer
+  if (layers.backdrop) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.globalAlpha = 0.26;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(layers.backdrop, 0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Phase colour wash: cyan/champagne on inhale, gold on hold, emerald on exhale
+  const wash = phaseWashColor(themeId, sim.weights);
+  const washGrad = ctx.createRadialGradient(w / 2, h * 0.46, minDim * 0.04, w / 2, h * 0.46, minDim * (0.46 + 0.3 * exp));
+  washGrad.addColorStop(0, rgbaStr(wash, 0.2 + 0.16 * exp));
+  washGrad.addColorStop(0.6, rgbaStr(wash, 0.06 + 0.05 * exp));
+  washGrad.addColorStop(1, rgbaStr(wash, 0));
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  ctx.fillStyle = washGrad;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+
+  // Bloom: two cascaded downscales of the frame, drawn back additively (cheap gaussian-like glow)
+  const a = layers.bloomA;
+  const b = layers.bloomB;
+  const ac = a.getContext('2d');
+  const bc = b.getContext('2d');
+  if (ac && bc) {
+    ac.setTransform(1, 0, 0, 1, 0, 0);
+    ac.globalCompositeOperation = 'copy';
+    ac.drawImage(canvas, 0, 0, a.width, a.height);
+    bc.setTransform(1, 0, 0, 1, 0, 0);
+    bc.globalCompositeOperation = 'copy';
+    bc.drawImage(a, 0, 0, b.width, b.height);
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    ctx.imageSmoothingEnabled = true;
+    ctx.globalAlpha = 0.3 + 0.22 * exp;
+    ctx.drawImage(a, 0, 0, w, h);
+    ctx.globalAlpha = 0.34 + 0.2 * exp;
+    ctx.drawImage(b, 0, 0, w, h);
+    ctx.restore();
+  }
+
+  // Gold motes: slow dust catching the light, lifting faster while the lungs fill
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+  const lift = (0.35 + 0.9 * exp) * motionScale;
+  for (const m of motes) {
+    m.y -= m.speed * dt * lift;
+    if (m.y < -0.03) {
+      m.y = 1.03;
+    }
+    const px = (m.x + Math.sin(sim.time * 0.35 + m.phase) * m.drift) * w;
+    const py = m.y * h;
+    const tw = 0.45 + 0.55 * Math.sin(sim.time * 1.3 + m.phase * 2);
+    const alpha = (0.18 + 0.4 * tw) * (0.7 + 0.5 * exp);
+    if (m.size > 1.8) {
+      ctx.fillStyle = rgbaStr(CHAMPAGNE_RGB, alpha * 0.22);
+      ctx.beginPath();
+      ctx.arc(px, py, m.size * 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = rgbaStr(CHAMPAGNE_RGB, alpha);
+    ctx.beginPath();
+    ctx.arc(px, py, m.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // Cached vignette + gold frame
+  ctx.drawImage(layers.overlay, 0, 0, w, h);
+}
+
 export function BreathingOrb({
   pattern,
   running,
@@ -1836,6 +2087,7 @@ export function BreathingOrb({
 
   const dimsRef = useRef<StageDims>(stageDims);
   dimsRef.current = stageDims;
+  const dprRef = useRef<number>(1);
 
   const activeThemeId = resolveOrbTheme(theme);
 
@@ -1851,8 +2103,31 @@ export function BreathingOrb({
   if (!simRef.current) {
     simRef.current = createInitialSimState();
   }
+  const motesRef = useRef<Mote[] | null>(null);
+  if (!motesRef.current) {
+    motesRef.current = createMotes();
+  }
 
-  // Responsive viewport-filling observer (width <= 420, height clamp(320px, 54dvh, 430px))
+  const coverRef = useRef<{ id: string; img: HTMLImageElement } | null>(null);
+  const coverVersionRef = useRef(0);
+
+  // Cover image (already precached by the service worker), decoded once per theme
+  useEffect(() => {
+    if (typeof Image === 'undefined') return undefined;
+    const img = new Image();
+    img.decoding = 'async';
+    const entry = { id: activeThemeId, img };
+    coverRef.current = entry;
+    img.onload = () => {
+      coverVersionRef.current += 1;
+    };
+    img.src = `${import.meta.env.BASE_URL}assets/zen/${activeThemeId}.jpg`;
+    return () => {
+      img.onload = null;
+    };
+  }, [activeThemeId]);
+
+  // Size comes from the stage container only; the canvas is absolutely positioned (never feeds back)
   useEffect(() => {
     const el = stageRef.current;
     if (!el) {
@@ -1861,9 +2136,9 @@ export function BreathingOrb({
 
     const measure = () => {
       const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        const width = Math.max(240, Math.min(420, Math.floor(rect.width)));
-        const height = Math.max(fill ? 120 : 300, Math.min(440, Math.floor(rect.height)));
+      const width = Math.floor(rect.width);
+      const height = Math.floor(rect.height);
+      if (width > 0 && height > 0) {
         setStageDims((prev) =>
           prev.width === width && prev.height === height ? prev : { width, height },
         );
@@ -1888,7 +2163,7 @@ export function BreathingOrb({
     };
   }, [fill]);
 
-  // Configure HiDPI canvas backing store
+  // Canvas backing store only (CSS size is 100% of the stage)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) {
@@ -1896,17 +2171,17 @@ export function BreathingOrb({
     }
     const dpr =
       typeof window !== 'undefined'
-        ? Math.max(1, Math.min(2.5, window.devicePixelRatio || 1))
+        ? Math.max(1, Math.min(MAX_DPR, window.devicePixelRatio || 1))
         : 1;
+    dprRef.current = dpr;
     canvas.width = Math.round(stageDims.width * dpr);
     canvas.height = Math.round(stageDims.height * dpr);
-    canvas.style.width = `${stageDims.width}px`;
-    canvas.style.height = `${stageDims.height}px`;
   }, [stageDims]);
 
-  // 60fps Volumetric Canvas Animation Loop locked to propsRef.current.elapsedSec
+  // Animation loop: 30 fps cap, paused when hidden / off screen, locked to propsRef.elapsedSec
   useEffect(() => {
     const canvas = canvasRef.current;
+    const stage = stageRef.current;
     if (!canvas) {
       return undefined;
     }
@@ -1916,19 +2191,49 @@ export function BreathingOrb({
     }
 
     let rafId = 0;
-    let lastNow = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let lastNow = 0;
+    let lastDraw = 0;
+    let inView = true;
+    let layers: Layers | null = null;
     const reducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    const ensureLayers = (w: number, h: number, dpr: number, themeId: OrbThemeId): Layers => {
+      const coverReady = coverRef.current?.id === themeId && coverVersionRef.current > 0 ? coverVersionRef.current : 0;
+      const key = `${themeId}|${w}|${h}|${dpr}|${coverReady}`;
+      if (layers && layers.key === key) {
+        return layers;
+      }
+      const cover = coverRef.current;
+      const backdrop =
+        coverReady && cover && cover.id === themeId ? buildBackdrop(cover.img, w, h) : null;
+      const bw = Math.max(8, Math.round((w * dpr) / 4));
+      const bh = Math.max(8, Math.round((h * dpr) / 4));
+      layers = {
+        key,
+        overlay: buildOverlay(w, h, dpr),
+        backdrop,
+        bloomA: makeCanvas(bw, bh),
+        bloomB: makeCanvas(Math.max(4, Math.round(bw / 4)), Math.max(4, Math.round(bh / 4))),
+      };
+      return layers;
+    };
+
     const renderFrame = (now: number) => {
+      rafId = requestAnimationFrame(renderFrame);
+      if (now - lastDraw < FRAME_MS - 2) {
+        return;
+      }
+      lastDraw = now;
       const sim = simRef.current;
-      if (!sim) {
+      const motes = motesRef.current;
+      if (!sim || !motes) {
         return;
       }
 
-      const dt = Math.max(0.001, Math.min(0.05, (now - lastNow) / 1000));
+      const dt = Math.max(0.001, Math.min(0.1, (now - lastNow) / 1000));
       lastNow = now;
       sim.time += dt;
 
@@ -1944,7 +2249,7 @@ export function BreathingOrb({
       const activeMode: keyof PhaseWeights = isRunning ? breath.key : 'idle';
 
       // Smooth phase weight blending for atmospheric color transitions
-      const blendRate = 1 - Math.exp(-dt * 5.2);
+      const blendRate = 1 - Math.exp(-dt * 4.2);
       const targetWeights: PhaseWeights = {
         inhale: activeMode === 'inhale' ? 1 : 0,
         hold: activeMode === 'hold' ? 1 : 0,
@@ -1958,9 +2263,8 @@ export function BreathingOrb({
       sim.weights.rest += (targetWeights.rest - sim.weights.rest) * blendRate;
       sim.weights.idle += (targetWeights.idle - sim.weights.idle) * blendRate;
 
-      // Direct clock-locked expansion:
-      // During running === true, directTarget comes strictly from elapsedSec (0..1 sinusoidal),
-      // with jumpOffset decaying cleanly to 0 ONLY on start/pause/pattern-toggle transitions.
+      // Direct clock-locked expansion (sinusoidal ease from computeBreathState),
+      // jumpOffset decays only on start/pause/pattern transitions.
       const idleWave = 0.5 + 0.5 * Math.sin(sim.time * 0.72 - Math.PI / 2);
       const directTarget = isRunning
         ? breath.expansion
@@ -1981,7 +2285,7 @@ export function BreathingOrb({
       }
       sim.renderedExpansion = clamp01(directTarget + sim.jumpOffset);
 
-      // Emergency-cooling thermal curve synced directly to breath phase & exhale progress
+      // Emergency-cooling thermal curve synced to breath phase & exhale progress
       const sessionCooldown = isRunning ? 1 - 0.16 * smoothstep(0, 90, curElapsed) : 1;
       let targetHeat = 0.74;
       if (isRunning) {
@@ -2008,96 +2312,72 @@ export function BreathingOrb({
 
       const motionScale = reducedMotion ? 0.28 : 1;
       const { width: w, height: h } = dimsRef.current;
-      const dpr =
-        typeof window !== 'undefined'
-          ? Math.max(1, Math.min(2.5, window.devicePixelRatio || 1))
-          : 1;
+      const dpr = dprRef.current;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        return; // backing store not updated yet
+      }
+      const L = ensureLayers(w, h, dpr, themeId);
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
       ctx.clearRect(0, 0, w, h);
 
       switch (themeId) {
         case 'morning-boot':
-          drawMorningBootScene(
-            ctx,
-            w,
-            h,
-            sim,
-            sim.renderedExpansion,
-            dt,
-            motionScale,
-          );
+          drawMorningBootScene(ctx, w, h, sim, sim.renderedExpansion, dt, motionScale);
           break;
         case 'pre-meeting-buffer':
-          drawAcousticWavesScene(
-            ctx,
-            w,
-            h,
-            sim,
-            sim.renderedExpansion,
-            isRunning,
-            curElapsed,
-            dt,
-            motionScale,
-          );
+          drawAcousticWavesScene(ctx, w, h, sim, sim.renderedExpansion, isRunning, curElapsed, dt, motionScale);
           break;
         case 'emergency-cooling':
-          drawCoolingProcessorScene(
-            ctx,
-            w,
-            h,
-            sim,
-            sim.renderedExpansion,
-            sim.thermalHeat,
-            dt,
-            motionScale,
-          );
+          drawCoolingProcessorScene(ctx, w, h, sim, sim.renderedExpansion, sim.thermalHeat, dt, motionScale);
           break;
         case 'incremental-peace':
-          drawOrganicLotusScene(
-            ctx,
-            w,
-            h,
-            sim,
-            sim.renderedExpansion,
-            dt,
-            motionScale,
-          );
+          drawOrganicLotusScene(ctx, w, h, sim, sim.renderedExpansion, dt, motionScale);
           break;
         case 'smart-working-reset':
-          drawSpaceEnergySphereScene(
-            ctx,
-            w,
-            h,
-            sim,
-            sim.renderedExpansion,
-            dt,
-            motionScale,
-          );
+          drawSpaceEnergySphereScene(ctx, w, h, sim, sim.renderedExpansion, dt, motionScale);
           break;
       }
 
-      // Soft outer edge vignette so canvas dissolves cleanly without box borders
-      const edgeFade = ctx.createRadialGradient(
-        w * 0.5,
-        h * 0.5,
-        Math.min(w, h) * 0.34,
-        w * 0.5,
-        h * 0.5,
-        Math.max(w, h) * 0.62,
-      );
-      edgeFade.addColorStop(0, 'rgba(7, 13, 23, 0)');
-      edgeFade.addColorStop(0.75, 'rgba(7, 13, 23, 0.24)');
-      edgeFade.addColorStop(1, 'rgba(7, 13, 23, 0.88)');
-      ctx.fillStyle = edgeFade;
-      ctx.fillRect(0, 0, w, h);
-
-      rafId = requestAnimationFrame(renderFrame);
+      drawPremiumLayers(ctx, canvas, L, motes, sim, themeId, w, h, sim.renderedExpansion, dt, motionScale);
     };
 
-    rafId = requestAnimationFrame(renderFrame);
+    const start = () => {
+      if (rafId || !inView || (typeof document !== 'undefined' && document.hidden)) {
+        return;
+      }
+      lastNow = performance.now();
+      rafId = requestAnimationFrame(renderFrame);
+    };
+    const stop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden) stop();
+      else start();
+    };
+
+    let io: IntersectionObserver | null = null;
+    if (stage && typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver((entries) => {
+        inView = entries.some((e) => e.isIntersecting);
+        if (inView) start();
+        else stop();
+      });
+      io.observe(stage);
+    }
+    document.addEventListener('visibilitychange', onVisibility);
+    start();
+
     return () => {
-      cancelAnimationFrame(rafId);
+      stop();
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
 
@@ -2118,14 +2398,15 @@ export function BreathingOrb({
       ? `Riprendi respirazione: fase ${state.label}, ${state.remainingSec} secondi`
       : 'Avvia sessione di respirazione';
 
-  const ringRadius = 42;
+  const ringRadius = 44;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - state.phaseProgress);
 
-  // Position discreetly at lower-center (~74%) while running so the 3D scene shines unobstructed,
-  // and centered (~53%) before start.
-  const buttonTop = running || isStarted ? '75%' : '53%';
-  const buttonDiameter = running ? 88 : 100;
+  // Before the first start the button sits exactly on the stage centre (50% / 50%);
+  // once breathing it drops low so the scene is unobstructed.
+  const buttonTop = running || isStarted ? '81%' : '50%';
+  const buttonDiameter = running ? 92 : 104;
+  const goldRing = 3;
 
   return (
     <div
@@ -2144,24 +2425,23 @@ export function BreathingOrb({
           position: 'relative',
           width: 'min(100%, 420px)',
           height: fill ? '100%' : 'clamp(320px, 54dvh, 430px)',
-          display: 'grid',
-          placeItems: 'center',
           margin: '0 auto',
           overflow: 'hidden',
+          borderRadius: 20,
+          background: '#070D17',
+          boxShadow: '0 10px 30px rgba(2, 6, 14, 0.55), 0 0 0 1px rgba(212, 175, 55, 0.12)',
         }}
       >
         <canvas
           ref={canvasRef}
           aria-hidden="true"
           style={{
+            position: 'absolute',
+            inset: 0,
             display: 'block',
-            width: `${stageDims.width}px`,
-            height: `${stageDims.height}px`,
+            width: '100%',
+            height: '100%',
             pointerEvents: 'none',
-            maskImage:
-              'radial-gradient(ellipse 95% 93% at 50% 50%, #000 66%, rgba(0,0,0,0.62) 85%, transparent 100%)',
-            WebkitMaskImage:
-              'radial-gradient(ellipse 95% 93% at 50% 50%, #000 66%, rgba(0,0,0,0.62) 85%, transparent 100%)',
           }}
         />
 
@@ -2182,133 +2462,155 @@ export function BreathingOrb({
             width: buttonDiameter,
             height: buttonDiameter,
             borderRadius: '9999px',
-            border: `1.25px solid ${accent.border}`,
-            background: running
-              ? 'radial-gradient(circle at 50% 25%, rgba(16, 28, 46, 0.44), rgba(7, 13, 23, 0.62))'
-              : 'radial-gradient(circle at 50% 25%, rgba(22, 38, 60, 0.56), rgba(7, 13, 23, 0.74))',
-            backdropFilter: 'blur(10px)',
-            WebkitBackdropFilter: 'blur(10px)',
-            color: '#F4FBFF',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 1,
-            padding: 6,
+            border: 'none',
+            padding: goldRing,
+            margin: 0,
+            cursor: 'pointer',
+            // brushed champagne-gold ring (conic sheen like the collector-card frames)
+            background:
+              'conic-gradient(from 200deg, #7A5E18, #F6E29C 14%, #D4AF37 30%, #6B5115 48%, #F6E29C 66%, #D4AF37 82%, #7A5E18)',
             boxShadow: hovered
-              ? `0 8px 28px rgba(2, 6, 14, 0.6), 0 0 26px ${accent.glow}, inset 0 1px 1px rgba(255, 255, 255, 0.2)`
-              : `0 6px 22px rgba(2, 6, 14, 0.52), 0 0 18px ${accent.glow}, inset 0 1px 1px rgba(255, 255, 255, 0.14)`,
+              ? `0 10px 28px rgba(2, 6, 14, 0.7), 0 0 30px ${accent.glow}, 0 0 0 1px rgba(246, 226, 156, 0.25)`
+              : `0 8px 22px rgba(2, 6, 14, 0.62), 0 0 22px ${accent.glow}, 0 0 0 1px rgba(246, 226, 156, 0.18)`,
             transition:
-              'top 0.45s cubic-bezier(0.22, 1, 0.36, 1), width 0.35s ease, height 0.35s ease, transform 0.2s ease, border-color 0.35s ease, box-shadow 0.35s ease',
+              'top 0.6s cubic-bezier(0.22, 1, 0.36, 1), width 0.4s ease, height 0.4s ease, transform 0.2s ease, box-shadow 0.5s ease',
           }}
         >
-          {/* Clock-synced circular phase progress ring */}
-          {(running || isStarted) && (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 88 88"
-              style={{
-                position: 'absolute',
-                inset: -1,
-                width: 'calc(100% + 2px)',
-                height: 'calc(100% + 2px)',
-                transform: 'rotate(-90deg)',
-                pointerEvents: 'none',
-              }}
-            >
-              <circle
-                cx="44"
-                cy="44"
-                r={ringRadius}
-                fill="none"
-                stroke={accent.ringColor}
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeDasharray={ringCircumference}
-                strokeDashoffset={ringOffset}
-                opacity={running ? 0.85 : 0.45}
-              />
-            </svg>
-          )}
+          <span
+            style={{
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              borderRadius: '9999px',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 1,
+              color: '#F4FBFF',
+              // anodized dark face with a soft top highlight
+              background:
+                'radial-gradient(circle at 50% 18%, rgba(44, 62, 80, 0.92), rgba(23, 36, 52, 0.96) 58%, rgba(9, 15, 26, 0.98))',
+              boxShadow:
+                'inset 0 1px 1px rgba(255, 255, 255, 0.22), inset 0 -6px 14px rgba(0, 0, 0, 0.45), inset 0 0 0 1px rgba(0, 0, 0, 0.5)',
+            }}
+          >
+            {/* Clock-synced circular phase progress ring */}
+            {(running || isStarted) && (
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 100 100"
+                style={{
+                  position: 'absolute',
+                  inset: 4,
+                  width: 'calc(100% - 8px)',
+                  height: 'calc(100% - 8px)',
+                  transform: 'rotate(-90deg)',
+                  pointerEvents: 'none',
+                  filter: `drop-shadow(0 0 3px ${accent.glow})`,
+                }}
+              >
+                <circle
+                  cx="50"
+                  cy="50"
+                  r={ringRadius}
+                  fill="none"
+                  stroke={accent.ringColor}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringOffset}
+                  opacity={running ? 0.95 : 0.5}
+                />
+              </svg>
+            )}
 
-          {running ? (
-            <>
-              <span
-                style={{
-                  fontSize: '0.58rem',
-                  fontWeight: 700,
-                  letterSpacing: '0.16em',
-                  textTransform: 'uppercase',
-                  color: accent.labelColor,
-                  lineHeight: 1.15,
-                  paddingLeft: '0.16em',
-                }}
-              >
-                {state.label}
-              </span>
-              <span
-                style={{
-                  fontSize: '1.9rem',
-                  fontWeight: 300,
-                  lineHeight: 1.0,
-                  fontVariantNumeric: 'tabular-nums',
-                  color: '#FFFFFF',
-                  marginTop: 1,
-                }}
-              >
-                {state.remainingSec}
-              </span>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: 'rgba(226, 232, 240, 0.78)',
-                  marginTop: 2,
-                }}
-              >
-                <Pause size={12} strokeWidth={2.2} aria-hidden="true" />
-              </span>
-            </>
-          ) : (
-            <>
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: accent.playColor,
-                  transform: 'translateX(1px)',
-                  marginBottom: 2,
-                }}
-              >
-                <Play size={20} strokeWidth={2} aria-hidden="true" />
-              </span>
-              <span
-                style={{
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  letterSpacing: '0.18em',
-                  color: '#F4FBFF',
-                  lineHeight: 1.2,
-                  paddingLeft: '0.18em',
-                }}
-              >
-                START
-              </span>
-              <span
-                className="mono"
-                style={{
-                  fontSize: '0.6rem',
-                  color: 'rgba(203, 213, 225, 0.8)',
-                  marginTop: 2,
-                  letterSpacing: '0.03em',
-                }}
-              >
-                {isStarted ? `${state.label} · ${state.remainingSec}s` : schemaText}
-              </span>
-            </>
-          )}
+            {running ? (
+              <>
+                <span
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontSize: '0.5rem',
+                    fontWeight: 600,
+                    letterSpacing: '0.2em',
+                    textTransform: 'uppercase',
+                    color: accent.labelColor,
+                    lineHeight: 1.15,
+                    paddingLeft: '0.2em',
+                    marginTop: 4,
+                    textShadow: `0 0 8px ${accent.glow}`,
+                    transition: 'color 0.6s ease',
+                  }}
+                >
+                  {state.label}
+                </span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: '1.6rem',
+                    fontWeight: 300,
+                    lineHeight: 1.0,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: '#FFFFFF',
+                    marginTop: 1,
+                  }}
+                >
+                  {state.remainingSec}
+                </span>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: 'rgba(246, 226, 156, 0.72)',
+                    marginTop: 2,
+                  }}
+                >
+                  <Pause size={11} strokeWidth={2.2} aria-hidden="true" />
+                </span>
+              </>
+            ) : (
+              <>
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#F6E29C',
+                    transform: 'translateX(1px)',
+                    marginBottom: 3,
+                    filter: 'drop-shadow(0 0 6px rgba(212, 175, 55, 0.55))',
+                  }}
+                >
+                  <Play size={20} strokeWidth={2} aria-hidden="true" />
+                </span>
+                <span
+                  style={{
+                    fontFamily: 'var(--font-display)',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    letterSpacing: '0.3em',
+                    color: '#F6E29C',
+                    lineHeight: 1.2,
+                    paddingLeft: '0.3em',
+                  }}
+                >
+                  START
+                </span>
+                <span
+                  className="mono"
+                  style={{
+                    fontSize: '0.58rem',
+                    color: 'rgba(203, 213, 225, 0.8)',
+                    marginTop: 3,
+                    letterSpacing: '0.04em',
+                  }}
+                >
+                  {isStarted ? `${state.label} · ${state.remainingSec}s` : schemaText}
+                </span>
+              </>
+            )}
+          </span>
         </button>
       </div>
     </div>

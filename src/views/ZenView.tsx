@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   ChevronRight,
   Music,
-  Pause,
   RotateCcw,
   Sparkles,
   Volume2,
@@ -26,7 +24,6 @@ import {
   subscribeMusicState,
   type MusicState,
 } from '../utils/musicPlayer';
-import { safeGetJson, safeSetJson } from '../utils/storage';
 
 export interface ZenViewProps {
   initialSessionId?: string;
@@ -72,7 +69,16 @@ const ZEN_ABORT_PHRASES = zenAbortPhrasesData as Array<{
 }>;
 const MUSIC_TRACKS = musicTracksData as MusicTrack[];
 const SLOT_ORDER: readonly SlotKey[] = ['open', 'mid', 'end'];
-const ZEN_HOLD_STORAGE_KEY = 'zen-hold-enabled';
+const ZEN_HOLD_STORAGE_KEY = 'andreacalm:v1:zen-hold-enabled';
+
+// One-line card subtitles (<= 22 chars) so they fit in the 2-column grid at 360px.
+const ZEN_CARD_SHORT_SUB: Record<string, string> = {
+  'morning-boot': 'Avvio dolce · 2 min',
+  'pre-meeting-buffer': 'Pre-call zen · 2 min',
+  'emergency-cooling': 'Raffredda tutto · 90s',
+  'incremental-peace': 'Piano piano · 3 min',
+  'smart-working-reset': 'Zero notifiche · 4 min',
+};
 
 const ZEN_CARD_META: Record<string, ZenCardMeta> = {
   'morning-boot': {
@@ -197,10 +203,7 @@ function formatMmSs(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
-function formatBreathBadge(baseBreath: BreathPattern, holdEnabled: boolean): string {
-  if (!holdEnabled) {
-    return `${baseBreath.inhaleSec}-${baseBreath.exhaleSec} · Senza apnea`;
-  }
+function formatBreathBadge(baseBreath: BreathPattern): string {
   return baseBreath.restSec > 0
     ? `${baseBreath.inhaleSec}-${baseBreath.holdSec}-${baseBreath.exhaleSec}-${baseBreath.restSec}`
     : `${baseBreath.inhaleSec}-${baseBreath.holdSec}-${baseBreath.exhaleSec}`;
@@ -244,12 +247,10 @@ interface ZenControlPillBarProps {
   compact: boolean;
   voiceEnabled: boolean;
   musicOn: boolean;
-  holdEnabled: boolean;
   hoveredControl: string | null;
   onHoverControl: (control: string | null) => void;
   onToggleVoice: () => void;
   onToggleMusic: () => void;
-  onToggleHold: () => void;
   onReset: () => void;
 }
 
@@ -257,12 +258,10 @@ function ZenControlPillBar({
   compact,
   voiceEnabled,
   musicOn,
-  holdEnabled,
   hoveredControl,
   onHoverControl,
   onToggleVoice,
   onToggleMusic,
-  onToggleHold,
   onReset,
 }: ZenControlPillBarProps) {
   const minBtnH = compact ? 42 : 46;
@@ -276,7 +275,7 @@ function ZenControlPillBar({
         maxWidth: compact ? 316 : 336,
         margin: '0 auto',
         display: 'grid',
-        gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+        gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
         alignItems: 'center',
         gap: 2,
         padding: compact ? '3px 5px' : '4px 6px',
@@ -391,58 +390,6 @@ function ZenControlPillBar({
 
       <button
         type="button"
-        onClick={onToggleHold}
-        onMouseEnter={() => onHoverControl('hold')}
-        onMouseLeave={() => onHoverControl(null)}
-        aria-pressed={holdEnabled}
-        aria-label={
-          holdEnabled
-            ? 'Pause e apnea attive, premi per passare a respiro continuo senza apnea'
-            : 'Modalità senza apnea attiva, premi per attivare pause e apnea'
-        }
-        style={{
-          minHeight: minBtnH,
-          minWidth: 0,
-          padding: '5px 2px',
-          borderRadius: 9999,
-          border: 'none',
-          background:
-            hoveredControl === 'hold'
-              ? 'rgba(212, 175, 55, 0.12)'
-              : holdEnabled
-                ? 'rgba(212, 175, 55, 0.1)'
-                : 'transparent',
-          color: holdEnabled ? '#F6E29C' : '#94A3B8',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 3,
-          transition: 'background-color 0.18s ease, color 0.18s ease',
-        }}
-      >
-        {holdEnabled ? (
-          <Pause size={iconSize} strokeWidth={1.85} aria-hidden="true" />
-        ) : (
-          <Wind size={iconSize} strokeWidth={1.85} aria-hidden="true" />
-        )}
-        <span
-          style={{
-            fontSize: '0.57rem',
-            fontWeight: 600,
-            lineHeight: 1.1,
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            maxWidth: '100%',
-          }}
-        >
-          {holdEnabled ? 'Apnea ON' : 'Apnea OFF'}
-        </span>
-      </button>
-
-      <button
-        type="button"
         onClick={onReset}
         onMouseEnter={() => onHoverControl('reset')}
         onMouseLeave={() => onHoverControl(null)}
@@ -497,11 +444,6 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     [selectedSessionId],
   );
 
-  const [holdEnabled, setHoldEnabled] = useState<boolean>(() => {
-    const stored = safeGetJson<unknown>(ZEN_HOLD_STORAGE_KEY, true);
-    return typeof stored === 'boolean' ? stored : true;
-  });
-
   const [running, setRunning] = useState<boolean>(false);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
@@ -526,22 +468,26 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
 
   const triggeredSlotsRef = useRef<Set<string>>(new Set());
   const sessionStartedRef = useRef<boolean>(false);
-  const lastFrameRef = useRef<number | null>(null);
+  const elapsedRef = useRef<number>(0);
+  elapsedRef.current = elapsedSec;
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
 
-  const effectivePattern = useMemo<BreathPattern>(() => {
-    if (!activeSession) {
-      return { inhaleSec: 4, holdSec: 0, exhaleSec: 6, restSec: 0 };
+  const effectivePattern = useMemo<BreathPattern>(
+    () =>
+      activeSession
+        ? activeSession.breath
+        : { inhaleSec: 4, holdSec: 0, exhaleSec: 6, restSec: 0 },
+    [activeSession],
+  );
+
+  // Drop the removed "Apnea ON/OFF" setting from older installs
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem(ZEN_HOLD_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
     }
-    if (holdEnabled) {
-      return activeSession.breath;
-    }
-    return {
-      inhaleSec: activeSession.breath.inhaleSec,
-      holdSec: 0,
-      exhaleSec: activeSession.breath.exhaleSec,
-      restSec: 0,
-    };
-  }, [activeSession, holdEnabled]);
+  }, []);
 
   // Subscribe to ambient music player state
   useEffect(() => {
@@ -562,6 +508,22 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     if (!resolved) {
       stopAudio();
       stopMusic();
+      // Left via the PageHeader Back button: same early-abort easter egg as the old button
+      const leaving = resolveSessionById(selectedSessionId ?? undefined);
+      if (
+        leaving &&
+        sessionStartedRef.current &&
+        elapsedRef.current < leaving.durationSec - 2 &&
+        ZEN_ABORT_PHRASES.length > 0
+      ) {
+        const picked = pickWithoutRecentRepeat(ZEN_ABORT_PHRASES, 'zen-abort', 0.5);
+        if (picked) {
+          setAbortModalText(picked.text);
+          if (voiceEnabledRef.current) {
+            void play({ audioPath: picked.audioFile, fallbackText: picked.text });
+          }
+        }
+      }
       triggeredSlotsRef.current.clear();
       sessionStartedRef.current = false;
       setRunning(false);
@@ -590,7 +552,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     setHoveredControl(null);
     setSelectedSessionId(resolved.id);
     setDrawnCues(drawSessionCues(resolved));
-  }, [initialSessionId, selectedSessionId, stopAudio]);
+  }, [initialSessionId, selectedSessionId, stopAudio, play]);
 
   // Cleanup audio & ambient music on unmount
   useEffect(() => {
@@ -600,24 +562,24 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
     };
   }, [stopAudio]);
 
-  // Pure timer loop (React 18 StrictMode safe)
+  // Wall-clock timer: elapsed = elapsed at start + (performance.now() - start), so it
+  // stays correct even if requestAnimationFrame is throttled or stops.
   useEffect(() => {
     if (!running || !activeSession) {
-      lastFrameRef.current = null;
       return undefined;
     }
 
     const durationSec = activeSession.durationSec;
+    const baseElapsed = elapsedRef.current >= durationSec ? 0 : elapsedRef.current;
+    const t0 = performance.now();
     let rafId = 0;
-    lastFrameRef.current = performance.now();
 
-    const tick = (now: number) => {
-      const prev = lastFrameRef.current ?? now;
-      lastFrameRef.current = now;
-      const dtSec = Math.max(0, Math.min(0.25, (now - prev) / 1000));
-
-      setElapsedSec((curr) => Math.min(durationSec, curr + dtSec));
-      rafId = requestAnimationFrame(tick);
+    const tick = () => {
+      const next = Math.min(durationSec, baseElapsed + (performance.now() - t0) / 1000);
+      setElapsedSec(next);
+      if (next < durationSec) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
     rafId = requestAnimationFrame(tick);
@@ -625,6 +587,72 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
       cancelAnimationFrame(rafId);
     };
   }, [running, activeSession]);
+
+  // Screen wake lock while a session runs (feature-detected, re-acquired on visible)
+  useEffect(() => {
+    if (!running || typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+      return undefined;
+    }
+    let cancelled = false;
+
+    const acquire = async () => {
+      if (cancelled || document.visibilityState !== 'visible' || wakeLockRef.current) {
+        return;
+      }
+      try {
+        const sentinel = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          void sentinel.release().catch(() => undefined);
+          return;
+        }
+        wakeLockRef.current = sentinel;
+        sentinel.addEventListener('release', () => {
+          if (wakeLockRef.current === sentinel) {
+            wakeLockRef.current = null;
+          }
+        });
+      } catch {
+        // Wake lock denied or unsupported: ignore
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void acquire();
+      }
+    };
+
+    void acquire();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibility);
+      const sentinel = wakeLockRef.current;
+      wakeLockRef.current = null;
+      if (sentinel) {
+        void sentinel.release().catch(() => undefined);
+      }
+    };
+  }, [running]);
+
+  // Page hidden: pause session (voice + music) so audio never runs with a stale timer.
+  // The user resumes manually with the orb tap (elapsed is kept, cues not repeated).
+  useEffect(() => {
+    if (!running) {
+      return undefined;
+    }
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden') {
+        setRunning(false);
+        stopAudio();
+        stopMusic();
+      }
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    return () => {
+      document.removeEventListener('visibilitychange', onHidden);
+    };
+  }, [running, stopAudio]);
 
   // Trigger slot cues & completion side-effects outside state updater
   useEffect(() => {
@@ -840,14 +868,6 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
       }
     }
   }, [running, musicState.playing, activeSession]);
-
-  const handleToggleHold = useCallback(() => {
-    setHoldEnabled((prev) => {
-      const next = !prev;
-      safeSetJson(ZEN_HOLD_STORAGE_KEY, next);
-      return next;
-    });
-  }, []);
 
   // Allow Escape key to exit fullscreen active meditation cleanly into paused view
   useEffect(() => {
@@ -1130,7 +1150,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
                           color: '#94A3B8',
                         }}
                       >
-                        {session.subtitle}
+                        {ZEN_CARD_SHORT_SUB[session.id] ?? session.subtitle}
                       </p>
 
                       <p
@@ -1160,7 +1180,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
                             color: '#B8F8FF',
                           }}
                         >
-                          Respiro {formatBreathBadge(session.breath, holdEnabled)}
+                          Respiro {formatBreathBadge(session.breath)}
                         </span>
                         <span
                           className="mono"
@@ -1203,7 +1223,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
   const stageAmbience =
     ZEN_STAGE_AMBIENCE[activeSession.id] ?? DEFAULT_STAGE_AMBIENCE;
   const remainingSec = Math.max(0, activeSession.durationSec - elapsedSec);
-  const breathBadgeText = formatBreathBadge(activeSession.breath, holdEnabled);
+  const breathBadgeText = formatBreathBadge(activeSession.breath);
 
   // STEP 2A: Minimal Fullscreen Immersive Meditation View when running === true
   if (running) {
@@ -1271,10 +1291,8 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
                 padding: '2px 7px',
                 borderRadius: 999,
                 background: 'rgba(15, 24, 38, 0.72)',
-                border: holdEnabled
-                  ? '1px solid rgba(212, 175, 55, 0.28)'
-                  : '1px solid rgba(0, 230, 255, 0.28)',
-                color: holdEnabled ? '#F6E29C' : '#BAE6FD',
+                border: '1px solid rgba(212, 175, 55, 0.28)',
+                color: '#F6E29C',
                 flexShrink: 0,
                 whiteSpace: 'nowrap',
               }}
@@ -1396,12 +1414,10 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
             compact={true}
             voiceEnabled={voiceEnabled}
             musicOn={musicOn}
-            holdEnabled={holdEnabled}
             hoveredControl={hoveredControl}
             onHoverControl={setHoveredControl}
             onToggleVoice={handleToggleVoice}
             onToggleMusic={handleToggleMusic}
-            onToggleHold={handleToggleHold}
             onReset={handleReset}
           />
         </div>
@@ -1432,7 +1448,7 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
         transition: 'background 0.4s ease, border-color 0.4s ease',
       }}
     >
-      {/* Thin Top Bar: <- Modalità · Session Title · Schema Badge + MM:SS */}
+      {/* Thin Top Bar: Session Title + MM:SS (Back lives in the PageHeader) */}
       <header
         className="zen-session-top"
         style={{
@@ -1445,35 +1461,6 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
           minWidth: 0,
         }}
       >
-        <button
-          type="button"
-          onClick={handleBackToModes}
-          onMouseEnter={() => setHoveredControl('back')}
-          onMouseLeave={() => setHoveredControl(null)}
-          style={{
-            minHeight: 44,
-            padding: '6px 8px',
-            borderRadius: 999,
-            border: '1px solid transparent',
-            background:
-              hoveredControl === 'back'
-                ? 'rgba(212, 175, 55, 0.1)'
-                : 'transparent',
-            color: hoveredControl === 'back' ? '#F6E29C' : '#CBD5E1',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            fontSize: '0.82rem',
-            fontWeight: 500,
-            flexShrink: 0,
-            whiteSpace: 'nowrap',
-            transition: 'color 0.18s ease, background-color 0.18s ease',
-          }}
-        >
-          <ArrowLeft size={15} strokeWidth={1.9} aria-hidden="true" />
-          <span>Modalità</span>
-        </button>
-
         <div
           className="zen-inner-title"
           style={{
@@ -1518,31 +1505,23 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
           marginTop: -2,
         }}
       >
-        <button
-          type="button"
-          onClick={handleToggleHold}
-          aria-pressed={holdEnabled}
+        <span
           style={{
             display: 'inline-flex',
             alignItems: 'center',
             gap: 6,
             padding: '4px 11px',
             borderRadius: 999,
-            border: holdEnabled
-              ? '1px solid rgba(212, 175, 55, 0.36)'
-              : '1px solid rgba(0, 230, 255, 0.36)',
-            background: holdEnabled
-              ? 'rgba(212, 175, 55, 0.1)'
-              : 'rgba(0, 230, 255, 0.09)',
-            color: holdEnabled ? '#F6E29C' : '#BAE6FD',
+            border: '1px solid rgba(212, 175, 55, 0.36)',
+            background: 'rgba(212, 175, 55, 0.1)',
+            color: '#F6E29C',
             fontSize: '0.7rem',
             fontWeight: 600,
             letterSpacing: '0.02em',
-            transition: 'all 0.2s ease',
           }}
         >
           <span className="mono">{breathBadgeText}</span>
-        </button>
+        </span>
       </div>
 
       {/* Center Volumetric Breathing Stage */}
@@ -1618,12 +1597,10 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
           compact={false}
           voiceEnabled={voiceEnabled}
           musicOn={musicOn}
-          holdEnabled={holdEnabled}
           hoveredControl={hoveredControl}
           onHoverControl={setHoveredControl}
           onToggleVoice={handleToggleVoice}
           onToggleMusic={handleToggleMusic}
-          onToggleHold={handleToggleHold}
           onReset={handleReset}
         />
 

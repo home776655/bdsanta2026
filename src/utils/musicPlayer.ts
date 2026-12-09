@@ -10,8 +10,8 @@ export type MusicState = {
 
 type MusicStateListener = (state: MusicState) => void;
 
-const BASE_VOL = 0.34;
-const DUCK_VOL = 0.09;
+const BASE_VOL = 0.6; // was 0.34 (+5 dB)
+const DUCK_VOL = 0.36; // was 0.09; 60% of base during voice
 const FADE_IN_MS = 850;
 const DUCK_DOWN_MS = 220;
 const DUCK_UP_MS = 480;
