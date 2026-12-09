@@ -1,24 +1,39 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bomb,
-  ChevronRight,
-  ShieldCheck,
-  Sparkles,
-  Trophy,
-  Volume2,
-  VolumeX,
-  Zap,
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bomb, Volume2, VolumeX, Zap } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { RotaryKnob } from '../../components/RotaryKnob';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
 import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audioSettings';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
+import { EndCard } from '../shared/EndCard';
+import { mergeBest, starsFromTable, stepHoldTimer } from '../shared/gameProgress';
+import type { BestRecord, HoldTimerState } from '../shared/gameProgress';
+import {
+  F_MAX_HZ,
+  F_MIN_HZ,
+  STAR_TIMES_SEC,
+  ZAP_HOLD_SEC,
+  attenuationDb,
+  clamp,
+  comboPips,
+  consumeBomb,
+  formatHz,
+  freqHzToNorm,
+  normToFreqHz,
+  notchMagSq,
+  pickArmedPeak,
+  qFromNorm,
+  qToNorm,
+  registerKills,
+  registerMiss,
+  whistleAmp,
+} from './notchHunterLogic';
+import type { ComboState } from './notchHunterLogic';
 
 interface LevelDef {
   level: number;
   title: string;
-  subtitle: string;
+  hint: string;
   totalToClear: number;
   maxSimultaneous: number;
   sweepMode: boolean;
@@ -41,24 +56,7 @@ interface DynamicPeak {
   cascadeSpawned: boolean;
 }
 
-interface LaserBeamFx {
-  x: number;
-  life: number;
-  maxLife: number;
-  hit: boolean;
-  isBomb?: boolean;
-}
-
-interface ImplosionFx {
-  x: number;
-  y: number;
-  life: number;
-  maxLife: number;
-  color: string;
-  maxRadius: number;
-}
-
-interface SparkParticle {
+interface Particle {
   x: number;
   y: number;
   vx: number;
@@ -68,96 +66,88 @@ interface SparkParticle {
   color: string;
   size: number;
 }
+interface Ring {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  color: string;
+  maxRadius: number;
+}
+interface Floater {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+interface Collapse {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}
+
+interface EndCardData {
+  failed: boolean;
+  level: number;
+  stars: number;
+  timeSec: number;
+  score: number;
+  best?: BestRecord;
+  newBest?: boolean;
+  victory: boolean;
+}
 
 const LEVELS: readonly LevelDef[] = [
-  {
-    level: 1,
-    title: 'Fischi Fissi',
-    subtitle: 'Trascina la maniglia oro sul picco pulsante e premi ZAP.',
-    totalToClear: 3,
-    maxSimultaneous: 1,
-    sweepMode: false,
-    harmonicCascade: false,
-    roomStorm: false,
-  },
-  {
-    level: 2,
-    title: 'Doppio Feedback',
-    subtitle: '2 picchi contemporanei in risonanza: gestisci l’headroom!',
-    totalToClear: 4,
-    maxSimultaneous: 2,
-    sweepMode: false,
-    harmonicCascade: false,
-    roomStorm: false,
-  },
-  {
-    level: 3,
-    title: 'Sweep Mobili',
-    subtitle: 'I fischi scivolano in frequenza: insegui i picchi mobili!',
-    totalToClear: 5,
-    maxSimultaneous: 2,
-    sweepMode: true,
-    harmonicCascade: false,
-    roomStorm: false,
-  },
-  {
-    level: 4,
-    title: 'Cascata Armonica',
-    subtitle: 'Abbatti la fondamentale in tempo prima che generi la 2ª armonica!',
-    totalToClear: 5,
-    maxSimultaneous: 2,
-    sweepMode: true,
-    harmonicCascade: true,
-    roomStorm: false,
-  },
-  {
-    level: 5,
-    title: 'Room Storm',
-    subtitle: 'Ondate veloci! Carica e attiva Q-BOMB per azzerare la banda.',
-    totalToClear: 7,
-    maxSimultaneous: 3,
-    sweepMode: true,
-    harmonicCascade: true,
-    roomStorm: true,
-  },
+  { level: 1, title: 'Fischi Fissi', hint: 'Centra il picco rosso: resta fermo 0,5 s', totalToClear: 3, maxSimultaneous: 1, sweepMode: false, harmonicCascade: false, roomStorm: false },
+  { level: 2, title: 'Doppio Feedback', hint: 'Due fischi: tieni d’occhio l’headroom', totalToClear: 4, maxSimultaneous: 2, sweepMode: false, harmonicCascade: false, roomStorm: false },
+  { level: 3, title: 'Sweep Mobili', hint: 'Fischi mobili: Q più largo per inseguirli', totalToClear: 5, maxSimultaneous: 2, sweepMode: true, harmonicCascade: false, roomStorm: false },
+  { level: 4, title: 'Cascata Armonica', hint: 'Abbatti la fondamentale prima dell’armonica', totalToClear: 5, maxSimultaneous: 2, sweepMode: true, harmonicCascade: true, roomStorm: false },
+  { level: 5, title: 'Room Storm', hint: '3 kill di fila caricano la Q-BOMB', totalToClear: 7, maxSimultaneous: 3, sweepMode: true, harmonicCascade: true, roomStorm: true },
 ];
 
-const FS_HZ = 48000;
-const F_MIN_HZ = 200;
-const F_MAX_HZ = 8000;
+const BEST_KEY = 'notchhunter:best';
 const DB_MIN = -54;
 const DB_MAX = 6;
-const CLIP_LIMIT_DB = 0;
-const SUPPRESS_THRESHOLD_DB = -18;
-const BIN_COUNT = 180;
-const BAR_COUNT = 56;
-const FREQ_TICKS = [200, 500, 1000, 2000, 4000, 8000] as const;
+const BIN_COUNT = 120;
+const MAX_LIVES = 3;
+const TOUCH_CURSOR_OFFSET = 40;
+const DB_TICKS = [0, -12, -24, -36, -48] as const;
+const FREQ_LABELS = [200, 500, 1000, 2000, 4000, 8000] as const;
+const FREQ_MINOR = [300, 400, 700, 1500, 3000, 6000] as const;
+const GOLD = '#F6E29C';
+const GREEN = '#4ADE80';
 
-function clamp(v: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, v));
+interface Geom {
+  width: number;
+  height: number;
+  fs: number;
+  padL: number;
+  padR: number;
+  padT: number;
+  padB: number;
+  plotW: number;
+  plotH: number;
 }
 
-function normToFreqHz(u: number): number {
-  const clamped = clamp(u, 0, 1);
-  return F_MIN_HZ * Math.pow(F_MAX_HZ / F_MIN_HZ, clamped);
+function computeGeom(width: number, height: number): Geom {
+  const fs = clamp(Math.round(Math.min(width, height * 1.5) / 30), 10, 13);
+  const padL = 6;
+  const padR = 6;
+  const padT = 8;
+  const padB = fs + 10;
+  return { width, height, fs, padL, padR, padT, padB, plotW: width - padL - padR, plotH: height - padT - padB };
 }
 
-function freqHzToNorm(freqHz: number): number {
-  const clamped = clamp(freqHz, F_MIN_HZ, F_MAX_HZ);
-  return Math.log(clamped / F_MIN_HZ) / Math.log(F_MAX_HZ / F_MIN_HZ);
-}
-
-function formatHz(freqHz: number): string {
-  if (freqHz >= 1000) {
-    return `${(freqHz / 1000).toFixed(2)} kHz`;
-  }
-  return `${Math.round(freqHz)} Hz`;
+function dbToY(g: Geom, db: number): number {
+  const norm = (clamp(db, DB_MIN, DB_MAX) - DB_MIN) / (DB_MAX - DB_MIN);
+  return g.padT + g.plotH * (1 - norm);
 }
 
 function peakCenterAt(peak: DynamicPeak, elapsedSec: number): number {
-  if (peak.sweepSpanHz <= 0 || peak.sweepRateRad <= 0) {
-    return peak.baseFreqHz;
-  }
+  if (peak.sweepSpanHz <= 0 || peak.sweepRateRad <= 0) return peak.baseFreqHz;
   return clamp(
     peak.baseFreqHz + peak.sweepSpanHz * Math.sin(elapsedSec * peak.sweepRateRad + peak.phaseOffset),
     F_MIN_HZ + 45,
@@ -165,34 +155,10 @@ function peakCenterAt(peak: DynamicPeak, elapsedSec: number): number {
   );
 }
 
-function computeNotchMagSq(freqHz: number, centerHz: number, q: number): number {
-  const w0 = (2 * Math.PI * centerHz) / FS_HZ;
-  const alpha = Math.sin(w0) / (2 * Math.max(0.5, q));
-  const b0 = 1;
-  const b1 = -2 * Math.cos(w0);
-  const b2 = 1;
-  const a0 = 1 + alpha;
-  const a1 = b1;
-  const a2 = 1 - alpha;
-
-  const w = (2 * Math.PI * freqHz) / FS_HZ;
-  const cosw = Math.cos(w);
-  const sinw = Math.sin(w);
-  const cos2w = Math.cos(2 * w);
-  const sin2w = Math.sin(2 * w);
-
-  const numRe = b0 + b1 * cosw + b2 * cos2w;
-  const numIm = -b1 * sinw - b2 * sin2w;
-  const denRe = a0 + a1 * cosw + a2 * cos2w;
-  const denIm = -a1 * sinw - a2 * sin2w;
-
-  return (numRe * numRe + numIm * numIm) / (denRe * denRe + denIm * denIm + 1e-18);
-}
-
 function createRandomPeak(
   id: number,
   lvl: LevelDef,
-  existingPeaks: readonly DynamicPeak[],
+  existing: readonly DynamicPeak[],
   forcedFreqHz?: number,
   isHarmonicChild = false,
 ): DynamicPeak {
@@ -200,30 +166,20 @@ function createRandomPeak(
   if (forcedFreqHz === undefined) {
     for (let attempt = 0; attempt < 8; attempt += 1) {
       const u = 0.1 + Math.random() * 0.8;
-      const candidate = Math.round(normToFreqHz(u));
-      const tooClose = existingPeaks.some(
-        (p) => Math.abs(freqHzToNorm(p.baseFreqHz) - u) < 0.13,
-      );
-      baseFreqHz = candidate;
-      if (!tooClose) break;
+      baseFreqHz = Math.round(normToFreqHz(u));
+      if (!existing.some((p) => Math.abs(freqHzToNorm(p.baseFreqHz) - u) < 0.13)) break;
     }
   }
-
   const canSweep = lvl.sweepMode && !isHarmonicChild;
-  const sweepSpanHz = canSweep
-    ? Math.round(baseFreqHz * (lvl.roomStorm ? 0.22 : 0.17))
-    : 0;
-  const sweepRateRad = canSweep ? (lvl.roomStorm ? 0.72 : 0.54) + Math.random() * 0.25 : 0;
-
   return {
     id,
     baseFreqHz,
-    currentDb: isHarmonicChild ? -14 : -22 - Math.random() * 6,
+    currentDb: isHarmonicChild ? -14 : -25 - Math.random() * 6,
     targetDb: 2.2 + lvl.level * 0.35,
     growthRateDbPerSec: (lvl.roomStorm ? 2.5 : 1.5 + lvl.level * 0.22) * (isHarmonicChild ? 1.15 : 1),
     resonanceQ: 10 + (id % 3) * 2.5,
-    sweepSpanHz,
-    sweepRateRad,
+    sweepSpanHz: canSweep ? Math.round(baseFreqHz * (lvl.roomStorm ? 0.22 : 0.17)) : 0,
+    sweepRateRad: canSweep ? (lvl.roomStorm ? 0.72 : 0.54) + Math.random() * 0.25 : 0,
     phaseOffset: Math.random() * Math.PI * 2,
     isHarmonicChild,
     cascadeTimerSec: lvl.harmonicCascade && !isHarmonicChild ? (lvl.roomStorm ? 4.4 : 5.2) : 0,
@@ -231,119 +187,183 @@ function createRandomPeak(
   };
 }
 
-function evalSpectrumPower(
-  freqHz: number,
-  peaks: readonly DynamicPeak[],
-  elapsedSec: number,
-): number {
-  const pinkDb = -36 - 3.0 * Math.log2(freqHz / F_MIN_HZ);
-  let totalPower = Math.pow(10, pinkDb / 10);
-
+function evalSpectrumPower(freqHz: number, peaks: readonly DynamicPeak[], elapsedSec: number): number {
+  let total = Math.pow(10, (-36 - 3.0 * Math.log2(freqHz / F_MIN_HZ)) / 10);
   for (const peak of peaks) {
     const center = peakCenterAt(peak, elapsedSec);
-    const peakPower = Math.pow(10, peak.currentDb / 10);
     const halfBw = center / (2 * peak.resonanceQ);
     const detune = (freqHz - center) / Math.max(14, halfBw);
-    totalPower += peakPower / (1 + detune * detune);
+    total += Math.pow(10, peak.currentDb / 10) / (1 + detune * detune);
   }
-
-  return totalPower;
+  return total;
 }
 
-function waterfallColorForDb(db: number): [number, number, number] {
-  const t = clamp((db - DB_MIN) / (DB_MAX - DB_MIN), 0, 1);
-  if (t < 0.28) {
-    const k = t / 0.28;
-    return [Math.round(5 + k * 7), Math.round(12 + k * 34), Math.round(28 + k * 62)];
-  }
-  if (t < 0.56) {
-    const k = (t - 0.28) / 0.28;
-    return [Math.round(12 + k * 20), Math.round(46 + k * 140), Math.round(90 + k * 105)];
-  }
-  if (t < 0.8) {
-    const k = (t - 0.56) / 0.24;
-    return [Math.round(32 + k * 213), Math.round(186 - k * 30), Math.round(195 - k * 165)];
-  }
-  const k = (t - 0.8) / 0.2;
-  return [245, Math.round(156 - k * 100), Math.round(30 + k * 68)];
+interface AudioBits {
+  ctx: AudioContext;
+  master: GainNode;
+  voices: Map<number, { osc: OscillatorNode; gain: GainNode }>;
 }
 
 export function NotchHunterGame() {
   const [score, setScore] = useState<number>(0);
   const [levelNum, setLevelNum] = useState<number>(1);
-  const [clearedInLevel, setClearedInLevel] = useState<number>(0);
+  const [cleared, setCleared] = useState<number>(0);
+  const [lives, setLives] = useState<number>(MAX_LIVES);
   const [headroomPct, setHeadroomPct] = useState<number>(100);
-  const [notchNorm, setNotchNorm] = useState<number>(0.44);
-  const [qFactor, setQFactor] = useState<number>(7.5);
+  const [pips, setPips] = useState<number>(0);
+  const [bombReady, setBombReady] = useState<boolean>(false);
+  const [timeSec, setTimeSec] = useState<number>(0);
+  const [hintVisible, setHintVisible] = useState<boolean>(true);
   const [paused, setPaused] = useState<boolean>(false);
-  const [isDraggingFilter, setIsDraggingFilter] = useState<boolean>(false);
   const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
-  const [activePeakCount, setActivePeakCount] = useState<number>(1);
-  const [bombChargePct, setBombChargePct] = useState<number>(100);
-  const [statusMsg, setStatusMsg] = useState<string>(
-    'Trascina la maniglia dorata sul picco rosso e premi ZAP!',
-  );
-  const [levelBanner, setLevelBanner] = useState<{
-    completedLevel: number;
-    isVictory: boolean;
-  } | null>(null);
+  const [endCard, setEndCard] = useState<EndCardData | null>(null);
 
   const levelDef = LEVELS[levelNum - 1];
-  const notchHz = useMemo(() => normToFreqHz(notchNorm), [notchNorm]);
   const audioActive = localAudioOn && !globalMuted;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const waterfallCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sizeRef = useRef<{ width: number; height: number }>({ width: 520, height: 260 });
-
+  const staticRef = useRef<HTMLCanvasElement | null>(null);
+  const staticDirtyRef = useRef<boolean>(true);
+  const sizeRef = useRef<{ width: number; height: number; dpr: number }>({ width: 360, height: 300, dpr: 1 });
   const synthRef = useRef<ChiptuneSynth | null>(null);
-  const keyNavRef = useRef<{ left: boolean; right: boolean }>({ left: false, right: false });
-  const prevGamepadBtnRef = useRef<{ a: boolean; b: boolean; pause: boolean }>({
-    a: false,
-    b: false,
-    pause: false,
-  });
+  const audioRef = useRef<AudioBits | null>(null);
+  const audioOnRef = useRef<boolean>(true);
+  const keyRef = useRef({ left: false, right: false, up: false, down: false });
+  const prevPadRef = useRef({ a: false, b: false, pause: false });
 
   const nextPeakIdRef = useRef<number>(2);
   const peaksRef = useRef<DynamicPeak[]>([createRandomPeak(1, LEVELS[0], [])]);
-  const lasersRef = useRef<LaserBeamFx[]>([]);
-  const implosionsRef = useRef<ImplosionFx[]>([]);
-  const particlesRef = useRef<SparkParticle[]>([]);
-  const dragPointerRef = useRef<number | null>(null);
+  const particlesRef = useRef<Particle[]>([]);
+  const ringsRef = useRef<Ring[]>([]);
+  const floatersRef = useRef<Floater[]>([]);
+  const collapsesRef = useRef<Collapse[]>([]);
+  const dragIdRef = useRef<number | null>(null);
+  const [dragging, setDragging] = useState<boolean>(false);
 
   const simRef = useRef({
     score: 0,
     levelNum: 1,
-    clearedInLevel: 0,
-    spawnedInLevel: 1,
-    headroomPct: 100,
-    notchNorm: 0.44,
-    qFactor: 7.5,
-    elapsedSec: 0,
-    softResetFlash: 0,
-    bombCharge: 100,
-    bombFlash: 0,
-    pausedForLevelModal: false,
-    paused: false,
+    cleared: 0,
     spawnCooldown: 0.4,
+    notchNorm: 0.44,
+    qNorm: qToNorm(6.5),
+    fingerX: -1,
+    fingerY: -1,
+    elapsed: 0,
+    levelTime: 0,
+    headroom: 100,
+    lives: MAX_LIVES,
+    combo: { combo: 0, bombReady: false } as ComboState,
+    zap: { progress: 0, done: false } as HoldTimerState,
+    zapTargetId: -1,
+    armed: false,
+    clipping: false,
+    ended: false,
+    endDelay: 0,
+    pendingCard: null as EndCardData | null,
+    flashRed: 0,
+    flashBomb: 0,
+    paused: false,
   });
-
-  simRef.current.qFactor = qFactor;
   simRef.current.paused = paused;
+  audioOnRef.current = audioActive && !paused && !endCard;
+
+  // ---- audio -------------------------------------------------------------------------------
+  const ensureAudio = useCallback((): AudioBits | null => {
+    if (audioRef.current) {
+      if (audioRef.current.ctx.state === 'suspended') void audioRef.current.ctx.resume().catch(() => {});
+      return audioRef.current;
+    }
+    try {
+      const Ctor =
+        window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!Ctor) return null;
+      const ctx = new Ctor();
+      const master = ctx.createGain();
+      master.gain.value = 0;
+      master.connect(ctx.destination);
+      audioRef.current = { ctx, master, voices: new Map() };
+      if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+      return audioRef.current;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const playZapSound = useCallback((hz: number) => {
+    const a = audioRef.current;
+    if (!a || !audioOnRef.current || a.ctx.state !== 'running') return;
+    const now = a.ctx.currentTime;
+    const osc = a.ctx.createOscillator();
+    const g = a.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(clamp(hz, 200, 4000), now);
+    osc.frequency.exponentialRampToValueAtTime(70, now + 0.28);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.3);
+    osc.connect(g);
+    g.connect(a.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.33);
+  }, []);
+
+  const updateWhistles = useCallback((peaks: readonly DynamicPeak[], elapsed: number, notchHz: number, q: number) => {
+    const a = audioRef.current;
+    if (!a) return;
+    const now = a.ctx.currentTime;
+    const live = audioOnRef.current && a.ctx.state === 'running';
+    a.master.gain.setTargetAtTime(live ? 1 : 0, now, 0.04);
+    const alive = new Set<number>();
+    if (live) {
+      for (const p of peaks) {
+        alive.add(p.id);
+        const hz = peakCenterAt(p, elapsed);
+        const amp = whistleAmp(p.currentDb, attenuationDb(hz, notchHz, q));
+        let v = a.voices.get(p.id);
+        if (!v) {
+          const osc = a.ctx.createOscillator();
+          const gain = a.ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = hz;
+          gain.gain.value = 0;
+          osc.connect(gain);
+          gain.connect(a.master);
+          osc.start();
+          v = { osc, gain };
+          a.voices.set(p.id, v);
+        }
+        v.osc.frequency.setTargetAtTime(hz, now, 0.03);
+        v.gain.gain.setTargetAtTime(amp, now, 0.06);
+      }
+    }
+    for (const [id, v] of a.voices) {
+      if (alive.has(id)) continue;
+      v.gain.gain.setTargetAtTime(0, now, 0.03);
+      v.osc.stop(now + 0.2);
+      a.voices.delete(id);
+    }
+  }, []);
 
   useEffect(() => {
     const synth = new ChiptuneSynth();
     synthRef.current = synth;
     synth.startMusic('dsp-chill');
-    const unsub = subscribeGlobalAudioMuted((muted) => {
-      setGlobalMuted(muted);
-    });
+    const unsub = subscribeGlobalAudioMuted((muted) => setGlobalMuted(muted));
     return () => {
       unsub();
       synth.dispose();
       synthRef.current = null;
+      const a = audioRef.current;
+      if (a) {
+        for (const v of a.voices.values()) v.osc.stop();
+        a.voices.clear();
+        void a.ctx.close().catch(() => {});
+        audioRef.current = null;
+      }
     };
   }, []);
 
@@ -351,13 +371,21 @@ export function NotchHunterGame() {
     synthRef.current?.setLocalMuted(!localAudioOn || paused);
   }, [localAudioOn, paused]);
 
+  // ---- size: only the canvas backing store is written ---------------------------------------
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const width = Math.max(200, Math.floor(el.clientWidth));
+      const width = Math.max(100, Math.floor(el.clientWidth));
       const height = Math.max(100, Math.floor(el.clientHeight));
-      sizeRef.current = { width, height };
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      sizeRef.current = { width, height, dpr };
+      const canvas = canvasRef.current;
+      if (canvas) {
+        canvas.width = Math.round(width * dpr);
+        canvas.height = Math.round(height * dpr);
+      }
+      staticDirtyRef.current = true;
     };
     updateSize();
     if (typeof ResizeObserver === 'undefined') {
@@ -369,19 +397,20 @@ export function NotchHunterGame() {
     return () => observer.disconnect();
   }, []);
 
-  const spawnImplosionParticles = useCallback((x: number, y: number, color: string, count = 22) => {
+  // ---- game actions -------------------------------------------------------------------------
+  const spawnBurst = useCallback((x: number, y: number, color: string, count: number) => {
     for (let i = 0; i < count; i += 1) {
-      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
-      const spd = 55 + Math.random() * 155;
+      const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.4;
+      const spd = 50 + Math.random() * 150;
       particlesRef.current.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
+        vy: Math.sin(ang) * spd - 30,
         life: 0,
-        maxLife: 0.42 + Math.random() * 0.28,
+        maxLife: 0.45 + Math.random() * 0.3,
         color,
-        size: 1.8 + Math.random() * 2.4,
+        size: 1.8 + Math.random() * 2.2,
       });
     }
   }, []);
@@ -394,259 +423,174 @@ export function NotchHunterGame() {
       setScore(0);
     }
     sim.levelNum = lvlNum;
-    sim.clearedInLevel = 0;
-    sim.headroomPct = 100;
-    sim.pausedForLevelModal = false;
-    sim.bombCharge = 100;
+    sim.cleared = 0;
+    sim.headroom = 100;
+    sim.lives = MAX_LIVES;
+    sim.combo = { combo: 0, bombReady: false };
+    sim.zap = { progress: 0, done: false };
+    sim.zapTargetId = -1;
+    sim.levelTime = 0;
+    sim.ended = false;
+    sim.endDelay = 0;
+    sim.pendingCard = null;
     sim.spawnCooldown = 0.25;
-
-    const initialCount = Math.min(lvl.maxSimultaneous, lvl.totalToClear);
     const fresh: DynamicPeak[] = [];
+    const initialCount = Math.min(lvl.maxSimultaneous, lvl.totalToClear);
     for (let i = 0; i < initialCount; i += 1) {
       fresh.push(createRandomPeak(nextPeakIdRef.current, lvl, fresh));
       nextPeakIdRef.current += 1;
     }
-    sim.spawnedInLevel = initialCount;
     peaksRef.current = fresh;
-    lasersRef.current = [];
-    implosionsRef.current = [];
     particlesRef.current = [];
-
+    ringsRef.current = [];
+    floatersRef.current = [];
+    collapsesRef.current = [];
     setLevelNum(lvlNum);
-    setClearedInLevel(0);
+    setCleared(0);
+    setLives(MAX_LIVES);
     setHeadroomPct(100);
-    setBombChargePct(100);
-    setActivePeakCount(fresh.length);
-    setLevelBanner(null);
-    setStatusMsg(`LV ${lvl.level} · ${lvl.title}: ${lvl.subtitle}`);
+    setPips(0);
+    setBombReady(false);
+    setTimeSec(0);
+    setHintVisible(true);
+    setEndCard(null);
   }, []);
 
-  const completeCurrentLevel = useCallback(() => {
+  const finishLevel = useCallback(() => {
     const sim = simRef.current;
-    sim.pausedForLevelModal = true;
-    const bonus = 150 + sim.levelNum * 80;
-    sim.score += bonus;
+    sim.ended = true;
+    sim.endDelay = 0.9;
+    peaksRef.current = [];
+    const t = sim.levelTime;
+    const stars = starsFromTable(STAR_TIMES_SEC, sim.levelNum, t);
+    const bestMap = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {});
+    const { record, newBest } = mergeBest(bestMap[String(sim.levelNum)], t, stars);
+    safeSetJson(BEST_KEY, { ...bestMap, [String(sim.levelNum)]: record });
+    sim.score += 150 + sim.levelNum * 80 + stars * 40;
     setScore(sim.score);
     synthRef.current?.playLevelUp();
-    setLevelBanner({
-      completedLevel: sim.levelNum,
-      isVictory: sim.levelNum >= LEVELS.length,
-    });
+    sim.pendingCard = {
+      failed: false,
+      level: sim.levelNum,
+      stars,
+      timeSec: t,
+      score: sim.score,
+      best: record,
+      newBest,
+      victory: sim.levelNum >= LEVELS.length,
+    };
   }, []);
 
-  const setNotchFromClientX = useCallback((clientX: number) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const padL = 10;
-    const padR = 10;
-    const plotW = Math.max(100, rect.width - padL - padR);
-    const u = clamp((clientX - rect.left - padL) / plotW, 0, 1);
-    simRef.current.notchNorm = u;
-    setNotchNorm(u);
-  }, []);
+  const addKillFx = useCallback(
+    (peak: DynamicPeak, color: string, big: boolean) => {
+      const sim = simRef.current;
+      const g = computeGeom(sizeRef.current.width, sizeRef.current.height);
+      const hz = peakCenterAt(peak, sim.elapsed);
+      const px = g.padL + freqHzToNorm(hz) * g.plotW;
+      const py = dbToY(g, peak.currentDb);
+      collapsesRef.current.push({ x: px, y: py, life: 0, maxLife: 0.38 });
+      ringsRef.current.push({ x: px, y: py, life: 0, maxLife: big ? 0.7 : 0.55, color, maxRadius: big ? 70 : 52 });
+      spawnBurst(px, py, color, big ? 26 : 22);
+      spawnBurst(px, py, '#FFFFFF', 8);
+      floatersRef.current.push({
+        x: px,
+        y: py,
+        text: `−${Math.round(peak.currentDb + 50)} dB`,
+        color: '#6EE7B7',
+        life: 0,
+        maxLife: 1.0,
+      });
+      playZapSound(hz);
+    },
+    [playZapSound, spawnBurst],
+  );
+
+  const killPeaks = useCallback(
+    (victims: DynamicPeak[], bomb: boolean) => {
+      const sim = simRef.current;
+      if (victims.length === 0) return;
+      const ids = new Set(victims.map((v) => v.id));
+      for (const v of victims) addKillFx(v, bomb ? '#C084FC' : '#4ADE80', bomb);
+      peaksRef.current = peaksRef.current.filter((p) => !ids.has(p.id));
+      const wasReady = sim.combo.bombReady;
+      if (bomb) {
+        sim.combo = consumeBomb(sim.combo);
+        sim.flashBomb = 1;
+        sim.score += Math.max(150, victims.length * 160);
+        synthRef.current?.playPowerup();
+      } else {
+        sim.combo = registerKills(sim.combo, victims.length);
+        sim.score += (100 + sim.levelNum * 25 + 15 * Math.min(8, sim.combo.combo)) * victims.length;
+        synthRef.current?.playPoint();
+        if (sim.combo.bombReady && !wasReady) {
+          const g = computeGeom(sizeRef.current.width, sizeRef.current.height);
+          floatersRef.current.push({
+            x: g.width / 2,
+            y: g.padT + g.plotH * 0.35,
+            text: 'Q-BOMB PRONTA!',
+            color: '#E9D5FF',
+            life: 0,
+            maxLife: 1.3,
+          });
+          synthRef.current?.playPowerup();
+        }
+      }
+      sim.cleared += victims.length;
+      sim.headroom = Math.min(100, sim.headroom + 8 * victims.length);
+      setScore(sim.score);
+      if (sim.cleared >= LEVELS[sim.levelNum - 1].totalToClear) finishLevel();
+    },
+    [addKillFx, finishLevel],
+  );
 
   const handleZap = useCallback(() => {
     const sim = simRef.current;
-    if (sim.pausedForLevelModal || sim.paused) return;
-
-    const { width, height } = sizeRef.current;
-    const padL = 10;
-    const padR = 10;
-    const padT = 16;
-    const padB = 24;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-    const crosshairX = padL + sim.notchNorm * plotW;
-    const currentNotchHz = normToFreqHz(sim.notchNorm);
-    const captureHalfWidthNorm = sim.qFactor <= 4.5 ? 0.115 : sim.qFactor <= 9 ? 0.08 : 0.058;
-
-    let hitCount = 0;
-    const remaining: DynamicPeak[] = [];
-
-    for (const peak of peaksRef.current) {
-      const centerHz = peakCenterAt(peak, sim.elapsedSec);
-      const peakNorm = freqHzToNorm(centerHz);
-      const distNorm = Math.abs(peakNorm - sim.notchNorm);
-      const notchGain = computeNotchMagSq(centerHz, currentNotchHz, sim.qFactor);
-
-      if (distNorm <= captureHalfWidthNorm || notchGain < 0.26) {
-        hitCount += 1;
-        const dbNorm = (clamp(peak.currentDb, DB_MIN, DB_MAX) - DB_MIN) / (DB_MAX - DB_MIN);
-        const px = padL + peakNorm * plotW;
-        const py = padT + plotH * (1 - dbNorm);
-        implosionsRef.current.push({
-          x: px,
-          y: py,
-          life: 0,
-          maxLife: 0.52,
-          color: peak.isHarmonicChild ? '#F472B6' : '#00E6FF',
-          maxRadius: 42,
-        });
-        spawnImplosionParticles(px, py, peak.isHarmonicChild ? '#F472B6' : '#F6E29C', 24);
-      } else {
-        remaining.push(peak);
-      }
-    }
-
-    lasersRef.current.push({
-      x: crosshairX,
-      life: 0,
-      maxLife: 0.28,
-      hit: hitCount > 0,
-    });
-
-    synthRef.current?.playShoot();
-
-    if (hitCount > 0) {
-      peaksRef.current = remaining;
-      const lvl = LEVELS[sim.levelNum - 1];
-      const points = hitCount * (120 + sim.levelNum * 25) + (hitCount > 1 ? 90 : 0);
-      sim.score += points;
-      sim.clearedInLevel += hitCount;
-      sim.headroomPct = Math.min(100, sim.headroomPct + hitCount * 7);
-      if (lvl.roomStorm) {
-        sim.bombCharge = Math.min(100, sim.bombCharge + hitCount * 35);
-      }
-
-      setScore(sim.score);
-      setClearedInLevel(Math.min(lvl.totalToClear, sim.clearedInLevel));
-      setHeadroomPct(Math.round(sim.headroomPct));
-      setBombChargePct(Math.round(sim.bombCharge));
-      setActivePeakCount(remaining.length);
-      synthRef.current?.playPoint();
-
-      if (sim.clearedInLevel >= lvl.totalToClear) {
-        peaksRef.current = [];
-        completeCurrentLevel();
-      } else {
-        setStatusMsg(
-          `ZAP! +${points} pt · ${Math.max(0, lvl.totalToClear - sim.clearedInLevel)} rimasti`,
-        );
-      }
+    if (sim.ended || sim.paused) return;
+    ensureAudio();
+    const notchHz = normToFreqHz(sim.notchNorm);
+    const q = qFromNorm(sim.qNorm);
+    const list = peaksRef.current;
+    const idx = pickArmedPeak(
+      list.map((p) => ({ hz: peakCenterAt(p, sim.elapsed), q: p.resonanceQ })),
+      notchHz,
+      q,
+    );
+    if (idx >= 0) {
+      killPeaks([list[idx]], false);
+      sim.zap = { progress: 0, done: false };
     } else {
-      setStatusMsg('Fuori bersaglio: trascina la maniglia oro sul picco rosso!');
-    }
-  }, [completeCurrentLevel, spawnImplosionParticles]);
-
-  const handleTriggerQBomb = useCallback(() => {
-    const sim = simRef.current;
-    if (sim.pausedForLevelModal || sim.paused) return;
-    if (sim.bombCharge < 100) {
-      setStatusMsg(
-        `Q-BOMB in carica (${Math.round(sim.bombCharge)}%) — elimina picchi per ricaricare!`,
-      );
-      synthRef.current?.playBlip(false);
-      return;
-    }
-
-    const { width, height } = sizeRef.current;
-    const padL = 10;
-    const padR = 10;
-    const padT = 16;
-    const padB = 24;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-
-    const hitCount = peaksRef.current.length;
-    for (const peak of peaksRef.current) {
-      const centerHz = peakCenterAt(peak, sim.elapsedSec);
-      const peakNorm = freqHzToNorm(centerHz);
-      const dbNorm = (clamp(peak.currentDb, DB_MIN, DB_MAX) - DB_MIN) / (DB_MAX - DB_MIN);
-      const px = padL + peakNorm * plotW;
-      const py = padT + plotH * (1 - dbNorm);
-      implosionsRef.current.push({
-        x: px,
-        y: py,
+      sim.combo = registerMiss(sim.combo);
+      const g = computeGeom(sizeRef.current.width, sizeRef.current.height);
+      floatersRef.current.push({
+        x: g.padL + sim.notchNorm * g.plotW,
+        y: g.padT + g.plotH * (1 - sim.qNorm) - 22,
+        text: 'MISS',
+        color: '#FCA5A5',
         life: 0,
-        maxLife: 0.65,
-        color: '#A855F7',
-        maxRadius: 58,
+        maxLife: 0.8,
       });
-      spawnImplosionParticles(px, py, '#00E6FF', 26);
+      synthRef.current?.playBlip(false);
     }
+  }, [ensureAudio, killPeaks]);
 
-    lasersRef.current.push({
-      x: width * 0.5,
-      life: 0,
-      maxLife: 0.36,
-      hit: true,
-      isBomb: true,
-    });
+  const handleBomb = useCallback(() => {
+    const sim = simRef.current;
+    if (sim.ended || sim.paused || !sim.combo.bombReady) return;
+    ensureAudio();
+    killPeaks([...peaksRef.current], true);
+  }, [ensureAudio, killPeaks]);
 
-    sim.bombCharge = 0;
-    sim.bombFlash = 1;
-    peaksRef.current = [];
-    const lvl = LEVELS[sim.levelNum - 1];
-    const pts = Math.max(150, hitCount * 160);
-    sim.score += pts;
-    sim.clearedInLevel += hitCount;
-    sim.headroomPct = 100;
-
-    setScore(sim.score);
-    setBombChargePct(0);
-    setHeadroomPct(100);
-    setClearedInLevel(Math.min(lvl.totalToClear, sim.clearedInLevel));
-    setActivePeakCount(0);
-
-    synthRef.current?.playPowerup();
-
-    if (sim.clearedInLevel >= lvl.totalToClear) {
-      completeCurrentLevel();
-    } else {
-      setStatusMsg(`Q-BOMB DETONATA! Banda azzerata (+${pts} pt)`);
-    }
-  }, [completeCurrentLevel, spawnImplosionParticles]);
-
-  // Keyboard support for sweeping + ZAP + Q-BOMB
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (document.activeElement?.getAttribute('role') === 'slider') return;
-
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-        e.preventDefault();
-        keyNavRef.current.left = true;
-      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-        e.preventDefault();
-        keyNavRef.current.right = true;
-      } else if (e.key === ' ' || e.key === 'z' || e.key === 'Z') {
-        e.preventDefault();
-        handleZap();
-      } else if (e.key === 'x' || e.key === 'X' || e.key === 'b' || e.key === 'B') {
-        if (LEVELS[simRef.current.levelNum - 1].roomStorm) {
-          e.preventDefault();
-          handleTriggerQBomb();
-        }
-      }
-    };
-
-    const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
-        keyNavRef.current.left = false;
-      } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
-        keyNavRef.current.right = false;
-      }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('keyup', onKeyUp);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      window.removeEventListener('keyup', onKeyUp);
-    };
-  }, [handleTriggerQBomb, handleZap]);
-
-  const handleNextLevel = useCallback(() => {
-    if (!levelBanner) return;
-    if (levelBanner.isVictory) {
-      initLevelState(1, true);
-    } else {
-      initLevelState(levelBanner.completedLevel + 1, false);
-    }
+  const handleNext = useCallback(() => {
+    if (!endCard) return;
+    if (endCard.victory) initLevelState(1, true);
+    else initLevelState(endCard.level + 1, false);
     synthRef.current?.playBlip(true);
-  }, [initLevelState, levelBanner]);
+  }, [endCard, initLevelState]);
+
+  const handleRetry = useCallback(() => {
+    initLevelState(endCard ? endCard.level : simRef.current.levelNum, false);
+    synthRef.current?.playBlip(false);
+  }, [endCard, initLevelState]);
 
   const handleReset = useCallback(() => {
     setPaused(false);
@@ -654,714 +598,552 @@ export function NotchHunterGame() {
     synthRef.current?.playBlip(false);
   }, [initLevelState]);
 
+  // ---- keyboard -----------------------------------------------------------------------------
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const k = e.key;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') {
+        e.preventDefault();
+        keyRef.current.left = true;
+      } else if (k === 'ArrowRight' || k === 'd' || k === 'D') {
+        e.preventDefault();
+        keyRef.current.right = true;
+      } else if (k === 'ArrowUp' || k === 'w' || k === 'W') {
+        e.preventDefault();
+        keyRef.current.up = true;
+      } else if (k === 'ArrowDown' || k === 's' || k === 'S') {
+        e.preventDefault();
+        keyRef.current.down = true;
+      } else if (k === ' ' || k === 'z' || k === 'Z') {
+        e.preventDefault();
+        handleZap();
+      } else if (k === 'x' || k === 'X' || k === 'b' || k === 'B') {
+        e.preventDefault();
+        handleBomb();
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      const k = e.key;
+      if (k === 'ArrowLeft' || k === 'a' || k === 'A') keyRef.current.left = false;
+      else if (k === 'ArrowRight' || k === 'd' || k === 'D') keyRef.current.right = false;
+      else if (k === 'ArrowUp' || k === 'w' || k === 'W') keyRef.current.up = false;
+      else if (k === 'ArrowDown' || k === 's' || k === 'S') keyRef.current.down = false;
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [handleBomb, handleZap]);
+
+  // ---- pointer: x = frequency, y = Q, cursor above the finger -------------------------------
+  const applyPointer = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const g = computeGeom(sizeRef.current.width, sizeRef.current.height);
+    const fx = e.clientX - rect.left;
+    const fy = e.clientY - rect.top;
+    const off = e.pointerType === 'mouse' ? 0 : TOUCH_CURSOR_OFFSET;
+    const sim = simRef.current;
+    sim.notchNorm = clamp((fx - g.padL) / g.plotW, 0, 1);
+    sim.qNorm = clamp(1 - (fy - off - g.padT) / g.plotH, 0, 1);
+    sim.fingerX = fx;
+    sim.fingerY = fy;
+  }, []);
+
+  // ---- main loop ----------------------------------------------------------------------------
   useEffect(() => {
     let rafId = 0;
     let prevMs = performance.now();
-    let lastHudSyncMs = 0;
-    let lastWaterfallMs = 0;
+    let lastHudMs = 0;
+    const binDb = new Float32Array(BIN_COUNT);
+    const hold = new Float32Array(BIN_COUNT).fill(DB_MIN);
+    const holdAge = new Float32Array(BIN_COUNT);
+    const smooth = new Float32Array(BIN_COUNT).fill(DB_MIN);
+    const binF = new Float32Array(BIN_COUNT);
+    for (let i = 0; i < BIN_COUNT; i += 1) binF[i] = normToFreqHz(i / (BIN_COUNT - 1));
 
-    const renderFrame = (nowMs: number) => {
-      const dtSec = Math.min(0.035, Math.max(0.001, (nowMs - prevMs) / 1000));
+    const buildStatic = (g: Geom, dpr: number) => {
+      let c = staticRef.current;
+      if (!c) {
+        c = document.createElement('canvas');
+        staticRef.current = c;
+      }
+      c.width = Math.round(g.width * dpr);
+      c.height = Math.round(g.height * dpr);
+      const x = c.getContext('2d');
+      if (!x) return;
+      x.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const bg = x.createLinearGradient(0, 0, 0, g.height);
+      bg.addColorStop(0, '#0E1628');
+      bg.addColorStop(1, '#050811');
+      x.fillStyle = bg;
+      x.fillRect(0, 0, g.width, g.height);
+      // clip zone above 0 dB
+      const zeroY = dbToY(g, 0);
+      const zone = x.createLinearGradient(0, g.padT, 0, zeroY);
+      zone.addColorStop(0, 'rgba(239, 68, 68, 0.2)');
+      zone.addColorStop(1, 'rgba(239, 68, 68, 0.03)');
+      x.fillStyle = zone;
+      x.fillRect(g.padL, g.padT, g.plotW, zeroY - g.padT);
+      x.font = `600 ${g.fs}px JetBrains Mono, monospace`;
+      x.lineWidth = 1;
+      x.textBaseline = 'alphabetic';
+      for (const hz of FREQ_MINOR) {
+        const xx = Math.round(g.padL + freqHzToNorm(hz) * g.plotW) + 0.5;
+        x.strokeStyle = 'rgba(148, 163, 184, 0.07)';
+        x.beginPath();
+        x.moveTo(xx, g.padT);
+        x.lineTo(xx, g.padT + g.plotH);
+        x.stroke();
+      }
+      for (const hz of FREQ_LABELS) {
+        const xx = Math.round(g.padL + freqHzToNorm(hz) * g.plotW) + 0.5;
+        x.strokeStyle = 'rgba(148, 163, 184, 0.18)';
+        x.beginPath();
+        x.moveTo(xx, g.padT);
+        x.lineTo(xx, g.padT + g.plotH);
+        x.stroke();
+        x.fillStyle = '#94A3B8';
+        const label = hz >= 1000 ? `${hz / 1000}k` : `${hz}`;
+        x.textAlign = hz === F_MIN_HZ ? 'left' : hz === F_MAX_HZ ? 'right' : 'center';
+        x.fillText(label, hz === F_MIN_HZ ? xx + 1 : hz === F_MAX_HZ ? xx - 1 : xx, g.height - 5);
+      }
+      x.textAlign = 'left';
+      for (const db of DB_TICKS) {
+        const y = Math.round(dbToY(g, db)) + 0.5;
+        x.strokeStyle = db === 0 ? 'rgba(248, 113, 113, 0.55)' : 'rgba(148, 163, 184, 0.13)';
+        if (db === 0) x.setLineDash([5, 4]);
+        x.beginPath();
+        x.moveTo(g.padL, y);
+        x.lineTo(g.padL + g.plotW, y);
+        x.stroke();
+        x.setLineDash([]);
+        x.fillStyle = db === 0 ? 'rgba(252, 165, 165, 0.95)' : 'rgba(148, 163, 184, 0.7)';
+        x.fillText(`${db}`, g.padL + 3, y - 3);
+      }
+      x.strokeStyle = 'rgba(0, 230, 255, 0.3)';
+      x.lineWidth = 1.5;
+      x.strokeRect(0.75, 0.75, g.width - 1.5, g.height - 1.5);
+      staticDirtyRef.current = false;
+    };
+
+    const frame = (nowMs: number) => {
+      const dt = Math.min(0.035, Math.max(0.001, (nowMs - prevMs) / 1000));
       prevMs = nowMs;
-
       const sim = simRef.current;
       const gp = pollPrimaryGamepad();
 
-      if (gp.pausePressed && !prevGamepadBtnRef.current.pause) {
-        setPaused((p) => !p);
-      }
-      prevGamepadBtnRef.current.pause = gp.pausePressed;
-
+      if (gp.pausePressed && !prevPadRef.current.pause) setPaused((p) => !p);
+      prevPadRef.current.pause = gp.pausePressed;
       if (!sim.paused) {
-        if (gp.actionA && !prevGamepadBtnRef.current.a) {
-          handleZap();
-        }
-        if (gp.actionB && !prevGamepadBtnRef.current.b && LEVELS[sim.levelNum - 1].roomStorm) {
-          handleTriggerQBomb();
-        }
+        if (gp.actionA && !prevPadRef.current.a) handleZap();
+        if (gp.actionB && !prevPadRef.current.b) handleBomb();
       }
-      prevGamepadBtnRef.current.a = gp.actionA;
-      prevGamepadBtnRef.current.b = gp.actionB;
+      prevPadRef.current.a = gp.actionA;
+      prevPadRef.current.b = gp.actionB;
 
       const lvl = LEVELS[sim.levelNum - 1];
-      let clippingOverflowDb = 0;
 
       if (!sim.paused) {
-        sim.elapsedSec += dtSec;
-        if (sim.softResetFlash > 0) sim.softResetFlash = Math.max(0, sim.softResetFlash - dtSec);
-        if (sim.bombFlash > 0) sim.bombFlash = Math.max(0, sim.bombFlash - dtSec * 1.9);
+        sim.elapsed += dt;
+        sim.flashRed = Math.max(0, sim.flashRed - dt * 2);
+        sim.flashBomb = Math.max(0, sim.flashBomb - dt * 1.9);
 
-        const keyAxis = (keyNavRef.current.right ? 1 : 0) - (keyNavRef.current.left ? 1 : 0);
-        const moveX = keyAxis !== 0 ? keyAxis : gp.x;
-        if (Math.abs(moveX) > 0.05 && !sim.pausedForLevelModal) {
-          sim.notchNorm = clamp(sim.notchNorm + moveX * 0.58 * dtSec, 0, 1);
-        }
+        if (!sim.ended) {
+          sim.levelTime += dt;
+          const kx = (keyRef.current.right ? 1 : 0) - (keyRef.current.left ? 1 : 0);
+          const ky = (keyRef.current.up ? 1 : 0) - (keyRef.current.down ? 1 : 0);
+          const mx = kx !== 0 ? kx : gp.x;
+          const my = ky !== 0 ? ky : -gp.y;
+          if (Math.abs(mx) > 0.05) sim.notchNorm = clamp(sim.notchNorm + mx * 0.5 * dt, 0, 1);
+          if (Math.abs(my) > 0.05) sim.qNorm = clamp(sim.qNorm + my * 0.6 * dt, 0, 1);
 
-        if (!sim.pausedForLevelModal) {
-          if (lvl.roomStorm && sim.bombCharge < 100) {
-            sim.bombCharge = Math.min(100, sim.bombCharge + 9.5 * dtSec);
-          }
+          const notchHz = normToFreqHz(sim.notchNorm);
+          const q = qFromNorm(sim.qNorm);
 
-          const remainingNeeded = lvl.totalToClear - sim.clearedInLevel;
-          if (peaksRef.current.length < Math.min(lvl.maxSimultaneous, remainingNeeded)) {
-            sim.spawnCooldown -= dtSec;
+          const remaining = lvl.totalToClear - sim.cleared;
+          if (peaksRef.current.length < Math.min(lvl.maxSimultaneous, remaining)) {
+            sim.spawnCooldown -= dt;
             if (sim.spawnCooldown <= 0) {
-              const np = createRandomPeak(nextPeakIdRef.current, lvl, peaksRef.current);
+              peaksRef.current = [...peaksRef.current, createRandomPeak(nextPeakIdRef.current, lvl, peaksRef.current)];
               nextPeakIdRef.current += 1;
-              peaksRef.current = [...peaksRef.current, np];
-              sim.spawnedInLevel += 1;
               sim.spawnCooldown = lvl.roomStorm ? 0.35 : 0.65;
             }
           }
 
-          const currentNotchHz = normToFreqHz(sim.notchNorm);
-          const nextPeaks: DynamicPeak[] = [];
-          const newlySpawnedChildren: DynamicPeak[] = [];
-          let suppressedAny = false;
-
+          let overflow = 0;
+          const children: DynamicPeak[] = [];
           for (const peak of peaksRef.current) {
-            const centerHz = peakCenterAt(peak, sim.elapsedSec);
-            const notchGain = computeNotchMagSq(centerHz, currentNotchHz, sim.qFactor);
-            const notchAttenDb = -10 * Math.log10(Math.max(1e-4, notchGain));
-
-            if (notchAttenDb > 10) {
-              peak.currentDb -= (3.2 + notchAttenDb * 0.22) * dtSec;
-            } else {
-              peak.currentDb = Math.min(
-                peak.targetDb,
-                peak.currentDb + peak.growthRateDbPerSec * dtSec,
-              );
-            }
-
-            if (lvl.harmonicCascade && !peak.cascadeSpawned && peak.cascadeTimerSec > 0) {
-              peak.cascadeTimerSec -= dtSec;
+            const hz = peakCenterAt(peak, sim.elapsed);
+            const att = attenuationDb(hz, notchHz, q);
+            if (att > 10) peak.currentDb = Math.max(-34, peak.currentDb - (3.2 + att * 0.22) * dt);
+            else peak.currentDb = Math.min(peak.targetDb, peak.currentDb + peak.growthRateDbPerSec * dt);
+            if (!peak.cascadeSpawned && peak.cascadeTimerSec > 0) {
+              peak.cascadeTimerSec -= dt;
               if (peak.cascadeTimerSec <= 0) {
                 peak.cascadeSpawned = true;
-                const harmHz = clamp(centerHz * 2, F_MIN_HZ + 120, F_MAX_HZ - 240);
-                const child = createRandomPeak(
-                  nextPeakIdRef.current,
-                  lvl,
-                  peaksRef.current,
-                  harmHz,
-                  true,
-                );
+                const harmHz = clamp(hz * 2, F_MIN_HZ + 120, F_MAX_HZ - 240);
+                children.push(createRandomPeak(nextPeakIdRef.current, lvl, peaksRef.current, harmHz, true));
                 nextPeakIdRef.current += 1;
-                newlySpawnedChildren.push(child);
                 synthRef.current?.playHit();
-                setStatusMsg(`CASCATA ARMONICA! 2ª armonica generata a ${formatHz(harmHz)}`);
               }
             }
+            const eff = peak.currentDb - att * 0.85;
+            if (eff > 0) overflow += eff + 0.8;
+          }
+          if (children.length > 0) peaksRef.current = [...peaksRef.current, ...children];
 
-            const effectiveDb = peak.currentDb - notchAttenDb * 0.85;
-            if (effectiveDb > CLIP_LIMIT_DB) {
-              clippingOverflowDb += effectiveDb - CLIP_LIMIT_DB + 0.8;
-            }
+          sim.clipping = overflow > 0;
+          if (overflow > 0) sim.headroom = Math.max(0, sim.headroom - (5.4 + overflow * 2.2) * dt);
+          else sim.headroom = Math.min(100, sim.headroom + 3.4 * dt);
 
-            if (peak.currentDb < -34) {
-              suppressedAny = true;
-              sim.score += 100 + sim.levelNum * 20;
-              sim.clearedInLevel += 1;
-              const peakNorm = freqHzToNorm(centerHz);
-              const { width, height } = sizeRef.current;
-              const px = 10 + peakNorm * (width - 20);
-              const py = height * 0.55;
-              implosionsRef.current.push({
-                x: px,
-                y: py,
-                life: 0,
-                maxLife: 0.48,
-                color: '#10B981',
-                maxRadius: 38,
-              });
-              spawnImplosionParticles(px, py, '#4ADE80', 18);
+          if (sim.headroom <= 0) {
+            sim.lives -= 1;
+            sim.combo = registerMiss(sim.combo);
+            sim.flashRed = 1;
+            synthRef.current?.playFail();
+            setLives(sim.lives);
+            if (sim.lives <= 0) {
+              sim.ended = true;
+              sim.endDelay = 0.7;
+              sim.pendingCard = {
+                failed: true,
+                level: sim.levelNum,
+                stars: 0,
+                timeSec: sim.levelTime,
+                score: sim.score,
+                victory: false,
+              };
             } else {
-              nextPeaks.push(peak);
+              sim.headroom = 70;
+              for (const p of peaksRef.current) p.currentDb = Math.min(p.currentDb, -12);
+              floatersRef.current.push({ x: 60, y: 60, text: 'CLIP! −1 vita', color: '#FCA5A5', life: 0, maxLife: 1.2 });
             }
           }
 
-          peaksRef.current =
-            newlySpawnedChildren.length > 0 ? [...nextPeaks, ...newlySpawnedChildren] : nextPeaks;
-
-          if (suppressedAny) {
-            synthRef.current?.playPoint();
-            if (sim.clearedInLevel >= lvl.totalToClear) {
-              peaksRef.current = [];
-              completeCurrentLevel();
+          // auto-zap: notch centred on a peak with an adequate Q
+          const list = peaksRef.current;
+          const idx = pickArmedPeak(
+            list.map((p) => ({ hz: peakCenterAt(p, sim.elapsed), q: p.resonanceQ })),
+            notchHz,
+            q,
+          );
+          if (idx >= 0) {
+            const target = list[idx];
+            if (sim.zapTargetId !== target.id) sim.zap = { progress: 0, done: false };
+            sim.zapTargetId = target.id;
+            sim.armed = true;
+            sim.zap = stepHoldTimer(sim.zap, true, dt, ZAP_HOLD_SEC);
+            if (sim.zap.done) {
+              sim.zap = { progress: 0, done: false };
+              sim.zapTargetId = -1;
+              killPeaks([target], false);
             }
-          }
-
-          if (clippingOverflowDb > 0) {
-            sim.headroomPct = Math.max(
-              0,
-              sim.headroomPct - (5.4 + clippingOverflowDb * 2.2) * dtSec,
-            );
           } else {
-            sim.headroomPct = Math.min(100, sim.headroomPct + 3.4 * dtSec);
+            sim.armed = false;
+            sim.zapTargetId = -1;
+            sim.zap = stepHoldTimer(sim.zap, false, dt, ZAP_HOLD_SEC);
           }
-
-          if (sim.headroomPct <= 0) {
-            sim.headroomPct = 100;
-            sim.softResetFlash = 1.0;
-            const resetPeak = createRandomPeak(nextPeakIdRef.current, lvl, []);
-            nextPeakIdRef.current += 1;
-            peaksRef.current = [resetPeak];
-            setStatusMsg('PROTEZIONE CLIP — Ripartenza morbida anti-stress!');
-            synthRef.current?.playHit();
+        } else if (sim.endDelay > 0) {
+          sim.endDelay -= dt;
+          if (sim.endDelay <= 0 && sim.pendingCard) {
+            setEndCard(sim.pendingCard);
+            sim.pendingCard = null;
           }
         }
 
-        lasersRef.current = lasersRef.current.filter((l) => {
-          l.life += dtSec;
-          return l.life < l.maxLife;
-        });
-        implosionsRef.current = implosionsRef.current.filter((r) => {
-          r.life += dtSec;
-          return r.life < r.maxLife;
-        });
-        const aliveParticles: SparkParticle[] = [];
+        const ps: Particle[] = [];
         for (const p of particlesRef.current) {
-          p.life += dtSec;
+          p.life += dt;
           if (p.life < p.maxLife) {
-            p.x += p.vx * dtSec;
-            p.y += p.vy * dtSec;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
             p.vx *= 0.93;
-            p.vy *= 0.93;
-            aliveParticles.push(p);
+            p.vy = p.vy * 0.93 + 90 * dt;
+            ps.push(p);
           }
         }
-        particlesRef.current = aliveParticles;
+        particlesRef.current = ps;
+        ringsRef.current = ringsRef.current.filter((r) => (r.life += dt) < r.maxLife);
+        floatersRef.current = floatersRef.current.filter((f) => (f.life += dt) < f.maxLife);
+        collapsesRef.current = collapsesRef.current.filter((c) => (c.life += dt) < c.maxLife);
       }
 
-      const currentNotchHz = normToFreqHz(sim.notchNorm);
+      const notchHz = normToFreqHz(sim.notchNorm);
+      const q = qFromNorm(sim.qNorm);
+      updateWhistles(peaksRef.current, sim.elapsed, notchHz, q);
 
-      if (nowMs - lastHudSyncMs >= 55) {
-        lastHudSyncMs = nowMs;
-        setNotchNorm(sim.notchNorm);
-        setScore(sim.score);
-        setClearedInLevel(Math.min(lvl.totalToClear, sim.clearedInLevel));
-        setHeadroomPct(Math.round(sim.headroomPct));
-        setActivePeakCount(peaksRef.current.length);
-        setBombChargePct(Math.round(sim.bombCharge));
+      if (nowMs - lastHudMs >= 80) {
+        lastHudMs = nowMs;
+        setCleared(sim.cleared);
+        setHeadroomPct(Math.round(sim.headroom));
+        setPips(comboPips(sim.combo));
+        setBombReady(sim.combo.bombReady);
+        setTimeSec(Math.floor(sim.levelTime));
+        setHintVisible(sim.levelTime < 6);
       }
 
-      // Compute FFT Spectrum bins (post-notch)
-      const binDbs: number[] = new Array(BIN_COUNT);
-      let hottestDb = -90;
-      for (let i = 0; i < BIN_COUNT; i += 1) {
-        const u = i / (BIN_COUNT - 1);
-        const f = normToFreqHz(u);
-        const shimmer =
-          0.6 * Math.sin(sim.elapsedSec * 7.8 + i * 0.45) +
-          0.35 * Math.cos(sim.elapsedSec * 11.4 + i * 0.85);
-        const basePwr = evalSpectrumPower(f, peaksRef.current, sim.elapsedSec);
-        const g = computeNotchMagSq(f, currentNotchHz, sim.qFactor);
-        const outDb = 10 * Math.log10(Math.max(1e-9, basePwr * g)) + shimmer;
-        binDbs[i] = outDb;
-        if (outDb > hottestDb) hottestDb = outDb;
-      }
-
-      if (!waterfallCanvasRef.current) {
-        const wf = document.createElement('canvas');
-        wf.width = BIN_COUNT;
-        wf.height = 84;
-        const wfCtx = wf.getContext('2d');
-        if (wfCtx) {
-          wfCtx.fillStyle = '#050b14';
-          wfCtx.fillRect(0, 0, wf.width, wf.height);
-        }
-        waterfallCanvasRef.current = wf;
-      }
-
-      const wf = waterfallCanvasRef.current;
-      if (wf && !sim.paused && nowMs - lastWaterfallMs >= 42) {
-        lastWaterfallMs = nowMs;
-        const wfCtx = wf.getContext('2d');
-        if (wfCtx) {
-          wfCtx.drawImage(wf, 0, 0, wf.width, wf.height - 2, 0, 2, wf.width, wf.height - 2);
-          const rowImg = wfCtx.createImageData(BIN_COUNT, 2);
-          for (let i = 0; i < BIN_COUNT; i += 1) {
-            const [r, g, b] = waterfallColorForDb(binDbs[i]);
-            for (let row = 0; row < 2; row += 1) {
-              const idx = (row * BIN_COUNT + i) * 4;
-              rowImg.data[idx] = r;
-              rowImg.data[idx + 1] = g;
-              rowImg.data[idx + 2] = b;
-              rowImg.data[idx + 3] = 255;
-            }
-          }
-          wfCtx.putImageData(rowImg, 0, 0);
-        }
-      }
-
+      // ---- draw ----
       const canvas = canvasRef.current;
-      if (canvas) {
-        const { width, height } = sizeRef.current;
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = Math.round(width * dpr);
-        const targetH = Math.round(height * dpr);
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
+      const ctx = canvas?.getContext('2d');
+      if (canvas && ctx) {
+        const { width, height, dpr } = sizeRef.current;
+        const g = computeGeom(width, height);
+        if (staticDirtyRef.current || !staticRef.current) buildStatic(g, dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (staticRef.current) ctx.drawImage(staticRef.current, 0, 0, width, height);
+        const bottomY = g.padT + g.plotH;
+        const zeroY = dbToY(g, 0);
+
+        // spectrum bins (post-notch), smoothed + peak hold
+        for (let i = 0; i < BIN_COUNT; i += 1) {
+          const f = binF[i];
+          const shimmer = 0.5 * Math.sin(sim.elapsed * 7.8 + i * 0.45) + 0.3 * Math.cos(sim.elapsed * 11.4 + i * 0.85);
+          const base = evalSpectrumPower(f, peaksRef.current, sim.elapsed);
+          const out = 10 * Math.log10(Math.max(1e-9, base * notchMagSq(f, notchHz, q))) + shimmer;
+          binDb[i] = out;
+          if (!sim.paused) {
+            const rate = out > smooth[i] ? 24 : 7;
+            smooth[i] += (out - smooth[i]) * Math.min(1, dt * rate);
+            if (smooth[i] >= hold[i]) {
+              hold[i] = smooth[i];
+              holdAge[i] = 0;
+            } else {
+              holdAge[i] += dt;
+              if (holdAge[i] > 0.6) hold[i] = Math.max(smooth[i], hold[i] - 16 * dt);
+            }
+          }
+        }
+        const xs = (i: number) => g.padL + (i / (BIN_COUNT - 1)) * g.plotW;
+        const line = new Path2D();
+        line.moveTo(xs(0), dbToY(g, smooth[0]));
+        for (let i = 1; i < BIN_COUNT - 1; i += 1) {
+          const mx = (xs(i) + xs(i + 1)) / 2;
+          const my = (dbToY(g, smooth[i]) + dbToY(g, smooth[i + 1])) / 2;
+          line.quadraticCurveTo(xs(i), dbToY(g, smooth[i]), mx, my);
+        }
+        line.lineTo(xs(BIN_COUNT - 1), dbToY(g, smooth[BIN_COUNT - 1]));
+        const area = new Path2D(line);
+        area.lineTo(xs(BIN_COUNT - 1), bottomY);
+        area.lineTo(xs(0), bottomY);
+        area.closePath();
+        const fillG = ctx.createLinearGradient(0, g.padT, 0, bottomY);
+        fillG.addColorStop(0, 'rgba(244, 63, 94, 0.5)');
+        fillG.addColorStop(0.35, 'rgba(245, 158, 11, 0.32)');
+        fillG.addColorStop(1, 'rgba(0, 230, 255, 0.06)');
+        ctx.fillStyle = fillG;
+        ctx.fill(area);
+
+        // peak hold
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.32)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        for (let i = 0; i < BIN_COUNT; i += 1) {
+          const y = dbToY(g, hold[i]);
+          if (i === 0) ctx.moveTo(xs(i), y);
+          else ctx.lineTo(xs(i), y);
+        }
+        ctx.stroke();
+
+        // howling peaks: pulsing red columns + marker
+        ctx.font = `700 ${g.fs}px JetBrains Mono, monospace`;
+        ctx.textAlign = 'center';
+        for (const peak of peaksRef.current) {
+          const hz = peakCenterAt(peak, sim.elapsed);
+          const px = g.padL + freqHzToNorm(hz) * g.plotW;
+          const py = dbToY(g, peak.currentDb);
+          const col = peak.isHarmonicChild ? '232, 121, 249' : '239, 68, 68';
+          const ph = 0.5 + 0.5 * Math.sin(sim.elapsed * (peak.currentDb > -6 ? 14 : 9) + peak.id);
+          const col2 = ctx.createLinearGradient(0, py, 0, bottomY);
+          col2.addColorStop(0, `rgba(${col}, ${0.35 + 0.4 * ph})`);
+          col2.addColorStop(1, `rgba(${col}, 0)`);
+          ctx.fillStyle = col2;
+          ctx.fillRect(px - 7, py, 14, bottomY - py);
+          const ringR = 7 + ph * 4;
+          ctx.strokeStyle = `rgba(${col}, ${0.65 + 0.35 * ph})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(px, py, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = `rgb(${col})`;
+          ctx.beginPath();
+          ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+          ctx.fill();
+          if (!peak.cascadeSpawned && peak.cascadeTimerSec > 0) {
+            const frac = clamp(peak.cascadeTimerSec / (lvl.roomStorm ? 4.4 : 5.2), 0, 1);
+            ctx.strokeStyle = '#F472B6';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(px, py, ringR + 4.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
+            ctx.stroke();
+          }
+          if (sim.zapTargetId === peak.id) {
+            ctx.strokeStyle = GREEN;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(px, py, ringR + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sim.zap.progress);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#FEE2E2';
+          ctx.strokeStyle = 'rgba(5, 8, 17, 0.85)';
+          ctx.lineWidth = 3;
+          const ly = Math.max(g.padT + g.fs + 2, py - ringR - 6);
+          const lx = clamp(px, g.padL + 28, g.padL + g.plotW - 28);
+          ctx.strokeText(formatHz(hz), lx, ly);
+          ctx.fillText(formatHz(hz), lx, ly);
         }
 
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.save();
-          ctx.scale(dpr, dpr);
+        // spectrum line on top of the peaks
+        const hot = Math.max(...Array.from(smooth));
+        ctx.strokeStyle = hot > 0 ? '#FB7185' : hot > -18 ? GOLD : '#5EEAD4';
+        ctx.lineWidth = 2;
+        ctx.stroke(line);
 
-          const padL = 10;
-          const padR = 10;
-          const padT = 16;
-          const padB = 24;
-          const plotW = width - padL - padR;
-          const plotH = height - padT - padB;
+        // notch as an EQ curve with band + node
+        const cx = g.padL + sim.notchNorm * g.plotW;
+        const cy = g.padT + g.plotH * (1 - sim.qNorm);
+        const bandCol = sim.armed ? GREEN : GOLD;
+        const halfBw = notchHz / (2 * q);
+        const bx0 = g.padL + freqHzToNorm(Math.max(F_MIN_HZ, notchHz - halfBw)) * g.plotW;
+        const bx1 = g.padL + freqHzToNorm(Math.min(F_MAX_HZ, notchHz + halfBw)) * g.plotW;
+        ctx.fillStyle = sim.armed ? 'rgba(74, 222, 128, 0.12)' : 'rgba(246, 226, 156, 0.08)';
+        ctx.fillRect(bx0, g.padT, Math.max(2, bx1 - bx0), g.plotH);
+        ctx.strokeStyle = sim.armed ? 'rgba(74, 222, 128, 0.55)' : 'rgba(246, 226, 156, 0.4)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(bx0, g.padT);
+        ctx.lineTo(bx0, bottomY);
+        ctx.moveTo(bx1, g.padT);
+        ctx.lineTo(bx1, bottomY);
+        ctx.stroke();
+        ctx.setLineDash([]);
 
-          const dbToY = (db: number) => {
-            const norm = (clamp(db, DB_MIN, DB_MAX) - DB_MIN) / (DB_MAX - DB_MIN);
-            return padT + plotH * (1 - norm);
-          };
+        const curve = new Path2D();
+        for (let i = 0; i < BIN_COUNT; i += 1) {
+          const fdb = 10 * Math.log10(Math.max(1e-5, notchMagSq(binF[i], notchHz, q)));
+          const y = dbToY(g, fdb);
+          if (i === 0) curve.moveTo(xs(i), y);
+          else curve.lineTo(xs(i), y);
+        }
+        const curveFill = new Path2D(curve);
+        curveFill.lineTo(xs(BIN_COUNT - 1), zeroY);
+        curveFill.lineTo(xs(0), zeroY);
+        curveFill.closePath();
+        ctx.fillStyle = sim.armed ? 'rgba(74, 222, 128, 0.2)' : 'rgba(246, 226, 156, 0.16)';
+        ctx.fill(curveFill);
+        ctx.strokeStyle = bandCol;
+        ctx.lineWidth = 2.4;
+        ctx.stroke(curve);
 
-          // FabFilter Pro-Q / Cubase Multi-Layer Studio Analyzer Backdrop
-          const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-          bgGrad.addColorStop(0, '#0C1322');
-          bgGrad.addColorStop(0.55, '#09101C');
-          bgGrad.addColorStop(1, '#050811');
-          ctx.fillStyle = bgGrad;
+        // guide line + finger + node
+        ctx.strokeStyle = 'rgba(165, 243, 252, 0.7)';
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(cx, g.padT);
+        ctx.lineTo(cx, bottomY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (dragIdRef.current !== null && sim.fingerY >= 0 && sim.fingerY - cy > 12) {
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.4)';
+          ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
+          ctx.beginPath();
+          ctx.arc(sim.fingerX, sim.fingerY, 18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        const nr = dragIdRef.current !== null ? 12 : 10;
+        ctx.fillStyle = bandCol;
+        ctx.beginPath();
+        ctx.arc(cx, cy, nr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#0B1220';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        if (sim.armed || sim.zap.progress > 0) {
+          ctx.strokeStyle = GREEN;
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(cx, cy, nr + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sim.zap.progress);
+          ctx.stroke();
+        }
+        ctx.font = `800 ${g.fs}px JetBrains Mono, monospace`;
+        ctx.textAlign = 'center';
+        const tag = `${formatHz(notchHz)} · Q${q.toFixed(1)}`;
+        const tagY = cy - nr - 10 > g.padT + g.fs + 2 ? cy - nr - 10 : cy + nr + g.fs + 8;
+        const tagX = clamp(cx, g.padL + 52, g.padL + g.plotW - 52);
+        ctx.strokeStyle = 'rgba(5, 8, 17, 0.9)';
+        ctx.lineWidth = 3;
+        ctx.strokeText(tag, tagX, tagY);
+        ctx.fillStyle = bandCol;
+        ctx.fillText(tag, tagX, tagY);
+
+        // collapses, rings, particles, floaters
+        for (const c of collapsesRef.current) {
+          const p = c.life / c.maxLife;
+          const top = c.y + (bottomY - c.y) * p * p;
+          ctx.fillStyle = `rgba(255, 255, 255, ${0.8 * (1 - p)})`;
+          const w = 10 * (1 - p) + 1;
+          ctx.fillRect(c.x - w / 2, top, w, bottomY - top);
+        }
+        for (const r of ringsRef.current) {
+          const p = clamp(r.life / r.maxLife, 0, 1);
+          ctx.strokeStyle = r.color;
+          ctx.globalAlpha = (1 - p) * 0.9;
+          ctx.lineWidth = 3 * (1 - p) + 0.8;
+          ctx.beginPath();
+          ctx.arc(r.x, r.y, 6 + p * r.maxRadius, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        for (const p of particlesRef.current) {
+          ctx.globalAlpha = Math.max(0, 1 - p.life / p.maxLife);
+          ctx.fillStyle = p.color;
+          ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+        }
+        ctx.globalAlpha = 1;
+        ctx.font = `800 ${g.fs + 3}px JetBrains Mono, monospace`;
+        ctx.textAlign = 'center';
+        for (const f of floatersRef.current) {
+          const p = f.life / f.maxLife;
+          ctx.globalAlpha = p < 0.7 ? 1 : 1 - (p - 0.7) / 0.3;
+          const fy = f.y - 14 - p * 34;
+          const fx = clamp(f.x, g.padL + 50, g.padL + g.plotW - 50);
+          ctx.strokeStyle = 'rgba(5, 8, 17, 0.9)';
+          ctx.lineWidth = 3.5;
+          ctx.strokeText(f.text, fx, fy);
+          ctx.fillStyle = f.color;
+          ctx.fillText(f.text, fx, fy);
+        }
+        ctx.globalAlpha = 1;
+
+        if (sim.flashRed > 0) {
+          ctx.fillStyle = `rgba(239, 68, 68, ${sim.flashRed * 0.3})`;
           ctx.fillRect(0, 0, width, height);
-
-          // Depth Waterfall Undertone
-          if (wf) {
-            ctx.save();
-            ctx.globalAlpha = 0.42;
-            ctx.imageSmoothingEnabled = true;
-            ctx.drawImage(wf, padL, padT, plotW, plotH);
-            ctx.restore();
-          }
-
-          if (sim.softResetFlash > 0) {
-            ctx.fillStyle = `rgba(245, 158, 11, ${sim.softResetFlash * 0.2})`;
-            ctx.fillRect(0, 0, width, height);
-          }
-          if (sim.bombFlash > 0) {
-            ctx.fillStyle = `rgba(168, 85, 247, ${sim.bombFlash * 0.3})`;
-            ctx.fillRect(0, 0, width, height);
-          }
-
-          // Crisp dB & Hz Grid (Pro-Q style)
-          ctx.lineWidth = 1;
-          ctx.font = '600 9.5px JetBrains Mono, monospace';
-          for (const dbTick of [0, -12, -24, -36, -48]) {
-            const y = dbToY(dbTick);
-            ctx.strokeStyle =
-              dbTick === 0 ? 'rgba(248, 113, 113, 0.35)' : 'rgba(148, 163, 184, 0.14)';
-            ctx.beginPath();
-            ctx.moveTo(padL, y);
-            ctx.lineTo(padL + plotW, y);
-            ctx.stroke();
-            ctx.fillStyle =
-              dbTick === 0 ? 'rgba(248, 113, 113, 0.92)' : 'rgba(148, 163, 184, 0.72)';
-            ctx.fillText(`${dbTick} dB`, padL + 3, y - 3);
-          }
-
-          for (const tickHz of FREQ_TICKS) {
-            const u = freqHzToNorm(tickHz);
-            const x = padL + u * plotW;
-            ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-            ctx.beginPath();
-            ctx.moveTo(x, padT);
-            ctx.lineTo(x, padT + plotH);
-            ctx.stroke();
-            ctx.fillStyle = '#94A3B8';
-            const label = tickHz >= 1000 ? `${tickHz / 1000}k` : `${tickHz}`;
-            const offset = tickHz === 8000 ? -18 : tickHz === 200 ? 2 : -10;
-            ctx.fillText(label, x + offset, height - 7);
-          }
-
-          // 0 dB Clip Warning Line
-          const zeroY = dbToY(0);
-          ctx.save();
-          ctx.strokeStyle =
-            clippingOverflowDb > 0 ? 'rgba(239, 68, 68, 0.95)' : 'rgba(245, 158, 11, 0.55)';
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(padL, zeroY);
-          ctx.lineTo(padL + plotW, zeroY);
-          ctx.stroke();
-          ctx.restore();
-
-          // Shaded Spectrum Fill Under FFT Curve (Pro-Q translucent fill)
-          ctx.save();
-          const fillGrad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
-          fillGrad.addColorStop(0, 'rgba(244, 63, 94, 0.28)');
-          fillGrad.addColorStop(0.45, 'rgba(212, 175, 55, 0.18)');
-          fillGrad.addColorStop(1, 'rgba(0, 230, 255, 0.04)');
-          ctx.fillStyle = fillGrad;
-          ctx.beginPath();
-          ctx.moveTo(padL, padT + plotH);
-          for (let i = 0; i < BIN_COUNT; i += 1) {
-            const x = padL + (i / (BIN_COUNT - 1)) * plotW;
-            const y = dbToY(binDbs[i]);
-            ctx.lineTo(x, y);
-          }
-          ctx.lineTo(padL + plotW, padT + plotH);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-
-          // Volumetric Glowing Cyan / Amber / Crimson Studio Spectrum Columns
-          const barSlotW = plotW / BAR_COUNT;
-          const barW = Math.max(1.8, barSlotW - 2);
-          for (let b = 0; b < BAR_COUNT; b += 1) {
-            const binIdx = Math.min(
-              BIN_COUNT - 1,
-              Math.round((b / (BAR_COUNT - 1)) * (BIN_COUNT - 1)),
-            );
-            const db = binDbs[binIdx];
-            const barTopY = dbToY(db);
-            const barH = Math.max(2, padT + plotH - barTopY);
-            const bx = padL + b * barSlotW + 1;
-
-            ctx.save();
-            const colGrad = ctx.createLinearGradient(0, barTopY, 0, padT + plotH);
-            if (db > 0) {
-              colGrad.addColorStop(0, 'rgba(253, 164, 175, 0.92)');
-              colGrad.addColorStop(0.32, 'rgba(244, 63, 94, 0.72)');
-              colGrad.addColorStop(1, 'rgba(136, 19, 55, 0.16)');
-            } else if (db > SUPPRESS_THRESHOLD_DB) {
-              colGrad.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
-              colGrad.addColorStop(0.38, 'rgba(245, 158, 11, 0.68)');
-              colGrad.addColorStop(1, 'rgba(146, 64, 14, 0.14)');
-            } else {
-              colGrad.addColorStop(0, 'rgba(165, 243, 252, 0.85)');
-              colGrad.addColorStop(0.4, 'rgba(0, 230, 255, 0.56)');
-              colGrad.addColorStop(1, 'rgba(8, 51, 68, 0.12)');
-            }
-
-            if (db > SUPPRESS_THRESHOLD_DB - 6) {
-              ctx.shadowColor = db > 0 ? '#F43F5E' : db > SUPPRESS_THRESHOLD_DB ? '#F59E0B' : '#00E6FF';
-              ctx.shadowBlur = db > 0 ? 12 : 8;
-            }
-            ctx.fillStyle = colGrad;
-            ctx.fillRect(bx, barTopY, barW, barH);
-
-            // Specular chrome-white / champagne peak cap
-            ctx.shadowBlur = 0;
-            ctx.fillStyle =
-              db > 0 ? '#FFE4E6' : db > SUPPRESS_THRESHOLD_DB ? '#FEF9C3' : '#E0F9FF';
-            ctx.fillRect(bx, barTopY, barW, 2);
-            ctx.restore();
-          }
-
-          // Glowing FFT Envelope Curve
-          ctx.save();
-          ctx.strokeStyle =
-            hottestDb > 0 ? '#FB7185' : hottestDb > SUPPRESS_THRESHOLD_DB ? '#F6E29C' : '#34D399';
-          ctx.shadowColor = hottestDb > 0 ? '#EF4444' : '#00E6FF';
-          ctx.shadowBlur = 11;
-          ctx.lineWidth = 2.1;
-          ctx.beginPath();
-          for (let i = 0; i < BIN_COUNT; i += 1) {
-            const x = padL + (i / (BIN_COUNT - 1)) * plotW;
-            const y = dbToY(binDbs[i]);
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.stroke();
-          ctx.restore();
-
-          // Pulsing Undesired Resonance Peaks with Aura & Frequency Callout
-          for (const peak of peaksRef.current) {
-            const centerHz = peakCenterAt(peak, sim.elapsedSec);
-            const px = padL + freqHzToNorm(centerHz) * plotW;
-            const py = dbToY(peak.currentDb);
-            const isDanger = peak.currentDb >= -2;
-            const pulseWave = 0.5 + 0.5 * Math.sin(sim.elapsedSec * 9.5 + peak.id);
-            const ringR = 9 + pulseWave * 6;
-            const peakColor = peak.isHarmonicChild
-              ? '#E879F9'
-              : isDanger
-                ? '#EF4444'
-                : '#F59E0B';
-
-            ctx.save();
-            // Outer pulsing aura
-            const aura = ctx.createRadialGradient(px, py, 2, px, py, ringR * 2.1);
-            aura.addColorStop(
-              0,
-              peak.isHarmonicChild
-                ? 'rgba(232, 121, 249, 0.5)'
-                : isDanger
-                  ? 'rgba(239, 68, 68, 0.55)'
-                  : 'rgba(245, 158, 11, 0.45)',
-            );
-            aura.addColorStop(1, 'rgba(11, 18, 32, 0)');
-            ctx.fillStyle = aura;
-            ctx.beginPath();
-            ctx.arc(px, py, ringR * 2.1, 0, Math.PI * 2);
-            ctx.fill();
-
-            ctx.strokeStyle = peakColor;
-            ctx.shadowColor = peakColor;
-            ctx.shadowBlur = 12;
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(px, py, ringR, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Cascade countdown warning arc for Lv 4 & 5 fundamentals
-            if (!peak.cascadeSpawned && peak.cascadeTimerSec > 0) {
-              const frac = clamp(peak.cascadeTimerSec / 5.2, 0, 1);
-              ctx.strokeStyle = '#F43F5E';
-              ctx.lineWidth = 2.6;
-              ctx.beginPath();
-              ctx.arc(px, py, ringR + 4.5, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac);
-              ctx.stroke();
-            }
-
-            ctx.fillStyle = peakColor;
-            ctx.beginPath();
-            ctx.arc(px, py, 4, 0, Math.PI * 2);
-            ctx.fill();
-
-            // Peak frequency callout badge
-            ctx.shadowBlur = 0;
-            ctx.font = '700 8.5px JetBrains Mono, monospace';
-            ctx.textAlign = 'center';
-            ctx.fillStyle = '#FFF2B8';
-            ctx.fillText(formatHz(centerHz), px, Math.max(padT + 10, py - ringR - 5));
-            ctx.restore();
-          }
-
-          // Pro-Q Shaded Notch Attenuation Fill + Glowing Notch Curve
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(padL, zeroY);
-          for (let i = 0; i < BIN_COUNT; i += 1) {
-            const u = i / (BIN_COUNT - 1);
-            const f = normToFreqHz(u);
-            const g = computeNotchMagSq(f, currentNotchHz, sim.qFactor);
-            const filterDb = 10 * Math.log10(Math.max(1e-5, g));
-            const x = padL + u * plotW;
-            const y = dbToY(filterDb);
-            ctx.lineTo(x, y);
-          }
-          ctx.lineTo(padL + plotW, zeroY);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(212, 175, 55, 0.14)';
-          ctx.fill();
-
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.38)';
-          ctx.shadowColor = '#D4AF37';
-          ctx.shadowBlur = 12;
-          ctx.lineWidth = 5;
-          ctx.beginPath();
-          for (let i = 0; i < BIN_COUNT; i += 1) {
-            const u = i / (BIN_COUNT - 1);
-            const f = normToFreqHz(u);
-            const g = computeNotchMagSq(f, currentNotchHz, sim.qFactor);
-            const filterDb = 10 * Math.log10(Math.max(1e-5, g));
-            const x = padL + u * plotW;
-            const y = dbToY(filterDb);
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          }
-          ctx.stroke();
-
-          ctx.strokeStyle = '#F6E29C';
-          ctx.lineWidth = 2.2;
-          ctx.stroke();
-          ctx.restore();
-
-          // FabFilter Pro-Q Golden Circular Draggable Notch Handle + Crosshair
-          const crosshairX = padL + sim.notchNorm * plotW;
-          const handleY = dbToY(-18);
-          ctx.save();
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.72)';
-          ctx.lineWidth = 1.4;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.moveTo(crosshairX, padT);
-          ctx.lineTo(crosshairX, padT + plotH);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // Outer golden handle halo
-          const handleR = dragPointerRef.current !== null ? 14 : 11.5;
-          ctx.fillStyle = 'rgba(212, 175, 55, 0.25)';
-          ctx.beginPath();
-          ctx.arc(crosshairX, handleY, handleR + 5, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Golden metallic ring handle
-          const knobGrad = ctx.createRadialGradient(
-            crosshairX - 3,
-            handleY - 3,
-            1,
-            crosshairX,
-            handleY,
-            handleR,
-          );
-          knobGrad.addColorStop(0, '#FFFBEB');
-          knobGrad.addColorStop(0.45, '#F6E29C');
-          knobGrad.addColorStop(1, '#B45309');
-          ctx.fillStyle = knobGrad;
-          ctx.shadowColor = '#D4AF37';
-          ctx.shadowBlur = 14;
-          ctx.beginPath();
-          ctx.arc(crosshairX, handleY, handleR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#FFFFFF';
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-
-          // Inner cyan precision dot + frequency tag
-          ctx.fillStyle = '#0B1220';
-          ctx.beginPath();
-          ctx.arc(crosshairX, handleY, 4.2, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#00E6FF';
-          ctx.beginPath();
-          ctx.arc(crosshairX, handleY, 2.2, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.font = '800 9px JetBrains Mono, monospace';
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#F6E29C';
-          ctx.fillText(
-            `${formatHz(currentNotchHz)} · Q${sim.qFactor.toFixed(1)}`,
-            clamp(crosshairX, padL + 46, padL + plotW - 46),
-            padT + 10,
-          );
-          ctx.restore();
-
-          // Laser Zap Beams
-          for (const laser of lasersRef.current) {
-            const alpha = Math.max(0, 1 - laser.life / laser.maxLife);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            if (laser.isBomb) {
-              ctx.fillStyle = 'rgba(168, 85, 247, 0.45)';
-              ctx.fillRect(padL, padT, plotW, plotH);
-            } else {
-              ctx.strokeStyle = laser.hit ? '#F6E29C' : '#38BDF8';
-              ctx.lineWidth = laser.hit ? 7 : 4;
-              ctx.shadowColor = laser.hit ? '#D4AF37' : '#00E6FF';
-              ctx.shadowBlur = 16;
-              ctx.beginPath();
-              ctx.moveTo(laser.x, padT);
-              ctx.lineTo(laser.x, padT + plotH);
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
-
-          // Shimmering Dissolution Rings & Implosion FX on eliminated peaks
-          for (const imp of implosionsRef.current) {
-            const progress = clamp(imp.life / imp.maxLife, 0, 1);
-            const alpha = 1 - progress;
-            const implodingR = Math.max(2, imp.maxRadius * (1 - progress * 0.92));
-            const shockR = 6 + progress * imp.maxRadius * 1.25;
-            const outerShimmerR = 10 + progress * imp.maxRadius * 1.65;
-
-            ctx.save();
-            ctx.globalAlpha = alpha;
-
-            // Contracting chrome-white implosion ring
-            ctx.strokeStyle = '#F8FAFC';
-            ctx.shadowColor = imp.color;
-            ctx.shadowBlur = 18;
-            ctx.lineWidth = 3.2 * (1 - progress * 0.55);
-            ctx.beginPath();
-            ctx.arc(imp.x, imp.y, implodingR, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Primary expanding shockwave ring
-            ctx.strokeStyle = imp.color;
-            ctx.lineWidth = 2.4;
-            ctx.beginPath();
-            ctx.arc(imp.x, imp.y, shockR, 0, Math.PI * 2);
-            ctx.stroke();
-
-            // Shimmering segmented champagne-gold & cyan dissolution arcs
-            const spin = progress * Math.PI * 1.6;
-            ctx.lineWidth = 1.6;
-            ctx.strokeStyle = '#F6E29C';
-            ctx.shadowColor = '#D4AF37';
-            ctx.shadowBlur = 12;
-            for (let arcIdx = 0; arcIdx < 4; arcIdx += 1) {
-              const startA = spin + (arcIdx * Math.PI) / 2;
-              ctx.beginPath();
-              ctx.arc(imp.x, imp.y, outerShimmerR, startA, startA + 0.52);
-              ctx.stroke();
-            }
-
-            // Bright volumetric core flash + diamond glint cross
-            if (progress < 0.42) {
-              const coreScale = 1 - progress / 0.42;
-              ctx.fillStyle = '#FFFFFF';
-              ctx.shadowColor = '#00E6FF';
-              ctx.shadowBlur = 18;
-              ctx.beginPath();
-              ctx.arc(imp.x, imp.y, coreScale * 12, 0, Math.PI * 2);
-              ctx.fill();
-
-              const rayLen = coreScale * 22;
-              ctx.strokeStyle = 'rgba(246, 226, 156, 0.92)';
-              ctx.lineWidth = 1.4;
-              ctx.beginPath();
-              ctx.moveTo(imp.x - rayLen, imp.y);
-              ctx.lineTo(imp.x + rayLen, imp.y);
-              ctx.moveTo(imp.x, imp.y - rayLen);
-              ctx.lineTo(imp.x, imp.y + rayLen);
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
-
-          // Flash Spark Particles
-          for (const p of particlesRef.current) {
-            const alpha = Math.max(0, 1 - p.life / p.maxLife);
-            ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = p.color;
-            ctx.shadowColor = p.color;
-            ctx.shadowBlur = 8;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-          }
-
-          // Studio glass sheen + brushed chrome-cyan & gold inner double rim
-          const sheen = ctx.createLinearGradient(0, 0, width * 0.85, height);
-          sheen.addColorStop(0, 'rgba(226, 244, 255, 0.09)');
-          sheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.015)');
-          sheen.addColorStop(0.32, 'rgba(255, 255, 255, 0)');
-          sheen.addColorStop(1, 'rgba(0, 0, 0, 0.26)');
-          ctx.fillStyle = sheen;
+        }
+        if (sim.flashBomb > 0) {
+          ctx.fillStyle = `rgba(168, 85, 247, ${sim.flashBomb * 0.35})`;
           ctx.fillRect(0, 0, width, height);
-
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.42)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(1, 1, width - 2, height - 2);
-          ctx.strokeStyle = 'rgba(226, 232, 240, 0.18)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(3.5, 3.5, width - 7, height - 7);
-
-          ctx.restore();
         }
       }
 
-      rafId = requestAnimationFrame(renderFrame);
+      rafId = requestAnimationFrame(frame);
     };
 
-    rafId = requestAnimationFrame(renderFrame);
+    rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [completeCurrentLevel, handleTriggerQBomb, handleZap, spawnImplosionParticles]);
+  }, [handleBomb, handleZap, killPeaks, updateWhistles]);
 
-  const headroomTone =
-    headroomPct > 55 ? 'var(--level-1)' : headroomPct > 25 ? 'var(--amber-bright)' : 'var(--danger)';
+  // ---- UI -----------------------------------------------------------------------------------
+  const tone = headroomPct > 55 ? '#4ADE80' : headroomPct > 25 ? '#FBBF24' : '#F87171';
   const hudTop = (
     <div
       className="mono"
@@ -1380,144 +1162,84 @@ export function NotchHunterGame() {
         background: 'linear-gradient(180deg, rgba(24, 38, 56, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
         border: '1px solid rgba(203, 213, 225, 0.34)',
       }}
-      title={`LV ${levelNum}/${LEVELS.length} · ${clearedInLevel}/${levelDef.totalToClear} fischi · ${formatHz(notchHz)} · ${activePeakCount} attivi`}
+      title={`LV ${levelNum}/${LEVELS.length} · ${cleared}/${levelDef.totalToClear} fischi · score ${score}`}
     >
-      <span style={{ color: '#A5F3FC' }}>LV{levelNum} {clearedInLevel}/{levelDef.totalToClear}</span>
-      <span style={{ color: '#FCD34D' }}>{score}</span>
-      <span style={{ color: headroomTone }}>HR{headroomPct}%</span>
+      <span style={{ color: '#A5F3FC' }}>
+        LV{levelNum} {cleared}/{levelDef.totalToClear}
+      </span>
+      <span style={{ color: '#FCA5A5' }}>♥{lives}</span>
+      <span style={{ color: '#FCD34D' }}>{timeSec}s</span>
     </div>
   );
 
-  const proQControls = (
+  const btnBase = {
+    height: 44,
+    borderRadius: 12,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    fontWeight: 900,
+    letterSpacing: '0.06em',
+    cursor: 'pointer',
+    touchAction: 'manipulation',
+  } as const;
+  const locked = paused || Boolean(endCard);
+  const controls = (
     <div
       style={{
         display: 'flex',
         flexDirection: 'column',
-        gap: 4,
+        gap: 6,
         padding: '6px 8px',
         borderRadius: 12,
-        background:
-          'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 1px, transparent 1px, transparent 4px), linear-gradient(180deg, rgba(30, 44, 62, 0.96) 0%, rgba(11, 18, 32, 0.98) 100%)',
+        background: 'linear-gradient(180deg, rgba(30, 44, 62, 0.96) 0%, rgba(11, 18, 32, 0.98) 100%)',
         border: '1.5px solid rgba(203, 213, 225, 0.38)',
-        boxShadow:
-          '0 12px 28px rgba(2, 6, 14, 0.62), inset 0 1px 0 rgba(248, 250, 252, 0.24), inset 0 0 0 2px rgba(0, 230, 255, 0.12)',
       }}
     >
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: levelDef.roomStorm
-            ? 'auto minmax(0, 1fr) minmax(76px, auto)'
-            : 'auto minmax(0, 1fr)',
-          gap: 8,
-          alignItems: 'center',
-        }}
-      >
-        <RotaryKnob
-          label="Q-FACTOR"
-          value={qFactor}
-          min={2}
-          max={18}
-          step={0.5}
-          defaultValue={7.5}
-          accent="gold"
-          size={52}
-          formatValue={(v) => `Q ${v.toFixed(1)}`}
-          onChange={(next) => setQFactor(next)}
-        />
-
-        <button
-          type="button"
-          onClick={handleZap}
-          disabled={paused || Boolean(levelBanner)}
-          className="mono"
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div
+          role="progressbar"
+          aria-label="Headroom"
+          aria-valuenow={headroomPct}
+          aria-valuemin={0}
+          aria-valuemax={100}
           style={{
-            height: '100%',
-            minHeight: 72,
-            borderRadius: 12,
-            border: '2px solid rgba(212, 175, 55, 0.85)',
-            background:
-              'linear-gradient(180deg, rgba(245, 158, 11, 0.34), rgba(180, 83, 9, 0.52))',
-            color: '#FEF3C7',
-            boxShadow:
-              '0 0 22px rgba(245, 158, 11, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            fontWeight: 900,
-            fontSize: '0.92rem',
-            letterSpacing: '0.07em',
-            cursor: 'pointer',
-            touchAction: 'manipulation',
+            position: 'relative',
+            flex: 1,
+            minWidth: 0,
+            height: 22,
+            borderRadius: 8,
+            background: 'rgba(2, 6, 14, 0.8)',
+            border: '1px solid rgba(148, 163, 184, 0.4)',
+            overflow: 'hidden',
           }}
         >
-          <Zap size={22} color="#FDE047" />
-          <span>ZAP NOTCH</span>
-          <span style={{ fontSize: '0.66rem', color: '#FDE68A' }}>
-            {formatHz(notchHz)}
-          </span>
-        </button>
-
-        {levelDef.roomStorm && (
-          <button
-            type="button"
-            onClick={handleTriggerQBomb}
-            disabled={paused || Boolean(levelBanner)}
+          <div style={{ width: `${headroomPct}%`, height: '100%', background: tone, opacity: 0.75, transition: 'width 80ms linear' }} />
+          <span
             className="mono"
             style={{
-              height: '100%',
-              minHeight: 72,
-              padding: '8px 12px',
-              borderRadius: 12,
-              border:
-                bombChargePct >= 100
-                  ? '2px solid #A855F7'
-                  : '1.5px solid rgba(148, 163, 184, 0.36)',
-              background:
-                bombChargePct >= 100
-                  ? 'linear-gradient(180deg, rgba(168, 85, 247, 0.55), rgba(88, 28, 135, 0.82))'
-                  : 'rgba(15, 23, 42, 0.85)',
-              color: bombChargePct >= 100 ? '#FAF5FF' : '#94A3B8',
-              boxShadow:
-                bombChargePct >= 100 ? '0 0 20px rgba(168, 85, 247, 0.48)' : 'none',
+              position: 'absolute',
+              inset: 0,
               display: 'flex',
-              flexDirection: 'column',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 4,
+              fontSize: '0.68rem',
               fontWeight: 800,
-              fontSize: '0.78rem',
-              cursor: 'pointer',
-              touchAction: 'manipulation',
+              color: '#F8FAFC',
+              textShadow: '0 1px 2px #000',
             }}
           >
-            <Bomb size={19} />
-            <span>Q-BOMB</span>
-            <span style={{ fontSize: '0.65rem' }}>{bombChargePct}%</span>
-          </button>
-        )}
-      </div>
-
-      <div
-        className="mono"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          fontSize: '0.72rem',
-          color: headroomPct > 35 ? '#86EFAC' : '#FDE68A',
-        }}
-      >
-        <ShieldCheck size={14} style={{ flexShrink: 0 }} />
-        <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {statusMsg}
-        </span>
+            HEADROOM {headroomPct}%
+          </span>
+        </div>
         <button
           type="button"
           className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
+          onClick={() => {
+            ensureAudio();
+            setLocalAudioOn((prev) => !prev);
+          }}
           aria-pressed={audioActive}
           aria-label="Attiva o disattiva musica e SFX"
           style={{ minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', flexShrink: 0 }}
@@ -1525,19 +1247,81 @@ export function NotchHunterGame() {
           {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
         </button>
       </div>
+      <div style={{ display: 'flex', gap: 8 }}>
+        <button
+          type="button"
+          onClick={handleZap}
+          disabled={locked}
+          className="mono"
+          style={{
+            ...btnBase,
+            flex: 1,
+            fontSize: '0.8rem',
+            border: '2px solid rgba(212, 175, 55, 0.85)',
+            background: 'linear-gradient(180deg, rgba(245, 158, 11, 0.3), rgba(180, 83, 9, 0.5))',
+            color: '#FEF3C7',
+          }}
+        >
+          <Zap size={18} color="#FDE047" />
+          <span>ZAP</span>
+        </button>
+        <button
+          type="button"
+          onClick={handleBomb}
+          disabled={locked || !bombReady}
+          className="mono"
+          aria-label="Q-BOMB"
+          style={{
+            ...btnBase,
+            flex: 1.3,
+            fontSize: '0.78rem',
+            border: bombReady ? '2px solid #A855F7' : '1.5px solid rgba(148, 163, 184, 0.36)',
+            background: bombReady
+              ? 'linear-gradient(180deg, rgba(168, 85, 247, 0.55), rgba(88, 28, 135, 0.82))'
+              : 'rgba(15, 23, 42, 0.85)',
+            color: bombReady ? '#FAF5FF' : '#94A3B8',
+            boxShadow: bombReady ? '0 0 16px rgba(168, 85, 247, 0.5)' : 'none',
+          }}
+        >
+          <Bomb size={17} />
+          <span>Q-BOMB</span>
+          <span style={{ display: 'flex', gap: 3 }} aria-label={`${pips} su 3`}>
+            {[0, 1, 2].map((n) => (
+              <span
+                key={n}
+                style={{
+                  width: 8,
+                  height: 8,
+                  borderRadius: 4,
+                  background: n < pips ? '#C084FC' : 'rgba(148, 163, 184, 0.3)',
+                }}
+              />
+            ))}
+          </span>
+        </button>
+      </div>
     </div>
   );
+
+  const endTitle = endCard
+    ? endCard.failed
+      ? 'CLIP! Segnale saturato'
+      : endCard.victory
+        ? 'ROOM STORM DOMINATA!'
+        : LEVELS[endCard.level - 1].title
+    : '';
+  const tier = endCard ? STAR_TIMES_SEC[endCard.level - 1] : null;
 
   return (
     <ArcadeStage
       title="Notch Hunter"
-      subtitle={`Pro-Q · Noise suppression 200 Hz–8 kHz · ${levelDef.subtitle}`}
-      tutorialHint="Tocca o trascina la maniglia oro sullo spettro per centrare i picchi rossi, regola Q-Factor e premi ZAP!"
+      subtitle={`Pro-Q · Noise suppression 200 Hz–8 kHz · ${levelDef.title}`}
+      tutorialHint="Trascina sullo spettro: sinistra/destra = frequenza, su/giù = Q (stretto/largo). Il cursore sta sopra il dito. Resta centrato su un picco rosso per 0,5 s e viene eliminato da solo. 3 kill di fila caricano la Q-BOMB."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
       onRestart={handleReset}
       hudTop={hudTop}
-      overlayControls={proQControls}
+      overlayControls={controls}
     >
       <div
         style={{
@@ -1545,13 +1329,10 @@ export function NotchHunterGame() {
           width: '100%',
           flex: '1 1 0',
           minHeight: 0,
-          padding: 6,
+          padding: 4,
           borderRadius: 12,
-          background:
-            'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0px, rgba(255, 255, 255, 0.02) 1px, transparent 1px, transparent 3px), linear-gradient(150deg, #33465D 0%, #192638 48%, #0A111D 100%)',
+          background: 'linear-gradient(150deg, #33465D 0%, #192638 48%, #0A111D 100%)',
           border: '1.5px solid rgba(203, 213, 225, 0.46)',
-          boxShadow:
-            'inset 0 1px 0 rgba(248, 250, 252, 0.3), inset 0 0 0 2px rgba(0, 230, 255, 0.18), 0 14px 32px rgba(0, 0, 0, 0.62)',
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
@@ -1566,128 +1347,127 @@ export function NotchHunterGame() {
             minHeight: 0,
             borderRadius: 10,
             background: '#050811',
-            border: '1.5px solid rgba(0, 230, 255, 0.34)',
-            boxShadow:
-              'inset 0 0 24px rgba(0, 0, 0, 0.92), 0 0 14px rgba(0, 230, 255, 0.12)',
             overflow: 'hidden',
           }}
         >
-        <canvas
-          ref={canvasRef}
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'block',
-            width: '100%',
-            height: '100%',
-            touchAction: 'none',
-            cursor: isDraggingFilter ? 'grabbing' : 'crosshair',
-          }}
-          onPointerDown={(e) => {
-            if (simRef.current.pausedForLevelModal || simRef.current.paused) return;
-            e.preventDefault();
-            e.currentTarget.setPointerCapture(e.pointerId);
-            dragPointerRef.current = e.pointerId;
-            setIsDraggingFilter(true);
-            setNotchFromClientX(e.clientX);
-          }}
-          onPointerMove={(e) => {
-            if (dragPointerRef.current !== e.pointerId) return;
-            e.preventDefault();
-            setNotchFromClientX(e.clientX);
-          }}
-          onPointerUp={(e) => {
-            if (dragPointerRef.current !== e.pointerId) return;
-            dragPointerRef.current = null;
-            setIsDraggingFilter(false);
-          }}
-          onPointerCancel={(e) => {
-            if (dragPointerRef.current !== e.pointerId) return;
-            dragPointerRef.current = null;
-            setIsDraggingFilter(false);
-          }}
-        />
-
-        {paused && !levelBanner && (
-          <div
+          <canvas
+            ref={canvasRef}
+            data-testid="nh-canvas"
             style={{
               position: 'absolute',
               inset: 0,
-              background: 'rgba(5, 8, 17, 0.72)',
-              backdropFilter: 'blur(4px)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
+              display: 'block',
+              width: '100%',
+              height: '100%',
+              touchAction: 'none',
+              cursor: dragging ? 'grabbing' : 'crosshair',
             }}
-          >
-            <span
+            onPointerDown={(e) => {
+              if (simRef.current.ended || simRef.current.paused) return;
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              dragIdRef.current = e.pointerId;
+              setDragging(true);
+              ensureAudio();
+              applyPointer(e);
+            }}
+            onPointerMove={(e) => {
+              if (dragIdRef.current !== e.pointerId) return;
+              e.preventDefault();
+              applyPointer(e);
+            }}
+            onPointerUp={(e) => {
+              if (dragIdRef.current !== e.pointerId) return;
+              dragIdRef.current = null;
+              simRef.current.fingerY = -1;
+              setDragging(false);
+            }}
+            onPointerCancel={(e) => {
+              if (dragIdRef.current !== e.pointerId) return;
+              dragIdRef.current = null;
+              simRef.current.fingerY = -1;
+              setDragging(false);
+            }}
+          />
+
+          {hintVisible && !paused && !endCard && (
+            <div
               className="mono"
               style={{
-                fontSize: '1.08rem',
-                fontWeight: 900,
-                color: '#F6E29C',
-                letterSpacing: '0.1em',
+                position: 'absolute',
+                left: 8,
+                right: 8,
+                top: 8,
+                textAlign: 'center',
+                pointerEvents: 'none',
+                fontSize: '0.7rem',
+                fontWeight: 700,
+                color: '#E2E8F0',
+                textShadow: '0 1px 3px #000',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
-              ANALIZZATORE IN PAUSA
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setPaused(false)}
-              style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}
-            >
-              Riprendi
-            </button>
-          </div>
-        )}
+              {levelDef.hint}
+            </div>
+          )}
 
-        {levelBanner && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 10,
-              borderRadius: 10,
-              background: 'rgba(5, 10, 18, 0.92)',
-              border: '1.5px solid rgba(0, 230, 255, 0.75)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 8,
-              padding: 14,
-              textAlign: 'center',
-              backdropFilter: 'blur(5px)',
-            }}
-          >
-            <div className="row" style={{ color: '#00E6FF', fontWeight: 800, fontSize: '1.05rem' }}>
-              {levelBanner.isVictory ? <Trophy size={20} /> : <Sparkles size={20} />}
-              <span>
-                {levelBanner.isVictory
-                  ? 'ROOM STORM DOMINATA!'
-                  : `LIVELLO ${levelBanner.completedLevel}/5 COMPLETATO!`}
-              </span>
-            </div>
-            <div className="mono" style={{ fontSize: '0.8rem', color: '#CBD5E1' }}>
-              SCORE TOTALE {score} PT · HEADROOM {headroomPct}%
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleNextLevel}
-              style={{ minHeight: 44, padding: '8px 18px', fontWeight: 700 }}
+          {paused && !endCard && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'rgba(5, 8, 17, 0.72)',
+                backdropFilter: 'blur(4px)',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 8,
+              }}
             >
-              <span>
-                {levelBanner.isVictory
-                  ? 'NUOVA PARTITA'
-                  : `LIVELLO ${levelBanner.completedLevel + 1}`}
+              <span className="mono" style={{ fontSize: '1.08rem', fontWeight: 900, color: GOLD, letterSpacing: '0.1em' }}>
+                ANALIZZATORE IN PAUSA
               </span>
-              <ChevronRight size={17} />
-            </button>
-          </div>
-        )}
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setPaused(false)}
+                style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}
+              >
+                Riprendi
+              </button>
+            </div>
+          )}
+
+          {endCard && (
+            <EndCard
+              caption={endCard.victory && !endCard.failed ? 'CAMPAGNA COMPLETATA' : `LIVELLO ${endCard.level}/${LEVELS.length}`}
+              title={endTitle}
+              stars={endCard.stars}
+              victory={endCard.victory && !endCard.failed}
+              lines={`TEMPO ${endCard.timeSec.toFixed(1)}s · ${endCard.score} PT`}
+              bestLine={
+                endCard.best
+                  ? `${endCard.best.time.toFixed(1)}s${tier ? ` · ★★★ ≤${tier[0]}s` : ''}`
+                  : undefined
+              }
+              newBest={endCard.newBest}
+              tagline={
+                endCard.failed
+                  ? 'Il feedback ha vinto. Abbassa il fader e riprova.'
+                  : endCard.stars === 3
+                    ? 'Silenzio da studio. I vicini ringraziano.'
+                    : endCard.stars === 2
+                      ? 'Pulito, ma un fischio sussurra ancora.'
+                      : 'Domato. Con un po’ di terapia di gruppo.'
+              }
+              onRetry={handleRetry}
+              onNext={endCard.failed ? undefined : handleNext}
+              nextLabel={endCard.victory ? 'Da capo' : 'Avanti'}
+            />
+          )}
         </div>
       </div>
     </ArcadeStage>
