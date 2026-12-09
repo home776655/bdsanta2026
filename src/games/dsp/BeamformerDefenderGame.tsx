@@ -1044,8 +1044,46 @@ export function BeamformerDefenderGame() {
           }
           ctx.restore();
 
-          // 3D Outer Holographic Table Pedestal Rim (depth extrusion beneath radar plane)
           const outerR = 152 * scale;
+
+          // Glossy Glowing Cyan Acoustic Dome Shield around outer radar perimeter
+          ctx.save();
+          const domeShieldGrad = ctx.createRadialGradient(
+            cx - outerR * 0.25,
+            cy - outerR * 0.35,
+            outerR * 0.12,
+            cx,
+            cy,
+            outerR * 1.04,
+          );
+          domeShieldGrad.addColorStop(0, 'rgba(165, 243, 252, 0.12)');
+          domeShieldGrad.addColorStop(0.55, 'rgba(0, 230, 255, 0.05)');
+          domeShieldGrad.addColorStop(0.88, 'rgba(0, 230, 255, 0.14)');
+          domeShieldGrad.addColorStop(1, 'rgba(0, 230, 255, 0.02)');
+          ctx.fillStyle = domeShieldGrad;
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, outerR * 1.02, outerR * 1.02 * TILT_Y, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Glossy upper-left glass dome specular arc
+          ctx.strokeStyle = 'rgba(224, 249, 255, 0.42)';
+          ctx.shadowColor = '#00E6FF';
+          ctx.shadowBlur = 12;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.ellipse(
+            cx,
+            cy - 4,
+            outerR * 0.94,
+            outerR * 0.94 * TILT_Y,
+            0,
+            Math.PI * 1.08,
+            Math.PI * 1.56,
+          );
+          ctx.stroke();
+          ctx.restore();
+
+          // 3D Outer Holographic Table Pedestal Rim (depth extrusion beneath radar plane)
           ctx.save();
           ctx.beginPath();
           ctx.ellipse(cx, cy + 8, outerR, outerR * TILT_Y, 0, 0, Math.PI);
@@ -1199,7 +1237,7 @@ export function BeamformerDefenderGame() {
           ctx.stroke();
           ctx.restore();
 
-          // Null Steering Anti-Phase Pulses (tilted arc + phase-inversion beams)
+          // Null Steering Anti-Phase Pulses (crisp chrome-white leading arc + dual gold/cyan beams)
           for (const p of s.pulses) {
             const alpha = clamp(p.life / p.maxLife, 0, 1);
             const arcSpan = s.wideMode ? 0.54 : 0.36;
@@ -1213,8 +1251,15 @@ export function BeamformerDefenderGame() {
             }
             ctx.strokeStyle = `rgba(246, 226, 156, ${alpha})`;
             ctx.shadowColor = '#D4AF37';
-            ctx.shadowBlur = 14;
-            ctx.lineWidth = 4.5;
+            ctx.shadowBlur = 16;
+            ctx.lineWidth = 5;
+            ctx.stroke();
+
+            // Razor-sharp chrome-white anti-phase leading crest
+            ctx.shadowColor = '#00E6FF';
+            ctx.shadowBlur = 10;
+            ctx.strokeStyle = `rgba(255, 255, 255, ${alpha * 0.95})`;
+            ctx.lineWidth = 1.6;
             ctx.stroke();
 
             // Elevated null-steering hologram wave
@@ -1225,25 +1270,34 @@ export function BeamformerDefenderGame() {
               if (k === -10) ctx.moveTo(pt.x, pt.y - 10 * alpha);
               else ctx.lineTo(pt.x, pt.y - 10 * alpha);
             }
-            ctx.strokeStyle = `rgba(0, 230, 255, ${alpha * 0.75})`;
-            ctx.lineWidth = 2;
+            ctx.strokeStyle = `rgba(0, 230, 255, ${alpha * 0.85})`;
+            ctx.lineWidth = 2.2;
             ctx.stroke();
             ctx.restore();
           }
 
-          // Energetic Null Shockwave Rings on Cancelled Interference
+          // Crisp Dual-Ring Null Shockwave Pulse on Cancelled Interference
           for (const sr of s.shockRings) {
             const prog = clamp(sr.life / sr.maxLife, 0, 1);
             const pos = radarToScreen(sr.angle, sr.dist, cx, cy, scale);
-            const r = (8 + prog * 34) * scale;
+            const r = (8 + prog * 38) * scale;
             ctx.save();
             ctx.globalAlpha = 1 - prog;
             ctx.strokeStyle = sr.color;
             ctx.shadowColor = sr.color;
-            ctx.shadowBlur = 14;
-            ctx.lineWidth = 2.6;
+            ctx.shadowBlur = 16;
+            ctx.lineWidth = 2.8;
             ctx.beginPath();
             ctx.ellipse(pos.x, pos.y, r, r * TILT_Y, 0, 0, Math.PI * 2);
+            ctx.stroke();
+
+            // Secondary crisp chrome-cyan inner echo cancellation ring
+            ctx.strokeStyle = '#E0F9FF';
+            ctx.shadowColor = '#00E6FF';
+            ctx.shadowBlur = 10;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            ctx.ellipse(pos.x, pos.y, r * 0.66, r * 0.66 * TILT_Y, 0, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
           }
@@ -1359,78 +1413,100 @@ export function BeamformerDefenderGame() {
             ctx.restore();
           }
 
-          // Central 3D Metallic Microphone Array Pedestal
+          // Central 3D Chrome-and-Gold Microphone Array Emblem + Glossy Cyan Dome
           ctx.save();
           const ar = ARRAY_RADIUS * scale;
-          const domeGrad = ctx.createRadialGradient(cx - 4, cy - 6, 4, cx, cy, ar + 14);
-          domeGrad.addColorStop(0, 'rgba(0, 230, 255, 0.38)');
-          domeGrad.addColorStop(0.55, 'rgba(0, 230, 255, 0.14)');
+          const domeGrad = ctx.createRadialGradient(cx - 5, cy - 8, 3, cx, cy, ar + 18);
+          domeGrad.addColorStop(0, 'rgba(165, 243, 252, 0.46)');
+          domeGrad.addColorStop(0.45, 'rgba(0, 230, 255, 0.22)');
+          domeGrad.addColorStop(0.75, 'rgba(212, 175, 55, 0.08)');
           domeGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
           ctx.fillStyle = domeGrad;
           ctx.beginPath();
-          ctx.ellipse(cx, cy, ar + 14, (ar + 14) * TILT_Y, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx, cy, ar + 18, (ar + 18) * TILT_Y, 0, 0, Math.PI * 2);
           ctx.fill();
 
-          // 3D cylindrical base skirt
-          ctx.fillStyle = '#0B1220';
+          // 3D cylindrical base skirt with champagne-gold collar
+          ctx.fillStyle = '#09101D';
           ctx.beginPath();
-          ctx.ellipse(cx, cy + 5, ar, ar * TILT_Y, 0, 0, Math.PI * 2);
+          ctx.ellipse(cx, cy + 5.5, ar + 1.5, (ar + 1.5) * TILT_Y, 0, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.55)';
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = 'rgba(212, 175, 55, 0.72)';
+          ctx.lineWidth = 1.6;
           ctx.stroke();
 
-          // Top brushed titanium array disk
+          // Top brushed chrome-titanium array emblem disk
           const plateGrad = ctx.createLinearGradient(cx - ar, cy - ar, cx + ar, cy + ar);
-          plateGrad.addColorStop(0, '#475569');
-          plateGrad.addColorStop(0.45, '#1E293B');
+          plateGrad.addColorStop(0, '#94A3B8');
+          plateGrad.addColorStop(0.32, '#475569');
+          plateGrad.addColorStop(0.65, '#1E293B');
           plateGrad.addColorStop(1, '#0F172A');
           ctx.beginPath();
           ctx.ellipse(cx, cy, ar, ar * TILT_Y, 0, 0, Math.PI * 2);
           ctx.fillStyle = plateGrad;
           ctx.fill();
-          ctx.strokeStyle = '#00E6FF';
+          ctx.strokeStyle = '#E2E8F0';
           ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 10;
+          ctx.shadowBlur = 12;
           ctx.lineWidth = 1.8;
           ctx.stroke();
           ctx.shadowBlur = 0;
 
-          // 4 Elevated 3D Gold Microphone Stalks & Capsules
+          // Engraved champagne-gold inner emblem ring
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, ar * 0.72, ar * 0.72 * TILT_Y, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(246, 226, 156, 0.65)';
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+
+          // 4 Elevated 3D Chrome-and-Gold Microphone Stalks & Capsules
           for (let m = 0; m < 4; m += 1) {
             const ma = (m * Math.PI) / 2 + Math.PI / 4;
             const base = radarToScreen(ma, 12, cx, cy, scale);
-            const capY = base.y - 6;
+            const capY = base.y - 6.5;
 
-            // Metallic stalk
-            ctx.strokeStyle = '#94A3B8';
-            ctx.lineWidth = 2.2;
+            // Brushed chrome stalk
+            ctx.strokeStyle = '#CBD5E1';
+            ctx.lineWidth = 2.3;
             ctx.beginPath();
             ctx.moveTo(base.x, base.y);
             ctx.lineTo(base.x, capY);
             ctx.stroke();
 
-            // Gold capsule head
-            const micGrad = ctx.createRadialGradient(base.x - 1.5, capY - 1.5, 0.5, base.x, capY, 5);
-            micGrad.addColorStop(0, '#FFF2B8');
-            micGrad.addColorStop(0.55, '#D4AF37');
+            // Champagne-gold capsule head
+            const micGrad = ctx.createRadialGradient(base.x - 1.5, capY - 1.5, 0.5, base.x, capY, 5.2);
+            micGrad.addColorStop(0, '#FFFBEB');
+            micGrad.addColorStop(0.45, '#F6E29C');
+            micGrad.addColorStop(0.78, '#D4AF37');
             micGrad.addColorStop(1, '#6D5210');
             ctx.fillStyle = micGrad;
             ctx.beginPath();
-            ctx.arc(base.x, capY, 4.6, 0, Math.PI * 2);
+            ctx.arc(base.x, capY, 4.8, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = '#FFFBEB';
-            ctx.lineWidth = 0.8;
+            ctx.strokeStyle = '#FFFFFF';
+            ctx.lineWidth = 0.85;
             ctx.stroke();
           }
 
-          // Central holographic emitter core
+          // Central glowing cyan acoustic jewel core + glossy dome reflection arc
+          const coreGrad = ctx.createRadialGradient(cx - 1.5, cy - 5.5, 0.6, cx, cy - 4, 5.2);
+          coreGrad.addColorStop(0, '#FFFFFF');
+          coreGrad.addColorStop(0.42, '#67E8F9');
+          coreGrad.addColorStop(1, '#0284C7');
           ctx.beginPath();
-          ctx.arc(cx, cy - 4, 4.2, 0, Math.PI * 2);
-          ctx.fillStyle = '#00E6FF';
+          ctx.arc(cx, cy - 4, 4.8, 0, Math.PI * 2);
+          ctx.fillStyle = coreGrad;
           ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 10;
+          ctx.shadowBlur = 14;
           ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Glossy cyan glass dome cap over central array
+          ctx.beginPath();
+          ctx.arc(cx, cy - 2, ar * 0.86, Math.PI * 1.12, Math.PI * 1.88);
+          ctx.strokeStyle = 'rgba(224, 249, 255, 0.45)';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
           ctx.restore();
 
           // Floating tags
@@ -1503,9 +1579,12 @@ export function BeamformerDefenderGame() {
         width: '100%',
         padding: '6px 10px',
         borderRadius: 12,
-        background: 'rgba(11, 18, 32, 0.88)',
-        border: '1px solid rgba(0, 230, 255, 0.34)',
-        backdropFilter: 'blur(8px)',
+        background:
+          'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        border: '1px solid rgba(0, 230, 255, 0.38)',
+        boxShadow:
+          '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.2), inset 0 -1px 0 rgba(212, 175, 55, 0.16)',
+        backdropFilter: 'blur(12px)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1619,10 +1698,11 @@ export function BeamformerDefenderGame() {
           height: '100%',
           minHeight: 260,
           borderRadius: 14,
-          border: '2px solid rgba(212, 175, 55, 0.58)',
+          border: '1.5px solid rgba(0, 230, 255, 0.46)',
           background: '#03060D',
           overflow: 'hidden',
-          boxShadow: 'inset 0 0 28px rgba(0, 0, 0, 0.85)',
+          boxShadow:
+            'inset 0 0 30px rgba(0, 0, 0, 0.88), inset 0 0 0 2px rgba(212, 175, 55, 0.24), 0 12px 30px rgba(2, 6, 14, 0.62)',
         }}
       >
         <canvas

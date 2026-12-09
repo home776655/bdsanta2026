@@ -103,15 +103,15 @@ const BOARDS: readonly BoardConfig[] = [
     title: 'Rev.1 · Verde Smeraldo',
     theme: {
       name: 'Emerald Classic',
-      maskLight: '#0F623B',
-      maskMid: '#0A462A',
-      maskDark: '#052717',
-      copperTrace: 'rgba(52, 211, 153, 0.24)',
-      padGold: '#D4AF37',
-      silkscreen: 'rgba(236, 253, 245, 0.78)',
-      gridLine: 'rgba(110, 231, 183, 0.08)',
+      maskLight: '#0D5C38',
+      maskMid: '#073A23',
+      maskDark: '#031C11',
+      copperTrace: 'rgba(245, 220, 147, 0.22)',
+      padGold: '#F5DC93',
+      silkscreen: 'rgba(236, 253, 245, 0.82)',
+      gridLine: 'rgba(110, 231, 183, 0.075)',
       signalColor: '#00E6FF',
-      signalGlow: 'rgba(0, 230, 255, 0.85)',
+      signalGlow: 'rgba(0, 230, 255, 0.9)',
       accentBadge: '#34D399',
     },
     emi: [
@@ -140,16 +140,16 @@ const BOARDS: readonly BoardConfig[] = [
     title: 'Rev.2 · Blu-Notte',
     theme: {
       name: 'Midnight Cobalt',
-      maskLight: '#133A70',
-      maskMid: '#0C254A',
-      maskDark: '#061329',
-      copperTrace: 'rgba(96, 165, 250, 0.24)',
-      padGold: '#EAB308',
-      silkscreen: 'rgba(219, 234, 254, 0.78)',
-      gridLine: 'rgba(147, 197, 253, 0.08)',
-      signalColor: '#38BDF8',
-      signalGlow: 'rgba(56, 189, 248, 0.88)',
-      accentBadge: '#60A5FA',
+      maskLight: '#102D5E',
+      maskMid: '#081B3B',
+      maskDark: '#030B1A',
+      copperTrace: 'rgba(245, 220, 147, 0.26)',
+      padGold: '#F5DC93',
+      silkscreen: 'rgba(224, 242, 254, 0.84)',
+      gridLine: 'rgba(56, 189, 248, 0.08)',
+      signalColor: '#00E6FF',
+      signalGlow: 'rgba(0, 230, 255, 0.92)',
+      accentBadge: '#38BDF8',
     },
     emi: [
       { x: 7, y: 3 },
@@ -840,14 +840,15 @@ export function PcbDashGame() {
           ctx.stroke();
         }
 
-        // Background etched differential copper traces under soldermask
+        // Background etched differential ENIG copper traces under soldermask
         ctx.save();
-        ctx.strokeStyle = th.copperTrace;
-        ctx.lineWidth = 1.6;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         for (let b = 0; b < 5; b += 1) {
           const y0 = 30 + b * 60;
+          // Primary trace
+          ctx.strokeStyle = th.copperTrace;
+          ctx.lineWidth = 1.8;
           ctx.beginPath();
           ctx.moveTo(12, y0);
           ctx.lineTo(90 + b * 14, y0);
@@ -856,8 +857,46 @@ export function PcbDashGame() {
           ctx.lineTo(290 - b * 10, y0);
           ctx.lineTo(CANVAS_W - 14, y0);
           ctx.stroke();
+
+          // Paired differential companion trace
+          ctx.strokeStyle = 'rgba(245, 220, 147, 0.14)';
+          ctx.lineWidth = 1.0;
+          ctx.beginPath();
+          ctx.moveTo(12, y0 + 4.5);
+          ctx.lineTo(88 + b * 14, y0 + 4.5);
+          ctx.lineTo(108 + b * 14, y0 + 22.5);
+          ctx.lineTo(272 - b * 10, y0 + 22.5);
+          ctx.lineTo(292 - b * 10, y0 + 4.5);
+          ctx.lineTo(CANVAS_W - 14, y0 + 4.5);
+          ctx.stroke();
+
+          // Champagne-gold ENIG micro-vias at trace bends
+          for (const [vx, vy] of [
+            [90 + b * 14, y0],
+            [270 - b * 10, y0 + 18],
+          ]) {
+            ctx.beginPath();
+            ctx.arc(vx, vy, 2.2, 0, Math.PI * 2);
+            ctx.fillStyle = th.padGold;
+            ctx.globalAlpha = 0.45;
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(vx, vy, 0.9, 0, Math.PI * 2);
+            ctx.fillStyle = '#040812';
+            ctx.fill();
+            ctx.globalAlpha = 1;
+          }
         }
         ctx.restore();
+
+        // Subtle collector-card diagonal brushed metallic sheen over soldermask
+        const boardSheen = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+        boardSheen.addColorStop(0, 'rgba(255, 255, 255, 0.065)');
+        boardSheen.addColorStop(0.32, 'rgba(245, 220, 147, 0.025)');
+        boardSheen.addColorStop(0.55, 'rgba(0, 0, 0, 0)');
+        boardSheen.addColorStop(1, 'rgba(0, 230, 255, 0.04)');
+        ctx.fillStyle = boardSheen;
+        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
         // Energized trace propagation glow across cells visited by signal snake
         ctx.save();
@@ -1058,10 +1097,18 @@ export function PcbDashGame() {
         ctx.fillText('50Ω · ENIG 24K', CANVAS_W - 92, 13);
         ctx.fillText(`REV_${s.level}.0 · ${th.name.toUpperCase()}`, 20, CANVAS_H - 6);
 
-        // Gold Board Edge Keepout Frame
-        ctx.strokeStyle = 'rgba(212, 175, 55, 0.62)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(1, 1, CANVAS_W - 2, CANVAS_H - 2);
+        // Champagne-Gold ENIG Brushed Metallic Board Edge Bezel
+        const bezelGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+        bezelGrad.addColorStop(0, '#FFF5C8');
+        bezelGrad.addColorStop(0.3, '#D4AF37');
+        bezelGrad.addColorStop(0.65, '#F5DC93');
+        bezelGrad.addColorStop(1, '#9A7818');
+        ctx.strokeStyle = bezelGrad;
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(1.2, 1.2, CANVAS_W - 2.4, CANVAS_H - 2.4);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+        ctx.lineWidth = 0.7;
+        ctx.strokeRect(3.2, 3.2, CANVAS_W - 6.4, CANVAS_H - 6.4);
 
         // EMI Interference Choke/Hazard Modules (3D Ferrite Inductor Coils)
         for (const e of s.emi) {
@@ -1198,10 +1245,23 @@ export function PcbDashGame() {
             s.status === 'fault'
               ? 'rgba(239, 68, 68, 0.35)'
               : isBoostActive
-                ? 'rgba(251, 191, 36, 0.38)'
-                : th.signalGlow.replace(/[\d.]+\)$/, '0.28)');
-          ctx.lineWidth = 13;
+                ? 'rgba(251, 191, 36, 0.42)'
+                : th.signalGlow.replace(/[\d.]+\)$/, '0.32)');
+          ctx.lineWidth = 14;
           ctx.stroke();
+
+          // Smooth specular cyan/white core ribbon along the signal path
+          ctx.strokeStyle =
+            s.status === 'fault'
+              ? 'rgba(254, 202, 202, 0.7)'
+              : isBoostActive
+                ? 'rgba(255, 245, 200, 0.85)'
+                : 'rgba(186, 248, 255, 0.72)';
+          ctx.lineWidth = 3.2;
+          ctx.shadowColor = s.status === 'fault' ? '#EF4444' : th.signalColor;
+          ctx.shadowBlur = 10;
+          ctx.stroke();
+          ctx.shadowBlur = 0;
 
           // Traveling current pulse packet along the snake trace from tail to head
           const wavePos = ((s.pulseTime * 4.5) % 1) * (s.trail.length - 1);
@@ -1361,16 +1421,32 @@ export function PcbDashGame() {
           headGrad.addColorStop(0.5, '#DC2626');
           headGrad.addColorStop(1, '#450A0A');
         } else {
-          headGrad.addColorStop(0, '#FFF2B8');
-          headGrad.addColorStop(0.45, '#D4AF37');
-          headGrad.addColorStop(1, '#7C5E12');
+          headGrad.addColorStop(0, '#FFFFFF');
+          headGrad.addColorStop(0.28, '#FFF5C8');
+          headGrad.addColorStop(0.62, '#D4AF37');
+          headGrad.addColorStop(1, '#6E5210');
         }
 
-        ctx.shadowColor = s.status === 'fault' ? '#EF4444' : isBoostActive ? '#F6E29C' : '#D4AF37';
-        ctx.shadowBlur = 10;
+        // Subtle forward cyan signal scanner cone
+        if (s.status !== 'fault') {
+          const coneGrad = ctx.createRadialGradient(8, 0, 1, 14, 0, 18);
+          coneGrad.addColorStop(0, 'rgba(0, 230, 255, 0.42)');
+          coneGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
+          ctx.fillStyle = coneGrad;
+          ctx.beginPath();
+          ctx.moveTo(6, -3);
+          ctx.lineTo(24, -10);
+          ctx.lineTo(24, 10);
+          ctx.lineTo(6, 3);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        ctx.shadowColor = s.status === 'fault' ? '#EF4444' : isBoostActive ? '#FFF5C8' : '#00E6FF';
+        ctx.shadowBlur = 13;
         ctx.fillStyle = headGrad;
-        ctx.strokeStyle = '#FFF2B8';
-        ctx.lineWidth = 1.1;
+        ctx.strokeStyle = '#FFF7D6';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(-7.5, -6.5);
         ctx.quadraticCurveTo(2, -8.5, 8.8, -4.2);
@@ -1381,6 +1457,12 @@ export function PcbDashGame() {
         ctx.fill();
         ctx.stroke();
         ctx.shadowBlur = 0;
+
+        // Top glossy chrome/gold specular highlight arc on head
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.beginPath();
+        ctx.ellipse(-1, -4.6, 5.2, 1.4, -0.15, 0, Math.PI * 2);
+        ctx.fill();
 
         ctx.fillStyle = '#172434';
         ctx.beginPath();
@@ -1429,11 +1511,27 @@ export function PcbDashGame() {
 
         for (const sp of s.sparks) {
           ctx.save();
-          ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
+          const ratio = Math.max(0, sp.life / sp.maxLife);
+          ctx.globalAlpha = ratio;
+          ctx.translate(sp.x, sp.y);
+          ctx.rotate(Math.atan2(sp.vy, sp.vx));
           ctx.fillStyle = sp.color;
           ctx.shadowColor = sp.color;
-          ctx.shadowBlur = 6;
-          ctx.fillRect(sp.x - sp.size / 2, sp.y - sp.size / 2, sp.size, sp.size);
+          ctx.shadowBlur = 8;
+          // Luminous elongated specular spark diamond
+          const len = sp.size * (1.4 + ratio * 1.1);
+          const wid = sp.size * 0.55;
+          ctx.beginPath();
+          ctx.moveTo(len, 0);
+          ctx.lineTo(0, wid);
+          ctx.lineTo(-len * 0.7, 0);
+          ctx.lineTo(0, -wid);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(0, 0, Math.max(0.6, wid * 0.55), 0, Math.PI * 2);
+          ctx.fill();
           ctx.restore();
         }
 

@@ -38,6 +38,7 @@
   --radius-md: 12px;
   --radius-lg: 16px;
 
+  --font-display: 'Cinzel', 'Palatino Linotype', 'Book Antiqua', Georgia, serif;
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', 'SFMono-Regular', Menlo, Monaco, Consolas, monospace;
 }
@@ -170,16 +171,18 @@ button {
 
 .top-brand-title {
   margin: 0;
+  font-family: var(--font-display);
   font-size: 0.95rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.1em;
+  text-transform: uppercase;
   color: var(--text);
   display: inline-flex;
   align-items: center;
   gap: 3px;
   white-space: nowrap;
   line-height: 1.15;
-  text-shadow: 0 1px 8px rgba(0, 230, 255, 0.14);
+  text-shadow: 0 1px 10px rgba(0, 230, 255, 0.16), 0 1px 0 rgba(2, 6, 14, 0.9);
 }
 
 .top-brand-tm {
@@ -278,18 +281,19 @@ button {
   box-shadow: 0 0 7px rgba(212, 175, 55, 0.65);
 }
 
-.top-tabs {
+.top-tabs,
+.nav-shell {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(11, 18, 32, 0.95) 0%, rgba(20, 32, 50, 0.92) 100%);
-  border: 1px solid rgba(212, 175, 55, 0.34);
+  background: linear-gradient(180deg, rgba(11, 18, 32, 0.96) 0%, rgba(20, 32, 50, 0.94) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.38);
   box-shadow:
-    inset 0 2px 6px rgba(2, 6, 14, 0.78),
-    inset 0 -1px 0 rgba(226, 232, 240, 0.07),
-    0 1px 0 rgba(226, 232, 240, 0.05);
+    inset 0 2px 6px rgba(2, 6, 14, 0.8),
+    inset 0 -1px 0 rgba(246, 226, 156, 0.12),
+    0 1px 0 rgba(226, 232, 240, 0.07);
 }
 
 .top-tab {
@@ -375,15 +379,17 @@ button {
    ========================================================================== */
 
 .panel {
-  background: linear-gradient(168deg, #172434 0%, #0E1726 100%);
-  border: 1px solid rgba(212, 175, 55, 0.3);
+  position: relative;
+  background:
+    linear-gradient(168deg, rgba(25, 39, 57, 0.96) 0%, rgba(14, 23, 38, 0.98) 54%, rgba(9, 15, 27, 0.99) 100%);
+  border: 1px solid rgba(212, 175, 55, 0.34);
   border-radius: var(--radius-lg);
   padding: 12px;
   box-shadow:
-    0 16px 38px rgba(2, 6, 14, 0.54),
-    0 2px 6px rgba(2, 6, 14, 0.36),
-    inset 0 1px 0 rgba(226, 232, 240, 0.08),
-    inset 0 -1px 0 rgba(2, 6, 14, 0.55);
+    0 16px 38px rgba(2, 6, 14, 0.56),
+    0 2px 6px rgba(2, 6, 14, 0.38),
+    inset 0 1px 0 rgba(246, 226, 156, 0.16),
+    inset 0 -1px 0 rgba(2, 6, 14, 0.65);
   min-width: 0;
 }
 
@@ -404,10 +410,13 @@ button {
 
 .panel-title {
   margin: 0;
+  font-family: var(--font-display);
   font-size: 1.02rem;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   color: var(--text);
+  text-shadow: 0 1px 8px rgba(2, 6, 14, 0.72);
 }
 
 .panel-subtitle {
@@ -578,8 +587,182 @@ button {
 }
 
 /* ==========================================================================
+   ANDREA DSP™ Physical Collector Card Double-Bevel Metallic Frames
+   ========================================================================== */
+
+.card-frame-signal,
+.card-frame-system,
+.card-frame-recovery,
+.card-frame-legendary {
+  --card-accent: #00E6FF;
+  --card-interior: #0C1821;
+  --card-inner-rim: rgba(216, 230, 242, 0.28);
+  --card-glow: rgba(0, 230, 255, 0.24);
+  --card-divider: rgba(0, 230, 255, 0.34);
+  position: relative;
+  padding: 2.5px;
+  border: none;
+  border-radius: 16px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  color: var(--text);
+  box-shadow:
+    0 12px 28px rgba(2, 6, 14, 0.58),
+    0 2px 6px rgba(2, 6, 14, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.58);
+  transition:
+    transform 0.18s ease,
+    box-shadow 0.22s ease,
+    filter 0.22s ease;
+}
+
+.card-frame-signal {
+  --card-accent: #00E6FF;
+  --card-interior: #0C1821;
+  --card-inner-rim: rgba(164, 214, 236, 0.34);
+  --card-glow: rgba(0, 230, 255, 0.28);
+  --card-divider: rgba(0, 230, 255, 0.38);
+  background: linear-gradient(145deg, #D8E6F2, #5F7A8E 22%, #1B2D3B 50%, #7EA9C2 78%, #E2F1FA);
+}
+
+.card-frame-system {
+  --card-accent: #A78BFA;
+  --card-interior: #151123;
+  --card-inner-rim: rgba(196, 181, 253, 0.32);
+  --card-glow: rgba(167, 139, 250, 0.28);
+  --card-divider: rgba(167, 139, 250, 0.38);
+  background: linear-gradient(145deg, #DDD2F2, #6D5B8E 22%, #201A31 50%, #9882C4 78%, #EFE8FF);
+}
+
+.card-frame-recovery {
+  --card-accent: #10B981;
+  --card-interior: #0A1C19;
+  --card-inner-rim: rgba(167, 243, 208, 0.32);
+  --card-glow: rgba(16, 185, 129, 0.28);
+  --card-divider: rgba(16, 185, 129, 0.38);
+  background: linear-gradient(145deg, #C7F2E3, #4D8A76 22%, #112924 50%, #6BB89E 78%, #E0FFF5);
+}
+
+.card-frame-legendary {
+  --card-accent: #F6E29C;
+  --card-interior: #17130B;
+  --card-inner-rim: rgba(246, 226, 156, 0.44);
+  --card-glow: rgba(212, 175, 55, 0.36);
+  --card-divider: rgba(212, 175, 55, 0.48);
+  background: linear-gradient(145deg, #FFF1BF, #C79B2E 22%, #3D2E0D 50%, #E5C158 78%, #FFF6D6);
+}
+
+.card-frame-signal:hover,
+.card-frame-system:hover,
+.card-frame-recovery:hover,
+.card-frame-legendary:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 18px 36px rgba(2, 6, 14, 0.68),
+    0 0 22px var(--card-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55);
+}
+
+.card-frame-signal:active,
+.card-frame-system:active,
+.card-frame-recovery:active,
+.card-frame-legendary:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.card-frame-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 13.5px;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.05), transparent 58%),
+    var(--card-interior);
+  border: 1px solid var(--card-inner-rim);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65);
+}
+
+.collector-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #F8FAFC;
+  line-height: 1.2;
+  text-shadow: 0 1px 8px rgba(2, 6, 14, 0.85);
+}
+
+.collector-divider {
+  width: 100%;
+  height: 1px;
+  border: 0;
+  margin: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--card-divider, rgba(212, 175, 55, 0.42)) 22%,
+    var(--card-accent, #F6E29C) 50%,
+    var(--card-divider, rgba(212, 175, 55, 0.42)) 78%,
+    transparent 100%
+  );
+  opacity: 0.72;
+}
+
+.collector-tagline {
+  margin: 0;
+  font-style: italic;
+  color: #CBD5E1;
+  line-height: 1.38;
+}
+
+.collector-footer {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px solid rgba(226, 232, 240, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: rgba(203, 213, 225, 0.68);
+}
+
+.collector-stars {
+  color: #F6E29C;
+  letter-spacing: 0.08em;
+  font-size: 0.62rem;
+  line-height: 1;
+  text-shadow: 0 0 8px rgba(212, 175, 55, 0.55);
+}
+
+/* ==========================================================================
    Illustrated 16:9 Media Cards (Zen & Reset) — Responsive 360px–430px
    ========================================================================== */
+
+.media-card:not([class*='card-frame-']) {
+  border: 1px solid rgba(212, 175, 55, 0.28);
+  background: linear-gradient(172deg, rgba(23, 36, 52, 0.96) 0%, rgba(11, 18, 32, 0.99) 100%);
+  box-shadow:
+    0 10px 26px rgba(3, 7, 16, 0.42),
+    inset 0 1px 0 rgba(246, 226, 156, 0.08);
+}
 
 .media-card {
   position: relative;
@@ -587,24 +770,38 @@ button {
   min-width: 0;
   padding: 0;
   overflow: hidden;
-  border-radius: 14px;
-  border: 1px solid rgba(212, 175, 55, 0.28);
-  background: linear-gradient(172deg, rgba(23, 36, 52, 0.96) 0%, rgba(11, 18, 32, 0.99) 100%);
+  border-radius: 16px;
   color: var(--text);
   text-align: left;
   display: flex;
   flex-direction: column;
-  box-shadow:
-    0 10px 26px rgba(3, 7, 16, 0.38),
-    inset 0 1px 0 rgba(246, 226, 156, 0.06);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.1s ease;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.16s ease;
+}
+
+.media-card.card-frame-signal,
+.media-card.card-frame-system,
+.media-card.card-frame-recovery,
+.media-card.card-frame-legendary {
+  padding: 2.5px;
+  border: none;
 }
 
 .media-card:hover {
   border-color: rgba(0, 230, 255, 0.56);
   box-shadow:
-    0 14px 32px rgba(3, 7, 16, 0.52),
+    0 14px 32px rgba(3, 7, 16, 0.54),
     0 0 18px rgba(0, 230, 255, 0.14);
+}
+
+.media-card.card-frame-signal:hover,
+.media-card.card-frame-system:hover,
+.media-card.card-frame-recovery:hover,
+.media-card.card-frame-legendary:hover {
+  box-shadow:
+    0 18px 36px rgba(2, 6, 14, 0.68),
+    0 0 22px var(--card-glow),
+    inset 0 1px 0 rgba(255, 255, 255, 0.62),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55);
 }
 
 .media-card:active {
@@ -1370,6 +1567,45 @@ button {
   transform: translateY(1px);
 }
 
+.game-flagship-card.card-frame-legendary {
+  padding: 3px;
+  border: none;
+  gap: 0;
+  border-radius: 17px;
+  background: linear-gradient(145deg, #FFF1BF, #C79B2E 22%, #3D2E0D 50%, #E5C158 78%, #FFF6D6);
+}
+
+.game-card.card-frame-signal,
+.game-card.card-frame-system,
+.game-card.card-frame-recovery,
+.game-card.card-frame-legendary {
+  padding: 2.5px;
+  border: none;
+  gap: 0;
+  border-radius: 15px;
+  justify-content: stretch;
+}
+
+.game-card.card-frame-signal,
+.game-card.card-frame-signal:hover {
+  background: linear-gradient(145deg, #D8E6F2, #5F7A8E 22%, #1B2D3B 50%, #7EA9C2 78%, #E2F1FA);
+}
+
+.game-card.card-frame-system,
+.game-card.card-frame-system:hover {
+  background: linear-gradient(145deg, #DDD2F2, #6D5B8E 22%, #201A31 50%, #9882C4 78%, #EFE8FF);
+}
+
+.game-card.card-frame-recovery,
+.game-card.card-frame-recovery:hover {
+  background: linear-gradient(145deg, #C7F2E3, #4D8A76 22%, #112924 50%, #6BB89E 78%, #E0FFF5);
+}
+
+.game-card.card-frame-legendary,
+.game-card.card-frame-legendary:hover {
+  background: linear-gradient(145deg, #FFF1BF, #C79B2E 22%, #3D2E0D 50%, #E5C158 78%, #FFF6D6);
+}
+
 .game-stage {
   display: flex;
   flex-direction: column;
@@ -1527,11 +1763,13 @@ button {
 
 .home-hero-title {
   margin: 0;
+  font-family: var(--font-display);
   font-size: 1.48rem;
-  font-weight: 800;
-  letter-spacing: -0.015em;
-  color: #F1F5F9;
-  text-shadow: 0 2px 14px rgba(2, 6, 14, 0.85);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #F8FAFC;
+  text-shadow: 0 2px 14px rgba(2, 6, 14, 0.9);
 }
 
 .home-hero-subtitle {
@@ -1652,21 +1890,20 @@ button {
 
 .home-tile-card {
   position: relative;
-  display: block;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   min-width: 0;
   aspect-ratio: 4 / 3;
-  padding: 0;
-  border-radius: 14px;
+  padding: 2.5px;
+  border-radius: 15px;
   overflow: hidden;
-  border: 1px solid rgba(212, 175, 55, 0.34);
-  background: #10192A;
+  border: none;
   text-align: left;
   cursor: pointer;
   transition:
     transform 0.18s ease,
-    border-color 0.2s ease,
-    box-shadow 0.2s ease;
+    box-shadow 0.22s ease;
 }
 
 @media (min-width: 768px) {
@@ -1681,6 +1918,20 @@ button {
 
 .home-tile-card:active {
   transform: scale(0.985);
+}
+
+.home-tile-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  flex: 1 1 auto;
+  border-radius: 12.5px;
+  overflow: hidden;
+  background: var(--card-interior, #10192A);
+  border: 1px solid var(--card-inner-rim, rgba(212, 175, 55, 0.34));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.65);
 }
 
 .home-tile-bg {
@@ -1762,20 +2013,23 @@ button {
 
 .home-tile-title {
   margin: 0;
-  font-size: 0.9rem;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-transform: uppercase;
   color: #F8FAFC;
-  letter-spacing: -0.01em;
-  line-height: 1.15;
+  letter-spacing: 0.06em;
+  line-height: 1.18;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  text-shadow: 0 2px 8px rgba(2, 6, 14, 0.9);
+  text-shadow: 0 2px 8px rgba(2, 6, 14, 0.92);
 }
 
 .home-tile-sub {
   margin: 0;
-  font-size: 0.69rem;
+  font-size: 0.68rem;
+  font-style: italic;
   color: #CBD5E1;
   line-height: 1.25;
   white-space: nowrap;

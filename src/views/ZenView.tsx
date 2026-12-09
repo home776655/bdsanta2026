@@ -49,8 +49,15 @@ type ZenCardCategoryClass =
   | 'cat-recovery'
   | 'cat-legendary';
 
+type ZenCardFrameClass =
+  | 'card-frame-system'
+  | 'card-frame-signal'
+  | 'card-frame-recovery'
+  | 'card-frame-legendary';
+
 type ZenCardMeta = {
   categoryClass: ZenCardCategoryClass;
+  frameClass: ZenCardFrameClass;
   categoryLabel: string;
   microCaption: string;
   fallbackGlow: string;
@@ -70,6 +77,7 @@ const ZEN_HOLD_STORAGE_KEY = 'zen-hold-enabled';
 const ZEN_CARD_META: Record<string, ZenCardMeta> = {
   'morning-boot': {
     categoryClass: 'cat-system',
+    frameClass: 'card-frame-system',
     categoryLabel: 'System Control',
     microCaption:
       'Avvio a freddo senza caffè bollente: carica prima la pazienza, poi Microsoft Teams.',
@@ -78,6 +86,7 @@ const ZEN_CARD_META: Record<string, ZenCardMeta> = {
   },
   'pre-meeting-buffer': {
     categoryClass: 'cat-signal',
+    frameClass: 'card-frame-signal',
     categoryLabel: 'Signal Processing',
     microCaption:
       'Pre-carica headroom prima della riunione: così anche alla decima call resti in fascia verde.',
@@ -86,6 +95,7 @@ const ZEN_CARD_META: Record<string, ZenCardMeta> = {
   },
   'emergency-cooling': {
     categoryClass: 'cat-recovery',
+    frameClass: 'card-frame-recovery',
     categoryLabel: 'Recovery Protocol',
     microCaption:
       'Quando il mic sfiora il rosso e qualcuno dice «è una modifica da cinque minuti».',
@@ -94,6 +104,7 @@ const ZEN_CARD_META: Record<string, ZenCardMeta> = {
   },
   'incremental-peace': {
     categoryClass: 'cat-legendary',
+    frameClass: 'card-frame-legendary',
     categoryLabel: 'Legendary',
     microCaption:
       'La dottrina ufficiale di Andrea: niente Big Bang, solo calma a piccoli commit.',
@@ -102,6 +113,7 @@ const ZEN_CARD_META: Record<string, ZenCardMeta> = {
   },
   'smart-working-reset': {
     categoryClass: 'cat-recovery',
+    frameClass: 'card-frame-recovery',
     categoryLabel: 'Recovery Protocol',
     microCaption:
       'Scollega gli occhi dal monitor: nemmeno la tua CPU gira al 100% tutto il giorno.',
@@ -112,6 +124,7 @@ const ZEN_CARD_META: Record<string, ZenCardMeta> = {
 
 const DEFAULT_CARD_META: ZenCardMeta = {
   categoryClass: 'cat-signal',
+  frameClass: 'card-frame-signal',
   categoryLabel: 'Signal Processing',
   microCaption: 'Calibrazione respiratoria incrementale firmata ANDREA DSP™.',
   fallbackGlow: 'rgba(0, 230, 255, 0.25)',
@@ -968,195 +981,207 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
           </div>
 
           <div className="zen-mode-grid">
-            {ZEN_SESSIONS.map((session) => {
+            {ZEN_SESSIONS.map((session, idx) => {
               const durationLabel =
                 session.durationSec % 60 === 0
                   ? `${session.durationSec / 60} min`
                   : `${session.durationSec}s`;
               const cardMeta = ZEN_CARD_META[session.id] ?? DEFAULT_CARD_META;
               const imgFailed = Boolean(failedImages[session.id]);
+              const isLegendary = cardMeta.categoryClass === 'cat-legendary';
+              const serialCode = `${String(idx + 1).padStart(2, '0')}/${String(ZEN_SESSIONS.length).padStart(2, '0')}`;
 
               return (
                 <button
                   key={session.id}
                   type="button"
-                  className="media-card"
+                  className={`media-card ${cardMeta.frameClass}`}
                   onClick={() => handleSelectSession(session)}
                 >
-                  <div className="media-card-thumb">
-                    {!imgFailed ? (
-                      <img
-                        src={`${import.meta.env.BASE_URL}assets/zen/${session.id}.jpg`}
-                        alt={session.title}
-                        loading="lazy"
-                        onError={() => markImageFailed(session.id)}
-                      />
-                    ) : (
+                  <div className="card-frame-inner">
+                    <div className="media-card-thumb">
+                      {!imgFailed ? (
+                        <img
+                          src={`${import.meta.env.BASE_URL}assets/zen/${session.id}.jpg`}
+                          alt={session.title}
+                          loading="lazy"
+                          onError={() => markImageFailed(session.id)}
+                        />
+                      ) : (
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            background: `radial-gradient(circle at 70% 30%, ${cardMeta.fallbackGlow}, transparent 58%), linear-gradient(145deg, #172434 0%, #0B1220 100%)`,
+                            position: 'relative',
+                          }}
+                        >
+                          <svg
+                            viewBox="0 0 320 180"
+                            width="100%"
+                            height="100%"
+                            preserveAspectRatio="xMidYMid slice"
+                          >
+                            <circle
+                              cx="160"
+                              cy="90"
+                              r="54"
+                              fill="none"
+                              stroke={cardMeta.fallbackAccent}
+                              strokeOpacity="0.32"
+                              strokeWidth="1.5"
+                            />
+                            <circle
+                              cx="160"
+                              cy="90"
+                              r="34"
+                              fill="none"
+                              stroke="#D4AF37"
+                              strokeOpacity="0.4"
+                              strokeWidth="1"
+                              strokeDasharray="4 4"
+                            />
+                            <path
+                              d="M 40 94 Q 100 54 160 94 T 280 94"
+                              fill="none"
+                              stroke={cardMeta.fallbackAccent}
+                              strokeOpacity="0.55"
+                              strokeWidth="2"
+                            />
+                          </svg>
+                        </div>
+                      )}
+
+                      {/* Top overlay bar: Category Badge + Duration */}
                       <div
-                        aria-hidden="true"
                         style={{
-                          width: '100%',
-                          height: '100%',
+                          position: 'absolute',
+                          top: 9,
+                          left: 9,
+                          right: 9,
+                          zIndex: 2,
                           display: 'flex',
                           alignItems: 'center',
-                          justifyContent: 'center',
-                          background: `radial-gradient(circle at 70% 30%, ${cardMeta.fallbackGlow}, transparent 58%), linear-gradient(145deg, #172434 0%, #0B1220 100%)`,
-                          position: 'relative',
+                          justifyContent: 'space-between',
+                          gap: 6,
                         }}
                       >
-                        <svg
-                          viewBox="0 0 320 180"
-                          width="100%"
-                          height="100%"
-                          preserveAspectRatio="xMidYMid slice"
+                        <span className={cardMeta.categoryClass}>
+                          {isLegendary && <span aria-hidden="true">★★★★★</span>}
+                          <span>{cardMeta.categoryLabel}</span>
+                        </span>
+
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 700,
+                            padding: '3px 9px',
+                            borderRadius: 999,
+                            background: 'rgba(11, 18, 32, 0.84)',
+                            border: '1px solid rgba(212, 175, 55, 0.45)',
+                            color: '#F6E29C',
+                            backdropFilter: 'blur(6px)',
+                            WebkitBackdropFilter: 'blur(6px)',
+                            flexShrink: 0,
+                          }}
                         >
-                          <circle
-                            cx="160"
-                            cy="90"
-                            r="54"
-                            fill="none"
-                            stroke={cardMeta.fallbackAccent}
-                            strokeOpacity="0.32"
-                            strokeWidth="1.5"
-                          />
-                          <circle
-                            cx="160"
-                            cy="90"
-                            r="34"
-                            fill="none"
-                            stroke="#D4AF37"
-                            strokeOpacity="0.4"
-                            strokeWidth="1"
-                            strokeDasharray="4 4"
-                          />
-                          <path
-                            d="M 40 94 Q 100 54 160 94 T 280 94"
-                            fill="none"
-                            stroke={cardMeta.fallbackAccent}
-                            strokeOpacity="0.55"
-                            strokeWidth="2"
-                          />
-                        </svg>
+                          {durationLabel}
+                        </span>
                       </div>
-                    )}
-
-                    {/* Top overlay bar: Category Badge + Duration */}
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: 9,
-                        left: 9,
-                        right: 9,
-                        zIndex: 2,
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 6,
-                      }}
-                    >
-                      <span className={cardMeta.categoryClass}>
-                        <span>{cardMeta.categoryLabel}</span>
-                      </span>
-
-                      <span
-                        className="mono"
-                        style={{
-                          fontSize: '0.68rem',
-                          fontWeight: 700,
-                          padding: '3px 9px',
-                          borderRadius: 999,
-                          background: 'rgba(11, 18, 32, 0.82)',
-                          border: '1px solid rgba(212, 175, 55, 0.45)',
-                          color: '#F6E29C',
-                          backdropFilter: 'blur(6px)',
-                          WebkitBackdropFilter: 'blur(6px)',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {durationLabel}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="media-card-body">
-                    <div className="row-between" style={{ width: '100%', flexWrap: 'nowrap' }}>
-                      <span
-                        style={{
-                          fontWeight: 700,
-                          fontSize: '0.96rem',
-                          color: '#E2E8F0',
-                          letterSpacing: '0.01em',
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {session.title}
-                      </span>
-                      <ChevronRight
-                        size={16}
-                        style={{ color: '#D4AF37', flexShrink: 0 }}
-                        aria-hidden="true"
-                      />
                     </div>
 
-                    <p
-                      style={{
-                        margin: 0,
-                        fontSize: '0.81rem',
-                        lineHeight: 1.42,
-                        color: '#94A3B8',
-                      }}
-                    >
-                      {session.subtitle}
-                    </p>
+                    <div className="media-card-body">
+                      <div className="row-between" style={{ width: '100%', flexWrap: 'nowrap' }}>
+                        <span
+                          className="collector-title"
+                          style={{
+                            fontSize: '0.92rem',
+                            minWidth: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {session.title}
+                        </span>
+                        <ChevronRight
+                          size={16}
+                          style={{ color: cardMeta.fallbackAccent, flexShrink: 0 }}
+                          aria-hidden="true"
+                        />
+                      </div>
 
-                    <div
-                      style={{
-                        marginTop: 2,
-                        padding: '5px 8px',
-                        borderLeft: '2px solid rgba(212, 175, 55, 0.62)',
-                        background: 'rgba(212, 175, 55, 0.06)',
-                        borderRadius: '0 8px 8px 0',
-                        fontSize: '0.75rem',
-                        lineHeight: 1.36,
-                        fontStyle: 'italic',
-                        color: '#E2E8F0',
-                      }}
-                    >
-                      {cardMeta.microCaption}
-                    </div>
+                      <hr className="collector-divider" />
 
-                    <div className="row" style={{ gap: 6, marginTop: 2 }}>
-                      <span
-                        className="mono"
+                      <p
                         style={{
-                          fontSize: '0.69rem',
-                          fontWeight: 600,
-                          padding: '3px 8px',
-                          borderRadius: 999,
-                          border: '1px solid rgba(0, 230, 255, 0.25)',
-                          background: 'rgba(11, 18, 32, 0.72)',
-                          color: '#B8F8FF',
+                          margin: 0,
+                          fontSize: '0.8rem',
+                          lineHeight: 1.4,
+                          color: '#94A3B8',
                         }}
                       >
-                        Respiro {formatBreathBadge(session.breath, holdEnabled)}
-                      </span>
-                      <span
-                        className="mono"
+                        {session.subtitle}
+                      </p>
+
+                      <p
+                        className="collector-tagline"
                         style={{
-                          fontSize: '0.69rem',
-                          fontWeight: 600,
-                          padding: '3px 8px',
-                          borderRadius: 999,
-                          border: '1px solid rgba(212, 175, 55, 0.28)',
-                          background: 'rgba(11, 18, 32, 0.72)',
-                          color: '#CBD5E1',
+                          marginTop: 1,
+                          padding: '5px 8px',
+                          borderLeft: `2px solid ${cardMeta.fallbackAccent}`,
+                          background: 'rgba(255, 255, 255, 0.03)',
+                          borderRadius: '0 8px 8px 0',
+                          fontSize: '0.74rem',
                         }}
                       >
-                        {formatMmSs(session.durationSec)}
-                      </span>
+                        «{cardMeta.microCaption}»
+                      </p>
+
+                      <div className="row" style={{ gap: 6, marginTop: 2 }}>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 600,
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(0, 230, 255, 0.25)',
+                            background: 'rgba(11, 18, 32, 0.72)',
+                            color: '#B8F8FF',
+                          }}
+                        >
+                          Respiro {formatBreathBadge(session.breath, holdEnabled)}
+                        </span>
+                        <span
+                          className="mono"
+                          style={{
+                            fontSize: '0.68rem',
+                            fontWeight: 600,
+                            padding: '3px 8px',
+                            borderRadius: 999,
+                            border: '1px solid rgba(212, 175, 55, 0.28)',
+                            background: 'rgba(11, 18, 32, 0.72)',
+                            color: '#CBD5E1',
+                          }}
+                        >
+                          {formatMmSs(session.durationSec)}
+                        </span>
+                      </div>
+
+                      <div className="collector-footer">
+                        <span>ANDREA DSP™ · {serialCode}</span>
+                        {isLegendary && (
+                          <span className="collector-stars" aria-label="5 stelle Legendary">
+                            ★★★★★
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </button>

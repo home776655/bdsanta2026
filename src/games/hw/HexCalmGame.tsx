@@ -357,7 +357,9 @@ function SevenSegmentDigit({
             fill={isLit ? color : offFill}
             style={
               isLit
-                ? { filter: `drop-shadow(0 0 4px ${glowColor})` }
+                ? {
+                    filter: `drop-shadow(0 0 3px ${color}) drop-shadow(0 0 7px ${glowColor})`,
+                  }
                 : undefined
             }
           />
@@ -383,15 +385,18 @@ function SevenSegmentHexDisplay({
   return (
     <div
       style={{
+        position: 'relative',
+        overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
         alignItems: 'center',
         gap: 4,
-        padding: '6px 10px',
+        padding: '7px 11px',
         borderRadius: 10,
-        background: 'linear-gradient(180deg, #03070E 0%, #070D18 100%)',
-        border: '1.5px solid rgba(148, 163, 184, 0.28)',
-        boxShadow: `inset 0 2px 10px rgba(0, 0, 0, 0.92), 0 0 12px ${glowColor}`,
+        background:
+          'linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 36%), linear-gradient(180deg, #02050B 0%, #070D19 100%)',
+        border: '1.5px solid rgba(167, 139, 250, 0.4)',
+        boxShadow: `inset 0 3px 12px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(246, 226, 156, 0.16), 0 0 16px ${glowColor}`,
       }}
     >
       <span
@@ -399,8 +404,8 @@ function SevenSegmentHexDisplay({
         style={{
           fontSize: '0.62rem',
           fontWeight: 800,
-          letterSpacing: '0.09em',
-          color: '#94A3B8',
+          letterSpacing: '0.1em',
+          color: '#DDD6FE',
         }}
       >
         {label}
@@ -412,7 +417,8 @@ function SevenSegmentHexDisplay({
             fontSize: '0.78rem',
             fontWeight: 800,
             color,
-            opacity: 0.72,
+            opacity: 0.78,
+            textShadow: `0 0 8px ${glowColor}`,
             marginBottom: 2,
           }}
         >
@@ -699,9 +705,12 @@ export function HexCalmGame() {
         width: '100%',
         padding: '6px 10px',
         borderRadius: 12,
-        background: 'rgba(11, 18, 32, 0.88)',
+        background:
+          'linear-gradient(180deg, rgba(30, 27, 54, 0.9) 0%, rgba(11, 17, 30, 0.95) 100%)',
         border: `1px solid ${world.border}`,
-        backdropFilter: 'blur(8px)',
+        boxShadow:
+          '0 6px 18px rgba(2, 6, 14, 0.48), inset 0 1px 0 rgba(221, 214, 254, 0.18), inset 0 -1px 0 rgba(212, 175, 55, 0.18)',
+        backdropFilter: 'blur(12px)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -763,7 +772,7 @@ export function HexCalmGame() {
       onRestart={handleReset}
       hudTop={hudTop}
     >
-      {/* Brushed Satin Steel 8-Bit Hardware Workbench */}
+      {/* Brushed Titanium-Violet & Champagne-Gold 8-Bit System Control Workbench */}
       <div
         style={{
           position: 'relative',
@@ -773,12 +782,12 @@ export function HexCalmGame() {
           borderRadius: 14,
           padding: '14px 14px 12px',
           boxSizing: 'border-box',
-          border: `2px solid ${isMatched ? '#10B981' : 'rgba(148, 163, 184, 0.45)'}`,
+          border: `1.5px solid ${isMatched ? '#10B981' : 'rgba(167, 139, 250, 0.52)'}`,
           background:
-            'repeating-linear-gradient(90deg, rgba(255,255,255,0.022) 0px, rgba(255,255,255,0.022) 1px, transparent 1px, transparent 3px), repeating-linear-gradient(0deg, rgba(0,0,0,0.06) 0px, rgba(0,0,0,0.06) 1px, transparent 1px, transparent 4px), linear-gradient(155deg, #334155 0%, #1E293B 46%, #0F172A 100%)',
+            'repeating-linear-gradient(90deg, rgba(255,255,255,0.022) 0px, rgba(255,255,255,0.022) 1px, transparent 1px, transparent 3px), repeating-linear-gradient(0deg, rgba(0,0,0,0.06) 0px, rgba(0,0,0,0.06) 1px, transparent 1px, transparent 4px), radial-gradient(circle at 18% 0%, rgba(167, 139, 250, 0.16) 0%, transparent 48%), radial-gradient(circle at 86% 12%, rgba(212, 175, 55, 0.12) 0%, transparent 45%), linear-gradient(155deg, #2B2D47 0%, #1B2438 46%, #0C1220 100%)',
           boxShadow: isMatched
-            ? '0 0 28px rgba(16, 185, 129, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.24)'
-            : '0 14px 32px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+            ? '0 0 30px rgba(16, 185, 129, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 2px rgba(212, 175, 55, 0.28)'
+            : '0 16px 36px rgba(0, 0, 0, 0.64), inset 0 1px 0 rgba(221, 214, 254, 0.24), inset 0 0 0 2px rgba(212, 175, 55, 0.22)',
           display: 'flex',
           flexDirection: 'column',
           gap: 10,
@@ -798,16 +807,18 @@ export function HexCalmGame() {
             justifyContent: 'space-between',
             gap: 8,
             padding: '2px 14px 4px',
-            borderBottom: '1px solid rgba(148, 163, 184, 0.22)',
+            borderBottom: '1px solid rgba(212, 175, 55, 0.28)',
           }}
         >
           <span
-            className="mono"
             style={{
-              fontSize: '0.68rem',
+              fontFamily: "'Cinzel', 'Didot', Georgia, serif",
+              fontSize: '0.72rem',
               fontWeight: 800,
-              letterSpacing: '0.08em',
+              letterSpacing: '0.1em',
+              textTransform: 'uppercase',
               color: world.badgeText,
+              textShadow: `0 1px 0 rgba(2, 6, 14, 0.9), 0 0 10px ${world.glow}`,
             }}
           >
             {world.name} · {level.label}
@@ -978,24 +989,41 @@ export function HexCalmGame() {
           </div>
         </div>
 
-        {/* 8-Bit Hardware Deck: Domed Glass LEDs + 3D Mechanical Toggle Switches */}
+        {/* 8-Bit Engraved Metallic Switch Plate: Domed Glass LEDs + 3D Mechanical Toggle Switches */}
         <div
           style={{
             position: 'relative',
             background:
-              'repeating-linear-gradient(90deg, rgba(255,255,255,0.018) 0px, rgba(255,255,255,0.018) 1px, transparent 1px, transparent 3px), linear-gradient(180deg, #273549 0%, #182334 55%, #0F172A 100%)',
-            border: `2px solid ${isMatched ? 'rgba(16, 185, 129, 0.88)' : 'rgba(212, 175, 55, 0.68)'}`,
+              'repeating-linear-gradient(90deg, rgba(255,255,255,0.022) 0px, rgba(255,255,255,0.022) 1px, transparent 1px, transparent 3px), radial-gradient(circle at 50% 0%, rgba(167, 139, 250, 0.14) 0%, transparent 56%), linear-gradient(180deg, #252B42 0%, #161F31 55%, #0D1424 100%)',
+            border: `1.5px solid ${isMatched ? 'rgba(16, 185, 129, 0.9)' : 'rgba(212, 175, 55, 0.65)'}`,
             boxShadow: isMatched
-              ? '0 0 18px rgba(16, 185, 129, 0.28), inset 0 1px 0 rgba(255,255,255,0.16)'
-              : 'inset 0 2px 12px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(246, 226, 156, 0.22)',
+              ? '0 0 22px rgba(16, 185, 129, 0.3), inset 0 1px 0 rgba(255,255,255,0.22), inset 0 0 0 2px rgba(16, 185, 129, 0.18)'
+              : 'inset 0 2px 14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(246, 226, 156, 0.28), inset 0 0 0 2px rgba(167, 139, 250, 0.16)',
             borderRadius: 12,
             padding: '10px 8px',
           }}
         >
-          <div className="row-between" style={{ marginBottom: 7, gap: 6, padding: '0 4px' }}>
-            <span className="mono" style={{ fontSize: '0.66rem', color: '#F6E29C', fontWeight: 800 }}>
-              8-BIT LED & TOGGLE BANK{' '}
-              {level.lockedBit !== undefined ? `(b${level.lockedBit} LOCKED)` : '(AZIONA LE LEVE)'}
+          <div
+            className="row-between"
+            style={{
+              marginBottom: 8,
+              gap: 6,
+              padding: '0 4px 5px',
+              borderBottom: '1px solid rgba(212, 175, 55, 0.2)',
+            }}
+          >
+            <span
+              style={{
+                fontFamily: "'Cinzel', 'Didot', Georgia, serif",
+                fontSize: '0.67rem',
+                letterSpacing: '0.1em',
+                color: '#F6E29C',
+                fontWeight: 800,
+                textShadow: '0 1px 0 rgba(2, 6, 14, 0.9)',
+              }}
+            >
+              8-BIT LED &amp; TOGGLE BANK{' '}
+              {level.lockedBit !== undefined ? `(b${level.lockedBit} LOCKED)` : '(SYSTEM CONTROL)'}
             </span>
             {shiftAnim && (
               <span
@@ -1087,16 +1115,18 @@ export function HexCalmGame() {
                     />
                   )}
 
-                  {/* 3D Domed Glass LED with sliding animation on shifts */}
+                  {/* 3D Domed Glass LED with deeper lens reflections & sliding animation */}
                   <span
                     style={{
                       position: 'relative',
-                      width: 21,
-                      height: 21,
+                      width: 22,
+                      height: 22,
                       borderRadius: '50%',
-                      padding: 2,
-                      background: 'linear-gradient(145deg, #D4AF37, #6D5210)',
-                      boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.75), 0 1px 2px rgba(0,0,0,0.6)',
+                      padding: 2.5,
+                      background:
+                        'linear-gradient(145deg, #FFF2B8 0%, #D4AF37 48%, #5B420D 100%)',
+                      boxShadow:
+                        'inset 0 1px 2px rgba(0,0,0,0.82), 0 1px 3px rgba(0,0,0,0.72), 0 0 0 1px rgba(246, 226, 156, 0.22)',
                       display: 'grid',
                       placeItems: 'center',
                       transform: `translateX(${slideOffsetPx}px)`,
@@ -1109,30 +1139,48 @@ export function HexCalmGame() {
                     <span
                       style={{
                         position: 'relative',
-                        width: 15,
-                        height: 15,
+                        width: 16,
+                        height: 16,
                         borderRadius: '50%',
                         background: isOn
                           ? isMatched
-                            ? 'radial-gradient(circle at 38% 35%, #FFFFFF 0%, #34D399 42%, #059669 85%, #064E3B 100%)'
-                            : `radial-gradient(circle at 38% 35%, #FFFFFF 0%, ${world.primary} 48%, #0B1220 100%)`
-                          : 'radial-gradient(circle at 38% 35%, #475569 0%, #1E293B 50%, #0B1220 100%)',
+                            ? 'radial-gradient(circle at 36% 32%, #FFFFFF 0%, #6EE7B7 34%, #10B981 68%, #064E3B 100%)'
+                            : `radial-gradient(circle at 36% 32%, #FFFFFF 0%, ${world.primary} 46%, #0B1220 96%)`
+                          : 'radial-gradient(circle at 36% 32%, #64748B 0%, #1E293B 46%, #060A12 100%)',
                         boxShadow: isOn
-                          ? `0 0 12px ${isMatched ? '#10B981' : world.primary}, inset 0 -2px 3px rgba(0,0,0,0.45)`
-                          : 'inset 0 2px 4px rgba(0,0,0,0.85)',
+                          ? `0 0 14px ${isMatched ? '#10B981' : world.primary}, inset 0 -3px 4px rgba(0,0,0,0.55), inset 0 1px 2px rgba(255,255,255,0.65)`
+                          : 'inset 0 2px 5px rgba(0,0,0,0.92), inset 0 -1px 2px rgba(148, 163, 184, 0.22)',
                         overflow: 'hidden',
                       }}
                     >
+                      {/* Primary upper-left glass lens specular crescent */}
                       <span
                         aria-hidden="true"
                         style={{
                           position: 'absolute',
-                          top: 2,
+                          top: 1.5,
                           left: 2.5,
-                          width: 6,
-                          height: 3.5,
+                          width: 7,
+                          height: 4,
                           borderRadius: '50%',
-                          background: 'rgba(255, 255, 255, 0.78)',
+                          background:
+                            'linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.15) 100%)',
+                          transform: 'rotate(-28deg)',
+                        }}
+                      />
+                      {/* Lower-right internal caustic bounce reflection */}
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          position: 'absolute',
+                          bottom: 1.5,
+                          right: 2,
+                          width: 4.5,
+                          height: 2.2,
+                          borderRadius: '50%',
+                          background: isOn
+                            ? 'rgba(255, 255, 255, 0.55)'
+                            : 'rgba(148, 163, 184, 0.24)',
                           transform: 'rotate(-28deg)',
                         }}
                       />

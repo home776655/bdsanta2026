@@ -21,7 +21,7 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
     id: 'INT8',
     shortTag: 'I8',
     color: '#00E6FF',
-    glow: 'rgba(0, 230, 255, 0.72)',
+    glow: 'rgba(0, 230, 255, 0.85)',
     matrix: [
       [0, 0, 0, 0],
       [1, 1, 1, 1],
@@ -32,8 +32,8 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
   FLOAT32: {
     id: 'FLOAT32',
     shortTag: 'F32',
-    color: '#D4AF37',
-    glow: 'rgba(212, 175, 55, 0.75)',
+    color: '#F5DC93',
+    glow: 'rgba(245, 220, 147, 0.85)',
     matrix: [
       [1, 1],
       [1, 1],
@@ -42,8 +42,8 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
   DMA: {
     id: 'DMA',
     shortTag: 'DMA',
-    color: '#A855F7',
-    glow: 'rgba(168, 85, 247, 0.72)',
+    color: '#B47AFF',
+    glow: 'rgba(180, 122, 255, 0.85)',
     matrix: [
       [0, 1, 0],
       [1, 1, 1],
@@ -54,7 +54,7 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
     id: 'STRUCT',
     shortTag: 'STR',
     color: '#10B981',
-    glow: 'rgba(16, 185, 129, 0.72)',
+    glow: 'rgba(16, 185, 129, 0.85)',
     matrix: [
       [0, 1, 1],
       [1, 1, 0],
@@ -65,7 +65,7 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
     id: 'FIFO',
     shortTag: 'FIF',
     color: '#38BDF8',
-    glow: 'rgba(56, 189, 248, 0.72)',
+    glow: 'rgba(56, 189, 248, 0.85)',
     matrix: [
       [1, 0, 0],
       [1, 1, 1],
@@ -75,8 +75,8 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
   HEAP: {
     id: 'HEAP',
     shortTag: 'HEP',
-    color: '#F472B6',
-    glow: 'rgba(244, 114, 182, 0.72)',
+    color: '#F59E0B',
+    glow: 'rgba(245, 158, 11, 0.85)',
     matrix: [
       [1, 1, 0],
       [0, 1, 1],
@@ -86,8 +86,8 @@ const BLOCK_DEFS: Record<BlockId, BlockDef> = {
   STACK: {
     id: 'STACK',
     shortTag: 'STK',
-    color: '#F6E29C',
-    glow: 'rgba(246, 226, 156, 0.72)',
+    color: '#FDE68A',
+    glow: 'rgba(253, 230, 138, 0.82)',
     matrix: [
       [0, 0, 1],
       [1, 1, 1],
@@ -567,63 +567,138 @@ export function MemoryStackGame() {
       def: BlockDef,
       size = CELL,
     ) => {
-      const pad = 1.1;
+      const pad = 1.0;
       const x = px + pad;
       const y = py + pad;
       const s = size - pad * 2;
+      const bevel = Math.max(2.2, s * 0.16);
       ctx.save();
 
-      // Gold IC contact pins at bottom & top edge of module
-      ctx.fillStyle = '#D4AF37';
+      // Subtle ENIG champagne-gold micro-contact pins at top & bottom
+      ctx.fillStyle = '#E5C66F';
       const pinStep = s / 4;
       for (let i = 0; i < 3; i += 1) {
         const pinX = x + pinStep * (i + 0.65);
-        ctx.fillRect(pinX, y - 1.2, 2.2, 1.8);
-        ctx.fillRect(pinX, y + s - 0.6, 2.2, 1.8);
+        ctx.fillRect(pinX, y - 1.0, 2.0, 1.4);
+        ctx.fillRect(pinX, y + s - 0.4, 2.0, 1.4);
       }
 
-      // 3D Metallic housing + translucent tinted die window
+      // Luminous translucent beveled glass/metal energy cube body
       ctx.shadowColor = def.glow;
-      ctx.shadowBlur = 6;
-      const frameGrad = ctx.createLinearGradient(x, y, x + s, y + s);
-      frameGrad.addColorStop(0, '#475569');
-      frameGrad.addColorStop(0.45, '#1E293B');
-      frameGrad.addColorStop(1, '#0B1220');
-      ctx.fillStyle = frameGrad;
+      ctx.shadowBlur = 9;
+      const glassGrad = ctx.createLinearGradient(x, y, x + s, y + s);
+      glassGrad.addColorStop(0, 'rgba(30, 41, 59, 0.88)');
+      glassGrad.addColorStop(0.45, 'rgba(15, 23, 42, 0.82)');
+      glassGrad.addColorStop(1, 'rgba(6, 11, 22, 0.94)');
+      ctx.fillStyle = glassGrad;
       ctx.beginPath();
-      ctx.roundRect(x, y, s, s, 2.5);
+      ctx.roundRect(x, y, s, s, 2.8);
       ctx.fill();
       ctx.shadowBlur = 0;
 
-      // Top brushed metal highlight
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.25)';
-      ctx.fillRect(x + 1.5, y + 1, s - 3, 1.6);
+      // Translucent tinted glass fill
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x + 0.5, y + 0.5, s - 1, s - 1, 2.4);
+      ctx.clip();
 
-      // Translucent silicon die core window
-      const winX = x + 2.4;
-      const winY = y + 3;
-      const winW = s - 4.8;
-      const winH = s - 5.6;
       ctx.fillStyle = def.color;
-      ctx.globalAlpha = 0.28;
-      ctx.fillRect(winX, winY, winW, winH);
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = 0.26;
+      ctx.fillRect(x, y, s, s);
+
+      // Internal glowing energy core
+      const coreGrad = ctx.createRadialGradient(
+        x + s * 0.46,
+        y + s * 0.44,
+        0.5,
+        x + s * 0.5,
+        y + s * 0.5,
+        s * 0.58,
+      );
+      coreGrad.addColorStop(0, 'rgba(255, 255, 255, 0.85)');
+      coreGrad.addColorStop(0.38, def.color);
+      coreGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.globalAlpha = 0.62;
+      ctx.fillStyle = coreGrad;
+      ctx.fillRect(x, y, s, s);
+
+      // 3D Chamfered Glass Bevel Facets (Top & Left bright, Bottom & Right deep)
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + s, y);
+      ctx.lineTo(x + s - bevel, y + bevel);
+      ctx.lineTo(x + bevel, y + bevel);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + bevel, y + bevel);
+      ctx.lineTo(x + bevel, y + s - bevel);
+      ctx.lineTo(x, y + s);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.42;
+      ctx.fillStyle = '#020617';
+      ctx.beginPath();
+      ctx.moveTo(x, y + s);
+      ctx.lineTo(x + bevel, y + s - bevel);
+      ctx.lineTo(x + s - bevel, y + s - bevel);
+      ctx.lineTo(x + s, y + s);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.globalAlpha = 0.3;
+      ctx.beginPath();
+      ctx.moveTo(x + s, y);
+      ctx.lineTo(x + s, y + s);
+      ctx.lineTo(x + s - bevel, y + s - bevel);
+      ctx.lineTo(x + s - bevel, y + bevel);
+      ctx.closePath();
+      ctx.fill();
+
+      // Diagonal specular glass glint across top-left
+      ctx.globalAlpha = 0.34;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(x + 1.5, y + 1);
+      ctx.lineTo(x + s * 0.58, y + 1);
+      ctx.lineTo(x + 1.5, y + s * 0.56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      // Luminous inner energy cube frame
       ctx.strokeStyle = def.color;
+      ctx.globalAlpha = 0.85;
       ctx.lineWidth = 0.9;
-      ctx.strokeRect(winX, winY, winW, winH);
+      ctx.strokeRect(x + bevel, y + bevel, s - bevel * 2, s - bevel * 2);
       ctx.globalAlpha = 1;
 
-      // Etched micro chip label
+      // Etched micro chip label with subtle dark backing for contrast
       if (size >= 18) {
         ctx.font = '800 5.6px JetBrains Mono, monospace';
-        ctx.fillStyle = '#F8FAFC';
         ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+        ctx.fillText(def.shortTag, x + s / 2 + 0.5, y + s / 2 + 2.5);
+        ctx.fillStyle = '#FFFFFF';
         ctx.fillText(def.shortTag, x + s / 2, y + s / 2 + 2);
       }
 
-      ctx.strokeStyle = 'rgba(248, 250, 252, 0.32)';
-      ctx.lineWidth = 0.7;
-      ctx.strokeRect(x, y, s, s);
+      // Crisp metallic specular outer edge
+      const edgeGrad = ctx.createLinearGradient(x, y, x + s, y + s);
+      edgeGrad.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
+      edgeGrad.addColorStop(0.5, def.color);
+      edgeGrad.addColorStop(1, 'rgba(245, 220, 147, 0.45)');
+      ctx.strokeStyle = edgeGrad;
+      ctx.lineWidth = 0.95;
+      ctx.beginPath();
+      ctx.roundRect(x, y, s, s, 2.8);
+      ctx.stroke();
       ctx.restore();
     };
 
@@ -834,10 +909,40 @@ export function MemoryStackGame() {
         }
         ctx.textAlign = 'left';
 
-        // Metallic Gold Chamber Frame
-        ctx.strokeStyle = 'rgba(212, 175, 55, 0.8)';
-        ctx.lineWidth = 2;
+        // Brushed Champagne-Gold & Chrome Chamber Frame
+        const chamberFrameGrad = ctx.createLinearGradient(
+          GRID_X,
+          GRID_Y,
+          GRID_X + GRID_W,
+          GRID_Y + GRID_H,
+        );
+        chamberFrameGrad.addColorStop(0, '#FFF5C8');
+        chamberFrameGrad.addColorStop(0.3, '#D4AF37');
+        chamberFrameGrad.addColorStop(0.65, '#94A3B8');
+        chamberFrameGrad.addColorStop(1, '#F5DC93');
+        ctx.strokeStyle = chamberFrameGrad;
+        ctx.lineWidth = 2.2;
         ctx.strokeRect(GRID_X, GRID_Y, GRID_W, GRID_H);
+        ctx.strokeStyle = 'rgba(0, 230, 255, 0.28)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(GRID_X + 2, GRID_Y + 2, GRID_W - 4, GRID_H - 4);
+
+        // Corner hardware screws on chamber bezel
+        for (const [sx, sy] of [
+          [GRID_X, GRID_Y],
+          [GRID_X + GRID_W, GRID_Y],
+          [GRID_X, GRID_Y + GRID_H],
+          [GRID_X + GRID_W, GRID_Y + GRID_H],
+        ]) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.6, 0, Math.PI * 2);
+          ctx.fillStyle = '#F5DC93';
+          ctx.fill();
+          ctx.beginPath();
+          ctx.arc(sx, sy, 1.1, 0, Math.PI * 2);
+          ctx.fillStyle = '#0F172A';
+          ctx.fill();
+        }
 
         // Placed 3D RAM Modules
         for (let r = 0; r < ROWS; r += 1) {
@@ -945,12 +1050,16 @@ export function MemoryStackGame() {
           ctx.restore();
         }
 
-        // Particles
+        // Glowing energy shard particles
         for (const p of s.particles) {
           ctx.save();
           ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+          ctx.shadowColor = p.color;
+          ctx.shadowBlur = 7;
           ctx.fillStyle = p.color;
           ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(p.x - p.size * 0.22, p.y - p.size * 0.22, p.size * 0.44, p.size * 0.44);
           ctx.restore();
         }
 

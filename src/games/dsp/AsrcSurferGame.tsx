@@ -190,7 +190,21 @@ function drawHexDataCrystal(
   });
   ctx.closePath();
   ctx.strokeStyle = isTurbo ? '#FFF2B8' : '#A5F3FC';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  // Crisp specular glint star on upper crystal crown
+  const glintPulse = 0.65 + 0.35 * Math.sin(phase * 1.9);
+  const gx = -r * 0.24;
+  const gy = -r * 0.42;
+  const gLen = r * 0.42 * glintPulse;
+  ctx.strokeStyle = isTurbo ? 'rgba(255, 251, 235, 0.95)' : 'rgba(240, 253, 255, 0.95)';
   ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.moveTo(gx - gLen, gy);
+  ctx.lineTo(gx + gLen, gy);
+  ctx.moveTo(gx, gy - gLen);
+  ctx.lineTo(gx, gy + gLen);
   ctx.stroke();
 
   ctx.restore();
@@ -223,7 +237,7 @@ function drawCrystalFacet(
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
   ctx.beginPath();
   ctx.moveTo(0, -r);
   ctx.lineTo(r * 0.86, -r * 0.5);
@@ -231,6 +245,15 @@ function drawCrystalFacet(
   ctx.lineTo(-r * 0.86, -r * 0.5);
   ctx.closePath();
   ctx.fill();
+
+  // Specular chrome edge highlight
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  ctx.moveTo(-r * 0.78, -r * 0.45);
+  ctx.lineTo(0, -r * 0.94);
+  ctx.lineTo(r * 0.78, -r * 0.45);
+  ctx.stroke();
 }
 
 export function AsrcSurferGame() {
@@ -741,7 +764,7 @@ export function AsrcSurferGame() {
           }
           ctx.restore();
 
-          // Perspective 3D Tunnel Hexagonal/Octagonal Rings streaming toward camera
+          // Perspective 3D Metallic Tunnel Octagonal Rings & Sharp Chrome-Cyan/Gold Chevrons
           const ringCount = 13;
           for (let i = 0; i < ringCount; i += 1) {
             const ringDepth = (i / ringCount + s.tunnelScroll * (1 / ringCount)) % 1;
@@ -750,13 +773,13 @@ export function AsrcSurferGame() {
             const rx = width * 0.06 + p * width * 0.48;
             const ry = height * 0.05 + p * height * 0.55;
             const cy = vpY + p * (height * 0.55 - vpY);
-            const alpha = 0.12 + p * 0.58;
+            const alpha = 0.14 + p * 0.62;
 
             ctx.save();
             ctx.strokeStyle = isTurbo
               ? `rgba(212, 175, 55, ${alpha})`
               : `rgba(0, 230, 255, ${alpha})`;
-            ctx.lineWidth = 0.9 + p * 1.6;
+            ctx.lineWidth = 1.0 + p * 1.9;
             ctx.beginPath();
             for (let v = 0; v < 8; v += 1) {
               const ang = (v / 8) * Math.PI * 2 + Math.PI / 8 + s.bankRoll * 0.18;
@@ -767,6 +790,37 @@ export function AsrcSurferGame() {
             }
             ctx.closePath();
             ctx.stroke();
+
+            // Crisp metallic chrome inner highlight on near rings
+            if (p > 0.24) {
+              ctx.strokeStyle = isTurbo
+                ? `rgba(255, 242, 184, ${alpha * 0.48})`
+                : `rgba(226, 244, 255, ${alpha * 0.42})`;
+              ctx.lineWidth = 0.7 + p * 0.7;
+              ctx.stroke();
+            }
+
+            // Sharp metallic side chevron brackets along tunnel walls
+            if (p > 0.16) {
+              const chevSize = 4 + p * 14;
+              const wallY = cy + ry * 0.12;
+              const leftX = vpX - rx * 0.88;
+              const rightX = vpX + rx * 0.88;
+              ctx.strokeStyle = isTurbo
+                ? `rgba(246, 226, 156, ${alpha * 0.9})`
+                : `rgba(203, 213, 225, ${alpha * 0.78})`;
+              ctx.lineWidth = 1.1 + p * 1.2;
+              ctx.beginPath();
+              // Left chevron >
+              ctx.moveTo(leftX - chevSize * 0.45, wallY - chevSize * 0.55);
+              ctx.lineTo(leftX + chevSize * 0.45, wallY);
+              ctx.lineTo(leftX - chevSize * 0.45, wallY + chevSize * 0.55);
+              // Right chevron <
+              ctx.moveTo(rightX + chevSize * 0.45, wallY - chevSize * 0.55);
+              ctx.lineTo(rightX - chevSize * 0.45, wallY);
+              ctx.lineTo(rightX + chevSize * 0.45, wallY + chevSize * 0.55);
+              ctx.stroke();
+            }
             ctx.restore();
           }
 
@@ -997,17 +1051,32 @@ export function AsrcSurferGame() {
             ctx.stroke();
           }
 
-          // Volumetric Twin Afterburner Plumes
-          const thrustLen = (isTurbo ? 24 : 14) + Math.sin(s.totalTime * 36) * 3;
+          // Luminous Gold / Cyan Volumetric Energy Trail & Twin Afterburner Plumes
+          const trailLen = (isTurbo ? 44 : 30) + Math.sin(s.totalTime * 28) * 4;
+          const wakeGrad = ctx.createLinearGradient(0, 8, 0, 12 + trailLen);
+          wakeGrad.addColorStop(0, isTurbo ? 'rgba(255, 242, 184, 0.72)' : 'rgba(0, 230, 255, 0.62)');
+          wakeGrad.addColorStop(0.42, isTurbo ? 'rgba(212, 175, 55, 0.34)' : 'rgba(212, 175, 55, 0.24)');
+          wakeGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
+          ctx.fillStyle = wakeGrad;
+          ctx.beginPath();
+          ctx.moveTo(-13, 10);
+          ctx.lineTo(13, 10);
+          ctx.lineTo(20, 12 + trailLen);
+          ctx.lineTo(-20, 12 + trailLen);
+          ctx.closePath();
+          ctx.fill();
+
+          const thrustLen = (isTurbo ? 26 : 16) + Math.sin(s.totalTime * 36) * 3;
           for (const tx of [-6.5, 6.5]) {
             const plumeGrad = ctx.createLinearGradient(tx, 9, tx, 9 + thrustLen);
             plumeGrad.addColorStop(0, '#FFFFFF');
-            plumeGrad.addColorStop(0.35, isTurbo ? '#F6E29C' : '#00E6FF');
+            plumeGrad.addColorStop(0.32, isTurbo ? '#F6E29C' : '#00E6FF');
+            plumeGrad.addColorStop(0.68, isTurbo ? 'rgba(212, 175, 55, 0.55)' : 'rgba(246, 226, 156, 0.38)');
             plumeGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
             ctx.fillStyle = plumeGrad;
             ctx.beginPath();
-            ctx.moveTo(tx - 3.2, 9);
-            ctx.lineTo(tx + 3.2, 9);
+            ctx.moveTo(tx - 3.6, 9);
+            ctx.lineTo(tx + 3.6, 9);
             ctx.lineTo(tx, 9 + thrustLen);
             ctx.closePath();
             ctx.fill();
@@ -1070,10 +1139,22 @@ export function AsrcSurferGame() {
           ctx.closePath();
           ctx.fill();
 
-          // Cockpit Canopy
-          ctx.fillStyle = '#083344';
+          // Specular Chrome Spine Sheen along fuselage ridge
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(0, -23.5);
+          ctx.lineTo(0, 10.5);
+          ctx.stroke();
+
+          // Cockpit Canopy with Glass Specular Glint
+          const canopyGrad = ctx.createLinearGradient(-3, -12, 3, 5);
+          canopyGrad.addColorStop(0, '#67E8F9');
+          canopyGrad.addColorStop(0.35, '#0E7490');
+          canopyGrad.addColorStop(1, '#041C28');
+          ctx.fillStyle = canopyGrad;
           ctx.strokeStyle = s.lockTimer > 0 ? '#10B981' : '#00E6FF';
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = 1.25;
           ctx.beginPath();
           ctx.moveTo(0, -13);
           ctx.lineTo(3.6, -3);
@@ -1082,6 +1163,14 @@ export function AsrcSurferGame() {
           ctx.lineTo(-3.6, -3);
           ctx.closePath();
           ctx.fill();
+          ctx.stroke();
+
+          // Diagonal glass specular streak on canopy
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+          ctx.lineWidth = 0.85;
+          ctx.beginPath();
+          ctx.moveTo(-1.8, -7.5);
+          ctx.lineTo(1.2, -3.5);
           ctx.stroke();
 
           ctx.restore();
@@ -1189,9 +1278,12 @@ export function AsrcSurferGame() {
           flexWrap: 'wrap',
           padding: '6px 10px',
           borderRadius: 12,
-          background: 'rgba(11, 18, 32, 0.86)',
-          border: '1px solid rgba(0, 230, 255, 0.32)',
-          backdropFilter: 'blur(8px)',
+          background:
+            'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+          border: '1px solid rgba(0, 230, 255, 0.36)',
+          boxShadow:
+            '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.18), inset 0 -1px 0 rgba(212, 175, 55, 0.16)',
+          backdropFilter: 'blur(12px)',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1341,10 +1433,11 @@ export function AsrcSurferGame() {
           height: '100%',
           minHeight: 246,
           borderRadius: 14,
-          border: '2px solid rgba(212, 175, 55, 0.58)',
+          border: '1.5px solid rgba(0, 230, 255, 0.48)',
           background: '#03060E',
           overflow: 'hidden',
-          boxShadow: 'inset 0 0 28px rgba(0, 0, 0, 0.85)',
+          boxShadow:
+            'inset 0 0 30px rgba(0, 0, 0, 0.88), inset 0 0 0 2px rgba(212, 175, 55, 0.22), 0 12px 30px rgba(2, 6, 14, 0.6)',
         }}
       >
         <canvas

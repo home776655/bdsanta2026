@@ -142,6 +142,19 @@ function getCategoryBadgeClass(cat: GameCategory): string {
   }
 }
 
+function getCategoryFrameClass(cat: GameCategory): string {
+  switch (cat) {
+    case 'flagship':
+      return 'card-frame-legendary';
+    case 'dsp':
+      return 'card-frame-signal';
+    case 'hw':
+      return 'card-frame-system';
+    case 'code':
+      return 'card-frame-recovery';
+  }
+}
+
 function getCategoryAccentColor(cat: GameCategory): string {
   switch (cat) {
     case 'flagship':
@@ -347,86 +360,101 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
           </span>
         </div>
 
-        {/* Flagship Banner with 16:9 Cover + Fallback */}
+        {/* Flagship Banner with 16:9 Cover + Legendary Double-Bevel Frame */}
         <button
           type="button"
-          className="game-flagship-card"
+          className="game-flagship-card card-frame-legendary"
           onClick={() => selectGame('gargantua')}
-          style={{
-            padding: 0,
-            overflow: 'hidden',
-            border: '1.5px solid rgba(212, 175, 55, 0.72)',
-            background: 'linear-gradient(155deg, #172434 0%, #0B1220 100%)',
-          }}
         >
-          <div
-            style={{
-              position: 'relative',
-              width: '100%',
-              aspectRatio: '16 / 9',
-              background:
-                'radial-gradient(circle at 70% 35%, rgba(212, 175, 55, 0.25), transparent 55%), radial-gradient(circle at 25% 75%, rgba(0, 230, 255, 0.22), transparent 55%), #0B1220',
-              overflow: 'hidden',
-            }}
-          >
-            {!failedCovers['gargantua'] ? (
-              <img
-                src={getGameCoverUrl('gargantua')}
-                alt="GARGANTUA: No Time for Hollywood"
-                loading="lazy"
-                onError={() => handleCoverError('gargantua')}
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  display: 'block',
-                }}
-              />
-            ) : (
-              <div
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  color: '#D4AF37',
-                }}
-              >
-                <Orbit size={42} />
-              </div>
-            )}
+          <div className="card-frame-inner">
             <div
-              aria-hidden="true"
               style={{
-                position: 'absolute',
-                inset: 0,
+                position: 'relative',
+                width: '100%',
+                aspectRatio: '16 / 9',
                 background:
-                  'linear-gradient(180deg, rgba(11, 18, 32, 0.15) 0%, rgba(11, 18, 32, 0.88) 100%)',
-              }}
-            />
-            <div
-              className="row-between"
-              style={{
-                position: 'absolute',
-                top: 10,
-                left: 10,
-                right: 10,
+                  'radial-gradient(circle at 70% 35%, rgba(212, 175, 55, 0.25), transparent 55%), radial-gradient(circle at 25% 75%, rgba(0, 230, 255, 0.22), transparent 55%), #17130B',
+                overflow: 'hidden',
+                borderBottom: '1px solid rgba(246, 226, 156, 0.28)',
               }}
             >
-              <span className="cat-legendary">
-                <Orbit size={13} />
-                <span>LEGENDARY</span>
-              </span>
-              <ChevronRight size={18} style={{ color: '#D4AF37' }} />
+              {!failedCovers['gargantua'] ? (
+                <img
+                  src={getGameCoverUrl('gargantua')}
+                  alt="GARGANTUA: No Time for Hollywood"
+                  loading="lazy"
+                  onError={() => handleCoverError('gargantua')}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    display: 'block',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    display: 'grid',
+                    placeItems: 'center',
+                    color: '#D4AF37',
+                  }}
+                >
+                  <Orbit size={42} />
+                </div>
+              )}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background:
+                    'linear-gradient(180deg, rgba(17, 13, 8, 0.16) 0%, rgba(17, 13, 8, 0.86) 100%)',
+                }}
+              />
+              <div
+                className="row-between"
+                style={{
+                  position: 'absolute',
+                  top: 10,
+                  left: 10,
+                  right: 10,
+                }}
+              >
+                <span className="cat-legendary">
+                  <Orbit size={13} />
+                  <span>★★★★★ LEGENDARY</span>
+                </span>
+                <ChevronRight size={18} style={{ color: '#F6E29C' }} />
+              </div>
             </div>
-          </div>
 
-          <div style={{ padding: '10px 14px 13px', textAlign: 'left' }}>
-            <div style={{ fontSize: '1.08rem', fontWeight: 800, color: '#E2E8F0' }}>
-              GARGANTUA: No Time for Hollywood
-            </div>
-            <div className="muted" style={{ fontSize: '0.82rem', marginTop: 2 }}>
-              Cockpit Docking, Miller Escape, Mann Turret &amp; Black Hole Slingshot
+            <div
+              style={{
+                padding: '11px 14px 12px',
+                textAlign: 'left',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <div
+                className="collector-title"
+                style={{ fontSize: '1.02rem', color: '#FFF6D6' }}
+              >
+                GARGANTUA: No Time for Hollywood
+              </div>
+              <hr className="collector-divider" />
+              <p className="collector-tagline" style={{ fontSize: '0.8rem' }}>
+                Cockpit Docking, Miller Escape, Mann Turret &amp; Black Hole Slingshot
+              </p>
+              <div className="collector-footer">
+                <span>ANDREA DSP™ · 01/11</span>
+                <span className="collector-stars" aria-label="5 stelle Legendary">
+                  ★★★★★
+                </span>
+              </div>
             </div>
           </div>
         </button>
@@ -455,110 +483,123 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
           ))}
         </div>
 
-        {/* 2-Column Symmetric Arcade Grid (2x5) with 16:9 Covers */}
+        {/* 2-Column Symmetric Arcade Grid (2x5) with Metallic Collector Frames */}
         <div className="game-grid-2">
           {filteredGames.map((game) => {
             const catClass = getCategoryBadgeClass(game.category);
+            const frameClass = getCategoryFrameClass(game.category);
             const fallbackColor = getCategoryAccentColor(game.category);
             const hasCoverError = Boolean(failedCovers[game.id]);
+            const canonicalIndex = ARCADE_GAMES.findIndex((g) => g.id === game.id);
+            const serialNumber = String(canonicalIndex + 2).padStart(2, '0');
 
             return (
               <button
                 key={game.id}
                 type="button"
-                className="game-card"
+                className={`game-card ${frameClass}`}
                 onClick={() => selectGame(game.id)}
-                style={{
-                  padding: 0,
-                  overflow: 'hidden',
-                  border: '1px solid rgba(212, 175, 55, 0.34)',
-                  background: 'linear-gradient(165deg, #172434 0%, #0B1220 100%)',
-                }}
               >
-                <div
-                  style={{
-                    position: 'relative',
-                    width: '100%',
-                    aspectRatio: '16 / 9',
-                    background:
-                      'radial-gradient(circle at 75% 25%, rgba(0, 230, 255, 0.16), transparent 60%), linear-gradient(145deg, #2C3E50, #0B1220)',
-                    overflow: 'hidden',
-                  }}
-                >
-                  {!hasCoverError ? (
-                    <img
-                      src={getGameCoverUrl(game.id)}
-                      alt={game.title}
-                      loading="lazy"
-                      onError={() => handleCoverError(game.id)}
+                <div className="card-frame-inner">
+                  <div
+                    style={{
+                      position: 'relative',
+                      width: '100%',
+                      aspectRatio: '16 / 9',
+                      background:
+                        'radial-gradient(circle at 75% 25%, rgba(0, 230, 255, 0.16), transparent 60%), linear-gradient(145deg, #2C3E50, #0B1220)',
+                      overflow: 'hidden',
+                      borderBottom: '1px solid rgba(226, 232, 240, 0.12)',
+                      flexShrink: 0,
+                    }}
+                  >
+                    {!hasCoverError ? (
+                      <img
+                        src={getGameCoverUrl(game.id)}
+                        alt={game.title}
+                        loading="lazy"
+                        onError={() => handleCoverError(game.id)}
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          objectFit: 'cover',
+                          display: 'block',
+                        }}
+                      />
+                    ) : (
+                      <div
+                        style={{
+                          width: '100%',
+                          height: '100%',
+                          display: 'grid',
+                          placeItems: 'center',
+                          color: fallbackColor,
+                        }}
+                      >
+                        {renderGameIcon(game.category)}
+                      </div>
+                    )}
+                    <div
+                      aria-hidden="true"
                       style={{
-                        width: '100%',
-                        height: '100%',
-                        objectFit: 'cover',
-                        display: 'block',
+                        position: 'absolute',
+                        inset: 0,
+                        background:
+                          'linear-gradient(180deg, rgba(11, 18, 32, 0.08) 0%, rgba(11, 18, 32, 0.72) 100%)',
                       }}
                     />
-                  ) : (
-                    <div
+                    <span
+                      className={catClass}
                       style={{
-                        width: '100%',
-                        height: '100%',
-                        display: 'grid',
-                        placeItems: 'center',
-                        color: fallbackColor,
+                        position: 'absolute',
+                        top: 6,
+                        left: 6,
+                        fontSize: '0.58rem',
+                        padding: '2px 7px',
                       }}
                     >
                       {renderGameIcon(game.category)}
-                    </div>
-                  )}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'absolute',
-                      inset: 0,
-                      background:
-                        'linear-gradient(180deg, rgba(11, 18, 32, 0.08) 0%, rgba(11, 18, 32, 0.72) 100%)',
-                    }}
-                  />
-                  <span
-                    className={catClass}
-                    style={{
-                      position: 'absolute',
-                      top: 6,
-                      left: 6,
-                      fontSize: '0.6rem',
-                      padding: '2px 7px',
-                    }}
-                  >
-                    {renderGameIcon(game.category)}
-                    <span>{game.categoryLabel}</span>
-                  </span>
-                </div>
-
-                <div style={{ padding: '8px 10px 10px', textAlign: 'left', width: '100%' }}>
-                  <div
-                    style={{
-                      fontSize: '0.9rem',
-                      fontWeight: 700,
-                      color: '#E2E8F0',
-                      lineHeight: 1.25,
-                    }}
-                  >
-                    {game.title}
+                      <span>{game.categoryLabel}</span>
+                    </span>
                   </div>
+
                   <div
-                    className="muted"
                     style={{
-                      fontSize: '0.73rem',
-                      lineHeight: 1.35,
-                      marginTop: 4,
-                      display: '-webkit-box',
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: 'vertical',
-                      overflow: 'hidden',
+                      padding: '8px 10px 9px',
+                      textAlign: 'left',
+                      width: '100%',
+                      flex: 1,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 5,
                     }}
                   >
-                    {game.description}
+                    <div
+                      className="collector-title"
+                      style={{
+                        fontSize: '0.82rem',
+                        lineHeight: 1.24,
+                      }}
+                    >
+                      {game.title}
+                    </div>
+                    <hr className="collector-divider" />
+                    <p
+                      className="collector-tagline"
+                      style={{
+                        fontSize: '0.71rem',
+                        lineHeight: 1.34,
+                        display: '-webkit-box',
+                        WebkitLineClamp: 2,
+                        WebkitBoxOrient: 'vertical',
+                        overflow: 'hidden',
+                      }}
+                    >
+                      {game.description}
+                    </p>
+                    <div className="collector-footer">
+                      <span>ANDREA DSP™ · {serialNumber}/11</span>
+                    </div>
                   </div>
                 </div>
               </button>

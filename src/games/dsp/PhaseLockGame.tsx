@@ -678,18 +678,18 @@ export function PhaseLockGame() {
           ctx.save();
           ctx.scale(dpr, dpr);
 
-          // Hanmatek / Tektronix deep smoked-phosphor CRT backdrop
+          // Hanmatek / Tektronix deep volumetric smoked-phosphor CRT backdrop
           const bgGrad = ctx.createRadialGradient(
             width * 0.5,
-            height * 0.48,
-            24,
+            height * 0.46,
+            20,
             width * 0.5,
             height * 0.5,
-            width * 0.72,
+            width * 0.74,
           );
-          bgGrad.addColorStop(0, '#0D1E2E');
-          bgGrad.addColorStop(0.62, '#07111C');
-          bgGrad.addColorStop(1, '#03070E');
+          bgGrad.addColorStop(0, '#0F253A');
+          bgGrad.addColorStop(0.55, '#07121F');
+          bgGrad.addColorStop(1, '#02060C');
           ctx.fillStyle = bgGrad;
           ctx.fillRect(0, 0, width, height);
 
@@ -805,13 +805,40 @@ export function PhaseLockGame() {
 
           const lockedNow = corr >= LOCK_THRESHOLD_PCT || lockFrozenRef.current;
 
-          // Target wave: luminous CH1 cyan #00E6FF phosphor trace
+          // Warm champagne-amber/gold volumetric lock flare when phase-locked
+          if (lockedNow) {
+            const pulse = 0.78 + 0.22 * Math.sin(nowMs * 0.008);
+            const lockFlare = ctx.createRadialGradient(
+              centerX,
+              centerY,
+              8,
+              centerX,
+              centerY,
+              width * 0.56,
+            );
+            lockFlare.addColorStop(0, `rgba(253, 230, 138, ${0.22 * pulse})`);
+            lockFlare.addColorStop(0.35, `rgba(212, 175, 55, ${0.14 * pulse})`);
+            lockFlare.addColorStop(0.7, `rgba(0, 230, 255, ${0.06 * pulse})`);
+            lockFlare.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            ctx.fillStyle = lockFlare;
+            ctx.fillRect(0, 0, width, height);
+
+            // Warm horizontal phase-alignment flare band along center axis
+            const bandGrad = ctx.createLinearGradient(0, centerY - 26, 0, centerY + 26);
+            bandGrad.addColorStop(0, 'rgba(212, 175, 55, 0)');
+            bandGrad.addColorStop(0.5, `rgba(246, 226, 156, ${0.16 * pulse})`);
+            bandGrad.addColorStop(1, 'rgba(212, 175, 55, 0)');
+            ctx.fillStyle = bandGrad;
+            ctx.fillRect(0, centerY - 26, width, 52);
+          }
+
+          // Target wave: luminous CH1 chrome-cyan #00E6FF twin-pass atmospheric bloom
           ctx.save();
-          ctx.strokeStyle = 'rgba(0, 230, 255, 0.22)';
-          ctx.lineWidth = 7;
+          ctx.strokeStyle = 'rgba(0, 230, 255, 0.16)';
+          ctx.lineWidth = 11;
           ctx.shadowColor = '#00E6FF';
-          ctx.shadowBlur = 14;
-          ctx.setLineDash([9, 5]);
+          ctx.shadowBlur = 20;
+          ctx.setLineDash([10, 5]);
           ctx.beginPath();
           for (let i = 0; i <= SAMPLE_COUNT; i += 1) {
             const x = (i / SAMPLE_COUNT) * width;
@@ -820,9 +847,14 @@ export function PhaseLockGame() {
           }
           ctx.stroke();
 
-          ctx.shadowBlur = 6;
-          ctx.strokeStyle = '#38BDF8';
-          ctx.lineWidth = 2.1;
+          ctx.shadowBlur = 10;
+          ctx.strokeStyle = 'rgba(103, 232, 249, 0.72)';
+          ctx.lineWidth = 3.2;
+          ctx.stroke();
+
+          ctx.shadowBlur = 4;
+          ctx.strokeStyle = '#E0F9FF';
+          ctx.lineWidth = 1.2;
           ctx.stroke();
           ctx.restore();
 
@@ -830,9 +862,9 @@ export function PhaseLockGame() {
           for (let tIdx = trailHistoryRef.current.length - 1; tIdx >= 1; tIdx -= 1) {
             const ghost = trailHistoryRef.current[tIdx];
             ctx.save();
-            ctx.globalAlpha = 0.24 / (tIdx * 0.9);
-            ctx.strokeStyle = lockedNow ? '#34D399' : '#D4AF37';
-            ctx.lineWidth = Math.max(1.2, 2.8 - tIdx * 0.25);
+            ctx.globalAlpha = 0.26 / (tIdx * 0.9);
+            ctx.strokeStyle = lockedNow ? '#F6E29C' : '#D4AF37';
+            ctx.lineWidth = Math.max(1.2, 3.0 - tIdx * 0.26);
             ctx.beginPath();
             for (let i = 0; i <= SAMPLE_COUNT; i += 2) {
               const x = (i / SAMPLE_COUNT) * width;
@@ -843,16 +875,16 @@ export function PhaseLockGame() {
             ctx.restore();
           }
 
-          // User wave primary trace (CH2 gold -> bright cyan/emerald standing wave on lock)
+          // User wave primary trace: luminous twin-waveform bloom with warm amber/gold lock flare
           ctx.save();
           ctx.strokeStyle = lockFrozenRef.current
-            ? 'rgba(0, 230, 255, 0.45)'
+            ? 'rgba(253, 230, 138, 0.56)'
             : lockedNow
-              ? 'rgba(16, 185, 129, 0.42)'
-              : 'rgba(212, 175, 55, 0.36)';
-          ctx.shadowColor = lockFrozenRef.current ? '#00E6FF' : lockedNow ? '#10B981' : '#F59E0B';
-          ctx.shadowBlur = lockFrozenRef.current ? 24 : lockedNow ? 18 : 13;
-          ctx.lineWidth = lockFrozenRef.current ? 9 : lockedNow ? 7.5 : 6;
+              ? 'rgba(245, 185, 66, 0.44)'
+              : 'rgba(212, 175, 55, 0.34)';
+          ctx.shadowColor = lockFrozenRef.current ? '#FDE68A' : lockedNow ? '#F59E0B' : '#D4AF37';
+          ctx.shadowBlur = lockFrozenRef.current ? 28 : lockedNow ? 22 : 16;
+          ctx.lineWidth = lockFrozenRef.current ? 12 : lockedNow ? 9.5 : 7.5;
           ctx.beginPath();
           for (let i = 0; i <= SAMPLE_COUNT; i += 1) {
             const x = (i / SAMPLE_COUNT) * width;
@@ -861,13 +893,19 @@ export function PhaseLockGame() {
           }
           ctx.stroke();
 
-          ctx.shadowBlur = 6;
+          ctx.shadowColor = lockedNow ? '#10B981' : '#F6E29C';
+          ctx.shadowBlur = lockedNow ? 12 : 8;
           ctx.strokeStyle = lockFrozenRef.current
-            ? '#FFFFFF'
+            ? '#FFFBEB'
             : lockedNow
-              ? '#34D399'
-              : '#FDE68A';
-          ctx.lineWidth = lockFrozenRef.current ? 3.1 : lockedNow ? 2.8 : 2.3;
+              ? '#FDE68A'
+              : '#F6E29C';
+          ctx.lineWidth = lockFrozenRef.current ? 3.4 : lockedNow ? 3.0 : 2.5;
+          ctx.stroke();
+
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.lineWidth = lockFrozenRef.current ? 1.5 : 1.0;
           ctx.stroke();
           ctx.restore();
 
@@ -1011,20 +1049,23 @@ export function PhaseLockGame() {
             ctx.restore();
           }
 
-          // CRT glass specular reflection + dark vignette bezel
+          // CRT glass specular reflection + chrome/cyan & gold double-bevel inner rim
           const sheen = ctx.createLinearGradient(0, 0, width * 0.85, height);
-          sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-          sheen.addColorStop(0.25, 'rgba(255, 255, 255, 0.015)');
+          sheen.addColorStop(0, 'rgba(226, 244, 255, 0.09)');
+          sheen.addColorStop(0.24, 'rgba(255, 255, 255, 0.02)');
           sheen.addColorStop(0.32, 'rgba(255, 255, 255, 0)');
-          sheen.addColorStop(1, 'rgba(0, 0, 0, 0.28)');
+          sheen.addColorStop(1, 'rgba(0, 0, 0, 0.3)');
           ctx.fillStyle = sheen;
           ctx.fillRect(0, 0, width, height);
 
           ctx.strokeStyle = lockedNow
-            ? 'rgba(16, 185, 129, 0.65)'
-            : 'rgba(212, 175, 55, 0.45)';
+            ? 'rgba(246, 226, 156, 0.78)'
+            : 'rgba(0, 230, 255, 0.46)';
           ctx.lineWidth = 2;
           ctx.strokeRect(1, 1, width - 2, height - 2);
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.16)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(3.5, 3.5, width - 7, height - 7);
 
           ctx.restore();
         }
@@ -1147,9 +1188,12 @@ export function PhaseLockGame() {
         width: '100%',
         padding: '6px 10px',
         borderRadius: 12,
-        background: 'rgba(11, 18, 32, 0.86)',
-        border: '1px solid rgba(212, 175, 55, 0.32)',
-        backdropFilter: 'blur(8px)',
+        background:
+          'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        border: '1px solid rgba(0, 230, 255, 0.34)',
+        boxShadow:
+          '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.16), inset 0 -1px 0 rgba(212, 175, 55, 0.14)',
+        backdropFilter: 'blur(12px)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1211,9 +1255,10 @@ export function PhaseLockGame() {
         padding: '10px 12px',
         borderRadius: 14,
         background:
-          'linear-gradient(180deg, rgba(30, 41, 59, 0.94) 0%, rgba(15, 23, 42, 0.98) 100%)',
-        border: '1.5px solid rgba(212, 175, 55, 0.38)',
-        boxShadow: '0 10px 28px rgba(2, 6, 14, 0.6), inset 0 1px 0 rgba(246, 226, 156, 0.14)',
+          'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0px, rgba(255, 255, 255, 0.014) 1px, transparent 1px, transparent 4px), linear-gradient(180deg, rgba(31, 45, 66, 0.95) 0%, rgba(14, 22, 36, 0.98) 100%)',
+        border: '1.5px solid rgba(212, 175, 55, 0.44)',
+        boxShadow:
+          '0 12px 30px rgba(2, 6, 14, 0.64), inset 0 1px 0 rgba(246, 226, 156, 0.24), inset 0 0 0 2px rgba(203, 213, 225, 0.08)',
       }}
     >
       <div
@@ -1383,7 +1428,7 @@ export function PhaseLockGame() {
       hudTop={hudTop}
       overlayControls={benchControls}
     >
-      {/* Tektronix / Hanmatek Bench Oscilloscope Chassis */}
+      {/* Brushed Chrome-Cyan & Gold Bench Oscilloscope Chassis */}
       <div
         style={{
           position: 'relative',
@@ -1393,10 +1438,10 @@ export function PhaseLockGame() {
           padding: 10,
           borderRadius: 14,
           background:
-            'linear-gradient(160deg, #334155 0%, #1E293B 45%, #0F172A 100%)',
-          border: '2px solid rgba(212, 175, 55, 0.65)',
+            'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0px, rgba(255, 255, 255, 0.018) 1px, transparent 1px, transparent 3px), linear-gradient(155deg, #33465E 0%, #1B2A3E 44%, #0C1524 100%)',
+          border: '1.5px solid rgba(203, 213, 225, 0.42)',
           boxShadow:
-            'inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 12px 30px rgba(0, 0, 0, 0.55)',
+            'inset 0 1px 0 rgba(248, 250, 252, 0.28), inset 0 0 0 2px rgba(0, 230, 255, 0.16), 0 14px 34px rgba(0, 0, 0, 0.62)',
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
@@ -1411,13 +1456,26 @@ export function PhaseLockGame() {
             justifyContent: 'space-between',
             fontSize: '0.66rem',
             fontWeight: 800,
-            letterSpacing: '0.06em',
-            color: '#94A3B8',
+            letterSpacing: '0.07em',
+            color: '#CBD5E1',
             padding: '0 6px 6px',
+            borderBottom: '1px solid rgba(212, 175, 55, 0.22)',
+            marginBottom: 6,
           }}
         >
-          <span style={{ color: '#F6E29C' }}>BDS-2500 DIGITAL STORAGE OSCILLOSCOPE</span>
-          <span>100 MHz · 1 GS/s · {isDraggingWave ? 'DIRECT DRAG' : 'TRIG: AUTO'}</span>
+          <span
+            style={{
+              fontFamily: "'Cinzel', 'Didot', Georgia, serif",
+              color: '#F6E29C',
+              letterSpacing: '0.1em',
+              textShadow: '0 0 10px rgba(212, 175, 55, 0.28)',
+            }}
+          >
+            BDS-2500 · PHASE ALIGNMENT
+          </span>
+          <span style={{ color: '#A5F3FC' }}>
+            100 MHz · 1 GS/s · {isDraggingWave ? 'DIRECT DRAG' : 'TRIG: AUTO'}
+          </span>
         </div>
 
         {/* Recessed Phosphor CRT Viewport */}
@@ -1429,9 +1487,10 @@ export function PhaseLockGame() {
             minHeight: 204,
             borderRadius: 10,
             overflow: 'hidden',
-            background: '#03070E',
-            border: '2px solid #0B1220',
-            boxShadow: 'inset 0 0 24px rgba(0, 0, 0, 0.92)',
+            background: '#02060C',
+            border: '1.5px solid rgba(0, 230, 255, 0.34)',
+            boxShadow:
+              'inset 0 0 28px rgba(0, 0, 0, 0.94), 0 0 16px rgba(0, 230, 255, 0.12)',
           }}
         >
           <canvas

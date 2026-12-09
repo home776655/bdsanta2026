@@ -1011,9 +1011,9 @@ export function NotchHunterGame() {
           ctx.fill();
           ctx.restore();
 
-          // Fine Vertical Studio Bars
+          // Volumetric Glowing Cyan / Amber / Crimson Studio Spectrum Columns
           const barSlotW = plotW / BAR_COUNT;
-          const barW = Math.max(1.5, barSlotW - 2);
+          const barW = Math.max(1.8, barSlotW - 2);
           for (let b = 0; b < BAR_COUNT; b += 1) {
             const binIdx = Math.min(
               BIN_COUNT - 1,
@@ -1023,15 +1023,35 @@ export function NotchHunterGame() {
             const barTopY = dbToY(db);
             const barH = Math.max(2, padT + plotH - barTopY);
             const bx = padL + b * barSlotW + 1;
-            const barColor =
-              db > 0 ? '#F43F5E' : db > SUPPRESS_THRESHOLD_DB ? '#F59E0B' : '#00E6FF';
+
             ctx.save();
-            ctx.fillStyle = barColor;
-            ctx.globalAlpha = 0.52;
+            const colGrad = ctx.createLinearGradient(0, barTopY, 0, padT + plotH);
+            if (db > 0) {
+              colGrad.addColorStop(0, 'rgba(253, 164, 175, 0.92)');
+              colGrad.addColorStop(0.32, 'rgba(244, 63, 94, 0.72)');
+              colGrad.addColorStop(1, 'rgba(136, 19, 55, 0.16)');
+            } else if (db > SUPPRESS_THRESHOLD_DB) {
+              colGrad.addColorStop(0, 'rgba(254, 240, 138, 0.9)');
+              colGrad.addColorStop(0.38, 'rgba(245, 158, 11, 0.68)');
+              colGrad.addColorStop(1, 'rgba(146, 64, 14, 0.14)');
+            } else {
+              colGrad.addColorStop(0, 'rgba(165, 243, 252, 0.85)');
+              colGrad.addColorStop(0.4, 'rgba(0, 230, 255, 0.56)');
+              colGrad.addColorStop(1, 'rgba(8, 51, 68, 0.12)');
+            }
+
+            if (db > SUPPRESS_THRESHOLD_DB - 6) {
+              ctx.shadowColor = db > 0 ? '#F43F5E' : db > SUPPRESS_THRESHOLD_DB ? '#F59E0B' : '#00E6FF';
+              ctx.shadowBlur = db > 0 ? 12 : 8;
+            }
+            ctx.fillStyle = colGrad;
             ctx.fillRect(bx, barTopY, barW, barH);
-            ctx.globalAlpha = 0.92;
-            ctx.fillStyle = db > SUPPRESS_THRESHOLD_DB ? '#FEF08A' : '#E2E8F0';
-            ctx.fillRect(bx, barTopY, barW, 1.8);
+
+            // Specular chrome-white / champagne peak cap
+            ctx.shadowBlur = 0;
+            ctx.fillStyle =
+              db > 0 ? '#FFE4E6' : db > SUPPRESS_THRESHOLD_DB ? '#FEF9C3' : '#E0F9FF';
+            ctx.fillRect(bx, barTopY, barW, 2);
             ctx.restore();
           }
 
@@ -1239,37 +1259,65 @@ export function NotchHunterGame() {
             ctx.restore();
           }
 
-          // Energetic Implosion Animation on eliminated peaks
+          // Shimmering Dissolution Rings & Implosion FX on eliminated peaks
           for (const imp of implosionsRef.current) {
             const progress = clamp(imp.life / imp.maxLife, 0, 1);
             const alpha = 1 - progress;
             const implodingR = Math.max(2, imp.maxRadius * (1 - progress * 0.92));
-            const shockR = 6 + progress * imp.maxRadius * 1.15;
+            const shockR = 6 + progress * imp.maxRadius * 1.25;
+            const outerShimmerR = 10 + progress * imp.maxRadius * 1.65;
 
             ctx.save();
             ctx.globalAlpha = alpha;
-            // Contracting implosion ring
-            ctx.strokeStyle = '#FFFFFF';
+
+            // Contracting chrome-white implosion ring
+            ctx.strokeStyle = '#F8FAFC';
             ctx.shadowColor = imp.color;
-            ctx.shadowBlur = 16;
-            ctx.lineWidth = 3 * (1 - progress * 0.6);
+            ctx.shadowBlur = 18;
+            ctx.lineWidth = 3.2 * (1 - progress * 0.55);
             ctx.beginPath();
             ctx.arc(imp.x, imp.y, implodingR, 0, Math.PI * 2);
             ctx.stroke();
 
-            // Expanding shockwave ring
+            // Primary expanding shockwave ring
             ctx.strokeStyle = imp.color;
-            ctx.lineWidth = 2.2;
+            ctx.lineWidth = 2.4;
             ctx.beginPath();
             ctx.arc(imp.x, imp.y, shockR, 0, Math.PI * 2);
             ctx.stroke();
 
-            // Bright implosion core flash
-            if (progress < 0.4) {
-              ctx.fillStyle = '#FFFFFF';
+            // Shimmering segmented champagne-gold & cyan dissolution arcs
+            const spin = progress * Math.PI * 1.6;
+            ctx.lineWidth = 1.6;
+            ctx.strokeStyle = '#F6E29C';
+            ctx.shadowColor = '#D4AF37';
+            ctx.shadowBlur = 12;
+            for (let arcIdx = 0; arcIdx < 4; arcIdx += 1) {
+              const startA = spin + (arcIdx * Math.PI) / 2;
               ctx.beginPath();
-              ctx.arc(imp.x, imp.y, (1 - progress / 0.4) * 12, 0, Math.PI * 2);
+              ctx.arc(imp.x, imp.y, outerShimmerR, startA, startA + 0.52);
+              ctx.stroke();
+            }
+
+            // Bright volumetric core flash + diamond glint cross
+            if (progress < 0.42) {
+              const coreScale = 1 - progress / 0.42;
+              ctx.fillStyle = '#FFFFFF';
+              ctx.shadowColor = '#00E6FF';
+              ctx.shadowBlur = 18;
+              ctx.beginPath();
+              ctx.arc(imp.x, imp.y, coreScale * 12, 0, Math.PI * 2);
               ctx.fill();
+
+              const rayLen = coreScale * 22;
+              ctx.strokeStyle = 'rgba(246, 226, 156, 0.92)';
+              ctx.lineWidth = 1.4;
+              ctx.beginPath();
+              ctx.moveTo(imp.x - rayLen, imp.y);
+              ctx.lineTo(imp.x + rayLen, imp.y);
+              ctx.moveTo(imp.x, imp.y - rayLen);
+              ctx.lineTo(imp.x, imp.y + rayLen);
+              ctx.stroke();
             }
             ctx.restore();
           }
@@ -1288,18 +1336,21 @@ export function NotchHunterGame() {
             ctx.restore();
           }
 
-          // Studio glass sheen + champagne gold inner rim
+          // Studio glass sheen + brushed chrome-cyan & gold inner double rim
           const sheen = ctx.createLinearGradient(0, 0, width * 0.85, height);
-          sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
+          sheen.addColorStop(0, 'rgba(226, 244, 255, 0.09)');
           sheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.015)');
           sheen.addColorStop(0.32, 'rgba(255, 255, 255, 0)');
-          sheen.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+          sheen.addColorStop(1, 'rgba(0, 0, 0, 0.26)');
           ctx.fillStyle = sheen;
           ctx.fillRect(0, 0, width, height);
 
-          ctx.strokeStyle = 'rgba(212, 175, 55, 0.48)';
+          ctx.strokeStyle = 'rgba(0, 230, 255, 0.42)';
           ctx.lineWidth = 2;
           ctx.strokeRect(1, 1, width - 2, height - 2);
+          ctx.strokeStyle = 'rgba(226, 232, 240, 0.18)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(3.5, 3.5, width - 7, height - 7);
 
           ctx.restore();
         }
@@ -1327,9 +1378,12 @@ export function NotchHunterGame() {
         width: '100%',
         padding: '6px 10px',
         borderRadius: 12,
-        background: 'rgba(11, 18, 32, 0.88)',
-        border: '1px solid rgba(212, 175, 55, 0.34)',
-        backdropFilter: 'blur(8px)',
+        background:
+          'linear-gradient(180deg, rgba(24, 38, 56, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
+        border: '1px solid rgba(203, 213, 225, 0.34)',
+        boxShadow:
+          '0 6px 18px rgba(2, 6, 14, 0.45), inset 0 1px 0 rgba(226, 244, 255, 0.2), inset 0 -1px 0 rgba(0, 230, 255, 0.16)',
+        backdropFilter: 'blur(12px)',
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1391,9 +1445,10 @@ export function NotchHunterGame() {
         padding: '10px 12px',
         borderRadius: 14,
         background:
-          'linear-gradient(180deg, rgba(23, 36, 52, 0.95) 0%, rgba(11, 18, 32, 0.98) 100%)',
-        border: '1.5px solid rgba(212, 175, 55, 0.4)',
-        boxShadow: '0 10px 26px rgba(2, 6, 14, 0.58)',
+          'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.015) 0px, rgba(255, 255, 255, 0.015) 1px, transparent 1px, transparent 4px), linear-gradient(180deg, rgba(30, 44, 62, 0.96) 0%, rgba(11, 18, 32, 0.98) 100%)',
+        border: '1.5px solid rgba(203, 213, 225, 0.38)',
+        boxShadow:
+          '0 12px 28px rgba(2, 6, 14, 0.62), inset 0 1px 0 rgba(248, 250, 252, 0.24), inset 0 0 0 2px rgba(0, 230, 255, 0.12)',
       }}
     >
       <div
@@ -1521,20 +1576,68 @@ export function NotchHunterGame() {
       overlayControls={proQControls}
     >
       <div
-        ref={containerRef}
         style={{
           position: 'relative',
           width: '100%',
           height: '100%',
           minHeight: 242,
+          padding: 9,
           borderRadius: 14,
-          background: 'linear-gradient(145deg, #1E293B 0%, #0F172A 55%, #060A13 100%)',
-          border: '2px solid rgba(212, 175, 55, 0.65)',
+          background:
+            'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.02) 0px, rgba(255, 255, 255, 0.02) 1px, transparent 1px, transparent 3px), linear-gradient(150deg, #33465D 0%, #192638 48%, #0A111D 100%)',
+          border: '1.5px solid rgba(203, 213, 225, 0.46)',
           boxShadow:
-            'inset 0 1px 0 rgba(246, 226, 156, 0.28), 0 12px 28px rgba(0, 0, 0, 0.58)',
-          overflow: 'hidden',
+            'inset 0 1px 0 rgba(248, 250, 252, 0.3), inset 0 0 0 2px rgba(0, 230, 255, 0.18), 0 14px 32px rgba(0, 0, 0, 0.62)',
+          display: 'flex',
+          flexDirection: 'column',
+          boxSizing: 'border-box',
         }}
       >
+        <div
+          className="mono"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '0.65rem',
+            fontWeight: 800,
+            letterSpacing: '0.07em',
+            color: '#CBD5E1',
+            padding: '0 6px 5px',
+            borderBottom: '1px solid rgba(0, 230, 255, 0.22)',
+            marginBottom: 6,
+          }}
+        >
+          <span
+            style={{
+              fontFamily: "'Cinzel', 'Didot', Georgia, serif",
+              color: '#E2E8F0',
+              letterSpacing: '0.1em',
+              textShadow: '0 0 10px rgba(0, 230, 255, 0.28)',
+            }}
+          >
+            PRO-Q · NOISE SUPPRESSION
+          </span>
+          <span style={{ color: '#F6E29C' }}>
+            200 Hz – 8 kHz · Q{qFactor.toFixed(1)}
+          </span>
+        </div>
+
+        <div
+          ref={containerRef}
+          style={{
+            position: 'relative',
+            flex: '1 1 auto',
+            width: '100%',
+            minHeight: 208,
+            borderRadius: 10,
+            background: '#050811',
+            border: '1.5px solid rgba(0, 230, 255, 0.34)',
+            boxShadow:
+              'inset 0 0 24px rgba(0, 0, 0, 0.92), 0 0 14px rgba(0, 230, 255, 0.12)',
+            overflow: 'hidden',
+          }}
+        >
         <canvas
           ref={canvasRef}
           style={{
@@ -1649,6 +1752,7 @@ export function NotchHunterGame() {
             </button>
           </div>
         )}
+        </div>
       </div>
     </ArcadeStage>
   );

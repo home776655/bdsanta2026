@@ -346,22 +346,27 @@ function drawDetailedBugSprite(
       ctx.stroke();
     }
 
-    // 3D Shaded Armored Carapace
-    const shellGrad = ctx.createRadialGradient(-3, -4, 2, 0, 0, 14);
-    shellGrad.addColorStop(0, isHit ? '#FFFFFF' : '#38BDF8');
-    shellGrad.addColorStop(0.5, isHit ? '#E2E8F0' : '#0E4B68');
-    shellGrad.addColorStop(1, '#081826');
+    // 3D Shaded Armored Carapace with specular dome sheen
+    const shellGrad = ctx.createRadialGradient(-3.5, -4.5, 1.5, 0, 0, 14);
+    shellGrad.addColorStop(0, isHit ? '#FFFFFF' : '#7DD3FC');
+    shellGrad.addColorStop(0.42, isHit ? '#E2E8F0' : '#0EA5E9');
+    shellGrad.addColorStop(0.75, '#0C3B59');
+    shellGrad.addColorStop(1, '#061522');
     ctx.fillStyle = shellGrad;
     ctx.strokeStyle = primary;
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
     ctx.ellipse(0, 0, 11.5, 9.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Carapace seam + dorsal glow core
+    // Carapace seam + glossy top specular catchlight
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+    ctx.beginPath();
+    ctx.ellipse(-3.5, -5.2, 4.2, 1.6, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
     ctx.beginPath();
     ctx.moveTo(0, -8.5);
     ctx.lineTo(0, 8.5);
@@ -443,13 +448,13 @@ function drawDetailedBugSprite(
       ctx.stroke();
     }
 
-    const domeGrad = ctx.createRadialGradient(-3, -4, 2, 0, -1, 14);
-    domeGrad.addColorStop(0, isHit ? '#FFFFFF' : '#E879F9');
-    domeGrad.addColorStop(0.5, isHit ? '#E2E8F0' : '#7E22CE');
+    const domeGrad = ctx.createRadialGradient(-3.5, -4.5, 1.5, 0, -1, 14);
+    domeGrad.addColorStop(0, isHit ? '#FFFFFF' : '#F0ABFC');
+    domeGrad.addColorStop(0.45, isHit ? '#E2E8F0' : '#9333EA');
     domeGrad.addColorStop(1, '#2E1065');
     ctx.fillStyle = domeGrad;
     ctx.strokeStyle = primary;
-    ctx.lineWidth = e.hp > 1 ? 1.8 : 1.2;
+    ctx.lineWidth = e.hp > 1 ? 1.8 : 1.3;
     ctx.beginPath();
     ctx.arc(0, 0, 11.5, Math.PI, 0);
     ctx.quadraticCurveTo(12, 7.5, 0, 7.5);
@@ -459,6 +464,10 @@ function drawDetailedBugSprite(
     ctx.stroke();
 
     ctx.shadowBlur = 0;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.beginPath();
+    ctx.ellipse(-4, -5.8, 3.8, 1.5, -0.4, 0, Math.PI * 2);
+    ctx.fill();
     drawAnimatedBugEye(ctx, -5, 0, 2.3, '#FDE047', lookX, blinkWave);
     drawAnimatedBugEye(ctx, 0, -2.8, 2.7, '#F43F5E', lookX, Math.sin(time * 2.5 + e.phase));
     drawAnimatedBugEye(ctx, 5, 0, 2.3, '#FDE047', lookX, blinkWave);
@@ -1481,153 +1490,235 @@ export function BugInvadersGame() {
           ctx.restore();
         }
 
-        // Shockwave Explosion Rings & Particles
+        // Shockwave Explosion Rings & Luminous Specular Particles
         for (const rg of s.rings) {
           ctx.save();
-          ctx.globalAlpha = Math.max(0, rg.life / rg.maxLife);
+          const ratio = Math.max(0, rg.life / rg.maxLife);
+          ctx.globalAlpha = ratio;
+          ctx.shadowColor = rg.color;
+          ctx.shadowBlur = 10;
           ctx.strokeStyle = rg.color;
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 2.2;
           ctx.beginPath();
           ctx.arc(rg.x, rg.y, rg.radius, 0, Math.PI * 2);
+          ctx.stroke();
+          // Crisp inner white-gold specular ring
+          ctx.strokeStyle = '#FFF7D6';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.arc(rg.x, rg.y, Math.max(1, rg.radius * 0.78), 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
         }
 
         for (const pt of s.particles) {
           const alpha = Math.max(0, pt.life / pt.maxLife);
+          ctx.save();
           ctx.globalAlpha = alpha;
+          ctx.shadowColor = pt.color;
+          ctx.shadowBlur = 8;
           ctx.fillStyle = pt.color;
-          ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(Math.PI / 4);
+          ctx.fillRect(-pt.size / 2, -pt.size / 2, pt.size, pt.size);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(-pt.size * 0.22, -pt.size * 0.22, pt.size * 0.44, pt.size * 0.44);
+          ctx.restore();
         }
         ctx.globalAlpha = 1;
 
-        // 3D Shaded Starfighter "Linter" + Luminous Energy Shield Ring
+        // Glossy Chrome-and-Gold Mini-Robot/Drone "Linter" + Holographic Shield Ring
         if (s.invulnTimer <= 0 || Math.floor(s.invulnTimer * 14) % 2 === 0) {
           ctx.save();
           ctx.translate(s.playerX, PLAYER_Y);
 
-          // Luminous Energy Shield Ring
+          // Multi-layered Glossy Chrome-Cyan / Emerald Energy Shield Ring
           if (s.shieldHits > 0) {
             const shieldPulse = 0.5 + 0.35 * Math.sin(s.time * 7);
             const shieldR = 25;
             ctx.save();
+            const shieldGrad = ctx.createRadialGradient(0, -6, 4, 0, 0, shieldR);
+            shieldGrad.addColorStop(0, 'rgba(0, 230, 255, 0.03)');
+            shieldGrad.addColorStop(
+              0.72,
+              s.shieldFlash > 0
+                ? 'rgba(255, 255, 255, 0.32)'
+                : `rgba(16, 185, 129, ${0.1 + shieldPulse * 0.08})`,
+            );
+            shieldGrad.addColorStop(
+              1,
+              s.shieldFlash > 0
+                ? 'rgba(255, 255, 255, 0.45)'
+                : `rgba(0, 230, 255, ${0.28 + shieldPulse * 0.14})`,
+            );
             ctx.beginPath();
             ctx.arc(0, 0, shieldR, 0, Math.PI * 2);
-            ctx.fillStyle =
-              s.shieldFlash > 0
-                ? 'rgba(255, 255, 255, 0.25)'
-                : `rgba(16, 185, 129, ${0.08 + shieldPulse * 0.06})`;
+            ctx.fillStyle = shieldGrad;
             ctx.fill();
 
             ctx.strokeStyle =
               s.shieldFlash > 0
                 ? '#FFFFFF'
                 : s.shieldHits >= 2
-                  ? `rgba(16, 185, 129, ${0.72 + shieldPulse * 0.28})`
-                  : `rgba(0, 230, 255, ${0.7 + shieldPulse * 0.25})`;
-            ctx.lineWidth = s.shieldHits >= 2 ? 2.6 : 1.8;
-            ctx.shadowColor = '#10B981';
-            ctx.shadowBlur = 12;
+                  ? `rgba(16, 185, 129, ${0.78 + shieldPulse * 0.22})`
+                  : `rgba(0, 230, 255, ${0.78 + shieldPulse * 0.22})`;
+            ctx.lineWidth = s.shieldHits >= 2 ? 2.6 : 1.9;
+            ctx.shadowColor = '#00E6FF';
+            ctx.shadowBlur = 14;
             ctx.stroke();
 
-            // Orbiting energy shield nodes
+            // Glossy curved specular dome reflection on shield top-left
+            ctx.shadowBlur = 0;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(0, 0, shieldR - 2.2, -Math.PI * 0.82, -Math.PI * 0.32);
+            ctx.stroke();
+
+            // Orbiting chrome-cyan energy shield nodes
             for (let n = 0; n < 3; n += 1) {
               const a = s.time * 3.5 + (n * Math.PI * 2) / 3;
-              ctx.fillStyle = '#A7F3D0';
+              const nx = Math.cos(a) * shieldR;
+              const ny = Math.sin(a) * shieldR;
+              ctx.fillStyle = '#00E6FF';
+              ctx.shadowColor = '#00E6FF';
+              ctx.shadowBlur = 8;
               ctx.beginPath();
-              ctx.arc(Math.cos(a) * shieldR, Math.sin(a) * shieldR, 2, 0, Math.PI * 2);
+              ctx.arc(nx, ny, 2.3, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.fillStyle = '#FFFFFF';
+              ctx.beginPath();
+              ctx.arc(nx, ny, 1.0, 0, Math.PI * 2);
               ctx.fill();
             }
             ctx.restore();
           }
 
           // Subtle banking tilt when strafing
-          ctx.scale(1 - Math.abs(s.playerBank) * 0.25, 1);
+          ctx.scale(1 - Math.abs(s.playerBank) * 0.22, 1);
 
-          // Dual Ion Thrusters
+          const activeWeapon = s.weaponTimer > 0 ? s.weapon : 'SINGLE';
+          const emitterColor = WEAPON_COLORS[activeWeapon];
+
+          // Dual Cyan Ion Hover Thrusters
           const flame = 5 + Math.sin(s.time * 32) * 2.5;
-          for (const tx of [-5.5, 5.5]) {
-            ctx.fillStyle = '#00E6FF';
+          for (const tx of [-6, 6]) {
+            const jetGrad = ctx.createLinearGradient(tx, 7, tx, 11 + flame);
+            jetGrad.addColorStop(0, '#FFFFFF');
+            jetGrad.addColorStop(0.45, '#00E6FF');
+            jetGrad.addColorStop(1, 'rgba(0, 230, 255, 0)');
+            ctx.fillStyle = jetGrad;
             ctx.beginPath();
             ctx.moveTo(tx - 2.6, 8);
             ctx.lineTo(tx + 2.6, 8);
-            ctx.lineTo(tx, 10 + flame);
+            ctx.lineTo(tx, 11 + flame);
             ctx.closePath();
             ctx.fill();
           }
 
-          // 3D Underside Shadow Wing Silhouette
-          ctx.fillStyle = '#070C16';
-          ctx.beginPath();
-          ctx.moveTo(0, -14);
-          ctx.lineTo(20, 12);
-          ctx.lineTo(0, 9);
-          ctx.lineTo(-20, 12);
-          ctx.closePath();
-          ctx.fill();
-
-          // Swept Gold & Titanium 3D Wings
-          const activeWeapon = s.weaponTimer > 0 ? s.weapon : 'SINGLE';
-          const emitterColor = WEAPON_COLORS[activeWeapon];
-          const wingGrad = ctx.createLinearGradient(-19, -8, 19, 12);
-          wingGrad.addColorStop(0, '#FFF2B8');
-          wingGrad.addColorStop(0.45, '#D4AF37');
-          wingGrad.addColorStop(1, '#7C5D12');
+          // Swept Champagne-Gold Stabilizer Wing-Fins & Emitter Pods
+          const wingGrad = ctx.createLinearGradient(-19, -4, 19, 10);
+          wingGrad.addColorStop(0, '#FFF7D6');
+          wingGrad.addColorStop(0.35, '#F5DC93');
+          wingGrad.addColorStop(0.65, '#D4AF37');
+          wingGrad.addColorStop(1, '#785A12');
           ctx.shadowColor = '#D4AF37';
           ctx.shadowBlur = 8;
-          ctx.beginPath();
-          ctx.moveTo(0, -17);
-          ctx.lineTo(19, 10);
-          ctx.lineTo(8, 7);
-          ctx.lineTo(-8, 7);
-          ctx.lineTo(-19, 10);
-          ctx.closePath();
           ctx.fillStyle = wingGrad;
-          ctx.fill();
-          ctx.strokeStyle = '#FFF2B8';
+          ctx.strokeStyle = '#FFF7D6';
           ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(-8, -5);
+          ctx.lineTo(-18.5, 4);
+          ctx.lineTo(-16.5, 10);
+          ctx.lineTo(-7, 7);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.moveTo(8, -5);
+          ctx.lineTo(18.5, 4);
+          ctx.lineTo(16.5, 10);
+          ctx.lineTo(7, 7);
+          ctx.closePath();
+          ctx.fill();
           ctx.stroke();
 
           // Wing-tip weapon emitter pods
-          ctx.shadowBlur = 6;
+          ctx.shadowBlur = 8;
           ctx.shadowColor = emitterColor;
           ctx.fillStyle = emitterColor;
-          ctx.fillRect(-13, 0, 3, 7);
-          ctx.fillRect(10, 0, 3, 7);
+          ctx.beginPath();
+          ctx.roundRect(-15, -3, 3.2, 8, 1.5);
+          ctx.roundRect(11.8, -3, 3.2, 8, 1.5);
+          ctx.fill();
           ctx.shadowBlur = 0;
 
-          // 3D Beveled Titanium Central Fuselage
-          const leftHullGrad = ctx.createLinearGradient(-7, -14, 0, 9);
-          leftHullGrad.addColorStop(0, '#475569');
-          leftHullGrad.addColorStop(1, '#1E293B');
-          ctx.fillStyle = leftHullGrad;
+          // Glossy Chrome & Titanium Mini-Robot Domed Drone Chassis
+          const bodyGrad = ctx.createLinearGradient(-10, -14, 10, 10);
+          bodyGrad.addColorStop(0, '#F8FAFC');
+          bodyGrad.addColorStop(0.28, '#CBD5E1');
+          bodyGrad.addColorStop(0.6, '#64748B');
+          bodyGrad.addColorStop(1, '#1E293B');
+          ctx.fillStyle = bodyGrad;
+          ctx.strokeStyle = '#F5DC93';
+          ctx.lineWidth = 1.3;
           ctx.beginPath();
-          ctx.moveTo(0, -16);
-          ctx.lineTo(0, 9);
-          ctx.lineTo(-7.5, 8);
-          ctx.closePath();
+          ctx.roundRect(-10.5, -13.5, 21, 21.5, [10, 10, 6, 6]);
           ctx.fill();
+          ctx.stroke();
 
-          const rightHullGrad = ctx.createLinearGradient(0, -14, 7, 9);
-          rightHullGrad.addColorStop(0, '#1E293B');
-          rightHullGrad.addColorStop(1, '#0B1220');
-          ctx.fillStyle = rightHullGrad;
+          // Top crown gold antenna & glowing cyan telemetry bead
+          ctx.strokeStyle = '#F5DC93';
+          ctx.lineWidth = 1.4;
           ctx.beginPath();
-          ctx.moveTo(0, -16);
-          ctx.lineTo(7.5, 8);
-          ctx.lineTo(0, 9);
-          ctx.closePath();
-          ctx.fill();
-
-          // Glossy Optical Cockpit Canopy
+          ctx.moveTo(0, -13.5);
+          ctx.lineTo(0, -17.5);
+          ctx.stroke();
           ctx.fillStyle = '#00E6FF';
+          ctx.shadowColor = '#00E6FF';
+          ctx.shadowBlur = 7;
           ctx.beginPath();
-          ctx.ellipse(0, -3.5, 2.7, 5.4, 0, 0, Math.PI * 2);
+          ctx.arc(0, -18, 1.8, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+          ctx.shadowBlur = 0;
+
+          // Glossy specular chrome highlight arc on robot dome
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
           ctx.beginPath();
-          ctx.ellipse(-0.7, -5.2, 0.9, 2.1, -0.2, 0, Math.PI * 2);
+          ctx.ellipse(-3.2, -9.8, 4.2, 1.6, -0.3, 0, Math.PI * 2);
           ctx.fill();
+
+          // Obsidian Glass Visor Band
+          ctx.fillStyle = '#050A14';
+          ctx.strokeStyle = 'rgba(0, 230, 255, 0.55)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.roundRect(-8.2, -6.5, 16.4, 7.6, 3.6);
+          ctx.fill();
+          ctx.stroke();
+
+          // Glowing Cyan Robot Visor Eyes (track strafing direction subtly)
+          const eyeShift = Math.max(-1.6, Math.min(1.6, s.playerBank * 6));
+          for (const ex of [-3.4, 3.4]) {
+            ctx.fillStyle = '#00E6FF';
+            ctx.shadowColor = '#00E6FF';
+            ctx.shadowBlur = 9;
+            ctx.beginPath();
+            ctx.ellipse(ex + eyeShift, -2.7, 2.0, 2.3, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.arc(ex + eyeShift - 0.5, -3.5, 0.75, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Champagne-gold lower chest collar
+          ctx.fillStyle = '#D4AF37';
+          ctx.fillRect(-5.5, 3.2, 11, 2.4);
 
           ctx.font = '800 7.2px JetBrains Mono, monospace';
           ctx.fillStyle = '#F6E29C';
@@ -1704,9 +1795,14 @@ export function BugInvadersGame() {
         ctx.fillStyle = sheen;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-        ctx.strokeStyle = 'rgba(212, 175, 55, 0.45)';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(1, 1, CANVAS_W - 2, CANVAS_H - 2);
+        const frameGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+        frameGrad.addColorStop(0, '#FFF5C8');
+        frameGrad.addColorStop(0.35, '#D4AF37');
+        frameGrad.addColorStop(0.7, '#94A3B8');
+        frameGrad.addColorStop(1, '#F5DC93');
+        ctx.strokeStyle = frameGrad;
+        ctx.lineWidth = 2.4;
+        ctx.strokeRect(1.2, 1.2, CANVAS_W - 2.4, CANVAS_H - 2.4);
 
         ctx.textAlign = 'left';
         ctx.restore();

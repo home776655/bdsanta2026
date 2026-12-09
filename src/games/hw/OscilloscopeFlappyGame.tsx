@@ -797,17 +797,49 @@ export function OscilloscopeFlappyGame() {
           ctx.stroke();
         }
 
-        // Top +VDD / Bottom -VDD boundary warning rails
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+        // Gleaming Metallic +VDD / -VDD Electrode Boundary Rails
+        const topRailGrad = ctx.createLinearGradient(0, 0, 0, 8);
+        topRailGrad.addColorStop(0, '#475569');
+        topRailGrad.addColorStop(0.35, '#CBD5E1');
+        topRailGrad.addColorStop(0.65, '#991B1B');
+        topRailGrad.addColorStop(1, '#EF4444');
+        ctx.fillStyle = topRailGrad;
         ctx.fillRect(0, 0, CANVAS_W, 8);
+
+        const botRailGrad = ctx.createLinearGradient(0, CANVAS_H - 8, 0, CANVAS_H);
+        botRailGrad.addColorStop(0, '#EF4444');
+        botRailGrad.addColorStop(0.35, '#991B1B');
+        botRailGrad.addColorStop(0.7, '#CBD5E1');
+        botRailGrad.addColorStop(1, '#334155');
+        ctx.fillStyle = botRailGrad;
         ctx.fillRect(0, CANVAS_H - 8, CANVAS_W, 8);
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.65)';
+
+        // Champagne-gold electrode contact ribs
+        ctx.fillStyle = 'rgba(245, 220, 147, 0.55)';
+        for (let rx = 24; rx < CANVAS_W - 24; rx += 32) {
+          ctx.fillRect(rx, 1.5, 10, 2);
+          ctx.fillRect(rx, CANVAS_H - 3.5, 10, 2);
+        }
+
+        // Specular energized rail rim
+        ctx.strokeStyle = 'rgba(254, 202, 202, 0.82)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.moveTo(0, 8);
         ctx.lineTo(CANVAS_W, 8);
         ctx.moveTo(0, CANVAS_H - 8);
         ctx.lineTo(CANVAS_W, CANVAS_H - 8);
         ctx.stroke();
+
+        // Crisp +VDD / -VDD electrode labels
+        ctx.font = '800 6.5px JetBrains Mono, monospace';
+        ctx.fillStyle = '#FFF5C8';
+        ctx.fillText('+VDD', 14, 6.5);
+        ctx.fillText('-VDD', 14, CANVAS_H - 2);
+        ctx.textAlign = 'right';
+        ctx.fillText('+VDD', CANVAS_W - 14, 6.5);
+        ctx.fillText('-VDD', CANVAS_W - 14, CANVAS_H - 2);
+        ctx.textAlign = 'left';
 
         // Electronic Component Obstacles (Resistors, Electrolytic Caps, Toroidal Inductors)
         for (const rail of s.rails) {
@@ -821,28 +853,32 @@ export function OscilloscopeFlappyGame() {
             const cx = rail.x + rail.w / 2;
             const cy = rail.coinY + Math.sin(s.time * 5 + rail.x * 0.03) * 3;
             ctx.save();
-            ctx.shadowColor = '#FBBF24';
-            ctx.shadowBlur = 10;
+            ctx.shadowColor = '#F5DC93';
+            ctx.shadowBlur = 12;
+            const coinGrad = ctx.createRadialGradient(cx - 3, cy - 3, 1, cx, cy, 11);
+            coinGrad.addColorStop(0, 'rgba(255, 248, 210, 0.55)');
+            coinGrad.addColorStop(0.55, 'rgba(212, 175, 55, 0.34)');
+            coinGrad.addColorStop(1, 'rgba(120, 85, 16, 0.55)');
             ctx.beginPath();
             ctx.arc(cx, cy, 10.5, 0, Math.PI * 2);
-            ctx.fillStyle = 'rgba(245, 158, 11, 0.25)';
+            ctx.fillStyle = coinGrad;
             ctx.fill();
-            ctx.strokeStyle = '#FBBF24';
+            ctx.strokeStyle = '#FFF2B8';
             ctx.lineWidth = 1.8;
             ctx.stroke();
             ctx.shadowBlur = 0;
             ctx.font = '800 7.5px JetBrains Mono, monospace';
-            ctx.fillStyle = '#FDE68A';
+            ctx.fillStyle = '#FFFBEB';
             ctx.textAlign = 'center';
             ctx.fillText('6dB', cx, cy + 2.8);
             ctx.restore();
           }
         }
 
-        // Long Phosphor Persistence Signal Trail (multi-pass CRT bloom + afterglow)
+        // Long Phosphor Persistence Signal Trail (multi-pass warm CRT bloom + afterglow)
         if (s.trail.length > 1) {
           const stepX = 1.28;
-          // Pass 1: Faint lingering phosphor afterglow ghost
+          // Pass 0: Wide warm golden-phosphor ambient persistence halo
           ctx.save();
           ctx.beginPath();
           for (let i = 0; i < s.trail.length; i += 1) {
@@ -852,11 +888,16 @@ export function OscilloscopeFlappyGame() {
             if (i === 0) ctx.moveTo(tx, ty);
             else ctx.lineTo(tx, ty);
           }
-          ctx.strokeStyle = stageDef.phosphor;
-          ctx.globalAlpha = 0.22;
-          ctx.lineWidth = 7.5;
+          ctx.strokeStyle = 'rgba(245, 220, 147, 0.14)';
+          ctx.lineWidth = 13;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
+          ctx.stroke();
+
+          // Pass 1: Lingering phosphor afterglow ghost
+          ctx.strokeStyle = stageDef.phosphor;
+          ctx.globalAlpha = 0.28;
+          ctx.lineWidth = 7.5;
           ctx.stroke();
           ctx.restore();
 
@@ -1042,11 +1083,53 @@ export function OscilloscopeFlappyGame() {
         ctx.fillStyle = glassSheen;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-        ctx.strokeStyle = 'rgba(212, 175, 55, 0.62)';
-        ctx.lineWidth = 2.6;
+        // Refined Brushed Dark-Metal CRT Bezel + Champagne-Gold Hardware Screws
+        const outerBezelGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+        outerBezelGrad.addColorStop(0, '#64748B');
+        outerBezelGrad.addColorStop(0.25, '#1E293B');
+        outerBezelGrad.addColorStop(0.5, '#334155');
+        outerBezelGrad.addColorStop(0.78, '#0F172A');
+        outerBezelGrad.addColorStop(1, '#475569');
+        ctx.strokeStyle = outerBezelGrad;
+        ctx.lineWidth = 6.5;
         ctx.beginPath();
         ctx.roundRect(1.5, 1.5, CANVAS_W - 3, CANVAS_H - 3, 18);
         ctx.stroke();
+
+        // Inner champagne-gold & chrome chamfer ring
+        const innerRimGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+        innerRimGrad.addColorStop(0, '#FFF5C8');
+        innerRimGrad.addColorStop(0.4, '#D4AF37');
+        innerRimGrad.addColorStop(0.75, '#94A3B8');
+        innerRimGrad.addColorStop(1, '#F5DC93');
+        ctx.strokeStyle = innerRimGrad;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(4.5, 4.5, CANVAS_W - 9, CANVAS_H - 9, 15);
+        ctx.stroke();
+
+        // 4 Subtle Champagne-Gold Slotted Corner Screws
+        for (const [scx, scy] of [
+          [11, 11],
+          [CANVAS_W - 11, 11],
+          [11, CANVAS_H - 11],
+          [CANVAS_W - 11, CANVAS_H - 11],
+        ]) {
+          const screwGrad = ctx.createRadialGradient(scx - 1, scy - 1, 0.3, scx, scy, 3.6);
+          screwGrad.addColorStop(0, '#FFF7D6');
+          screwGrad.addColorStop(0.55, '#D4AF37');
+          screwGrad.addColorStop(1, '#5C440C');
+          ctx.beginPath();
+          ctx.arc(scx, scy, 3.2, 0, Math.PI * 2);
+          ctx.fillStyle = screwGrad;
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(scx - 1.8, scy - 1.2);
+          ctx.lineTo(scx + 1.8, scy + 1.2);
+          ctx.stroke();
+        }
 
         ctx.restore();
       }

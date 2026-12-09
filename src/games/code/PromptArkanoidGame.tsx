@@ -611,6 +611,12 @@ function drawMaterialBrick(ctx: CanvasRenderingContext2D, b: BrickItem, time: nu
     ctx.stroke();
   }
 
+  // Crisp 3D beveled glass-prism top specular highlight + bottom shade on every brick
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+  ctx.fillRect(b.x + 2.5, b.y + 1.2, b.w - 5, 2.1);
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
+  ctx.fillRect(b.x + 2.5, b.y + b.h - 2.6, b.w - 5, 1.8);
+
   // Damage cracks on damaged multi-HP bricks
   if (b.hp < b.maxHp) {
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
@@ -1221,10 +1227,23 @@ export function PromptArkanoidGame() {
           ctx.stroke();
         }
 
-        ctx.strokeStyle =
-          s.fineTuneTimer > 0 ? 'rgba(251, 191, 36, 0.5)' : 'rgba(34, 211, 238, 0.36)';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(4, 4, CANVAS_W - 8, CANVAS_H - 8);
+        const borderGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
+        if (s.fineTuneTimer > 0) {
+          borderGrad.addColorStop(0, '#FFF5C8');
+          borderGrad.addColorStop(0.5, '#F59E0B');
+          borderGrad.addColorStop(1, '#F5DC93');
+        } else {
+          borderGrad.addColorStop(0, '#FFF5C8');
+          borderGrad.addColorStop(0.35, '#94A3B8');
+          borderGrad.addColorStop(0.7, '#D4AF37');
+          borderGrad.addColorStop(1, '#38BDF8');
+        }
+        ctx.strokeStyle = borderGrad;
+        ctx.lineWidth = 2.2;
+        ctx.strokeRect(3, 3, CANVAS_W - 6, CANVAS_H - 6);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(5.5, 5.5, CANVAS_W - 11, CANVAS_H - 11);
 
         for (const b of s.bricks) {
           drawMaterialBrick(ctx, b, s.time);
@@ -1289,7 +1308,7 @@ export function PromptArkanoidGame() {
         }
         ctx.globalAlpha = 1;
 
-        // Energy Sphere TRUTH + Smooth Luminous Wake Trail
+        // Energy Sphere TRUTH + Luminous Cyan/Gold Energy Ball Trail
         const isGolden = s.fineTuneTimer > 0;
         for (const ball of s.balls) {
           if (ball.trail.length > 1) {
@@ -1299,13 +1318,24 @@ export function PromptArkanoidGame() {
               const frac = idx / ball.trail.length;
               const p0 = ball.trail[idx - 1];
               const p1 = ball.trail[idx];
+              // Outer glowing energy wake
               ctx.beginPath();
               ctx.moveTo(p0.x, p0.y);
               ctx.lineTo(p1.x, p1.y);
               ctx.strokeStyle = isGolden
-                ? `rgba(251, 191, 36, ${frac * 0.55})`
-                : `rgba(0, 230, 255, ${frac * 0.55})`;
-              ctx.lineWidth = BALL_R * (0.45 + frac * 1.15);
+                ? `rgba(245, 220, 147, ${frac * 0.62})`
+                : `rgba(0, 230, 255, ${frac * 0.58})`;
+              ctx.lineWidth = BALL_R * (0.55 + frac * 1.25);
+              ctx.stroke();
+
+              // Inner hot white-gold / cyan plasma filament
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.strokeStyle = isGolden
+                ? `rgba(255, 251, 235, ${frac * 0.85})`
+                : `rgba(224, 249, 255, ${frac * 0.82})`;
+              ctx.lineWidth = Math.max(1, BALL_R * frac * 0.48);
               ctx.stroke();
             }
             ctx.restore();
@@ -1315,25 +1345,34 @@ export function PromptArkanoidGame() {
           const ballGrad = ctx.createRadialGradient(
             ball.x - 2,
             ball.y - 2,
-            1,
+            0.8,
             ball.x,
             ball.y,
             BALL_R + 1,
           );
           if (isGolden) {
             ballGrad.addColorStop(0, '#FFFFFF');
-            ballGrad.addColorStop(0.45, '#F6E29C');
-            ballGrad.addColorStop(1, '#8F6F1A');
+            ballGrad.addColorStop(0.4, '#FFF2B8');
+            ballGrad.addColorStop(0.75, '#D4AF37');
+            ballGrad.addColorStop(1, '#785A12');
           } else {
             ballGrad.addColorStop(0, '#FFFFFF');
-            ballGrad.addColorStop(0.45, '#00E6FF');
-            ballGrad.addColorStop(1, '#08677E');
+            ballGrad.addColorStop(0.38, '#A5F3FC');
+            ballGrad.addColorStop(0.75, '#00E6FF');
+            ballGrad.addColorStop(1, '#075985');
           }
           ctx.beginPath();
           ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2);
           ctx.fillStyle = ballGrad;
-          ctx.shadowColor = isGolden ? '#D4AF37' : '#00E6FF';
-          ctx.shadowBlur = isGolden ? 15 : 13;
+          ctx.shadowColor = isGolden ? '#F5DC93' : '#00E6FF';
+          ctx.shadowBlur = isGolden ? 16 : 14;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          // Glossy glass-orb specular catchlight
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.beginPath();
+          ctx.ellipse(ball.x - 2, ball.y - 2.2, 2.0, 1.1, -0.6, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
 
@@ -1343,7 +1382,7 @@ export function PromptArkanoidGame() {
           ctx.fillText('TRUTH', ball.x, ball.y - 9);
         }
 
-        // Brushed Metallic Paddle with Impact Recoil & Compression Animation
+        // Brushed Chrome & Champagne-Gold Metallic Paddle with Glowing Cyan Core Strip
         ctx.save();
         const scaleX = 1 + s.paddleSquash * 0.55;
         const scaleY = 1 - s.paddleSquash;
@@ -1353,15 +1392,16 @@ export function PromptArkanoidGame() {
         const pLeft = -paddleW / 2;
         const pTop = -PADDLE_H / 2;
         const pGrad = ctx.createLinearGradient(pLeft, pTop, pLeft, pTop + PADDLE_H);
-        pGrad.addColorStop(0, '#FFF2B8');
-        pGrad.addColorStop(0.32, '#D4AF37');
-        pGrad.addColorStop(0.7, '#94A3B8');
-        pGrad.addColorStop(1, '#334155');
+        pGrad.addColorStop(0, '#F8FAFC');
+        pGrad.addColorStop(0.24, '#CBD5E1');
+        pGrad.addColorStop(0.52, '#64748B');
+        pGrad.addColorStop(0.82, '#334155');
+        pGrad.addColorStop(1, '#0F172A');
         ctx.fillStyle = pGrad;
         ctx.strokeStyle =
-          s.tempLaserTimer > 0 ? '#00E6FF' : s.ragTimer > 0 ? '#67E8F9' : '#FFF2B8';
+          s.tempLaserTimer > 0 ? '#00E6FF' : s.ragTimer > 0 ? '#67E8F9' : '#F5DC93';
         ctx.shadowColor = s.tempLaserTimer > 0 ? '#00E6FF' : '#D4AF37';
-        ctx.shadowBlur = 10;
+        ctx.shadowBlur = 11;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.roundRect(pLeft, pTop, paddleW, PADDLE_H, 5);
@@ -1369,19 +1409,48 @@ export function PromptArkanoidGame() {
         ctx.stroke();
         ctx.shadowBlur = 0;
 
-        // Recessed center energy bar
-        ctx.fillStyle = 'rgba(11, 18, 32, 0.35)';
-        ctx.fillRect(pLeft + 10, pTop + 2, paddleW - 20, 2);
+        // Champagne-gold chamfered metallic end-caps
+        const capW = 11;
+        const capGrad = ctx.createLinearGradient(0, pTop, 0, pTop + PADDLE_H);
+        capGrad.addColorStop(0, '#FFF7D6');
+        capGrad.addColorStop(0.45, '#D4AF37');
+        capGrad.addColorStop(1, '#6E5210');
+        ctx.fillStyle = capGrad;
+        ctx.beginPath();
+        ctx.roundRect(pLeft + 0.6, pTop + 0.6, capW, PADDLE_H - 1.2, [4.5, 1, 1, 4.5]);
+        ctx.roundRect(
+          pLeft + paddleW - capW - 0.6,
+          pTop + 0.6,
+          capW,
+          PADDLE_H - 1.2,
+          [1, 4.5, 4.5, 1],
+        );
+        ctx.fill();
+
+        // Top brushed chrome specular highlight strip
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+        ctx.fillRect(pLeft + capW + 2, pTop + 1.2, paddleW - capW * 2 - 4, 1.6);
+
+        // Glowing cyan core energy strip recessed along the paddle
+        const coreColor = s.fineTuneTimer > 0 ? '#F5DC93' : '#00E6FF';
+        ctx.fillStyle = '#06101F';
+        ctx.fillRect(pLeft + capW + 2, pTop + PADDLE_H - 3.6, paddleW - capW * 2 - 4, 2.4);
+        ctx.save();
+        ctx.shadowColor = coreColor;
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = coreColor;
+        ctx.fillRect(pLeft + capW + 3, pTop + PADDLE_H - 3.1, paddleW - capW * 2 - 6, 1.4);
+        ctx.restore();
 
         // Edge laser emitters
-        ctx.fillStyle = s.tempLaserTimer > 0 ? '#00E6FF' : '#E2E8F0';
+        ctx.fillStyle = s.tempLaserTimer > 0 ? '#00E6FF' : '#FFF5C8';
         ctx.fillRect(pLeft + 4, pTop - 3, 4, 4);
         ctx.fillRect(pLeft + paddleW - 8, pTop - 3, 4, 4);
 
-        ctx.font = '800 7.6px JetBrains Mono, monospace';
+        ctx.font = '800 7.4px JetBrains Mono, monospace';
         ctx.fillStyle = '#0B1220';
         ctx.textAlign = 'center';
-        ctx.fillText('SYSTEM PROMPT', 0, 3);
+        ctx.fillText('SYSTEM PROMPT', 0, 2.3);
         ctx.restore();
 
         // Banner overlay
