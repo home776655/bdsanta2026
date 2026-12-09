@@ -577,9 +577,8 @@ export function BeamformerDefenderGame() {
     const el = containerRef.current;
     if (!el) return;
     const updateSize = () => {
-      const rect = el.getBoundingClientRect();
-      const width = Math.max(280, Math.floor(rect.width));
-      const height = Math.max(240, Math.floor(rect.height));
+      const width = Math.max(280, Math.floor(el.clientWidth));
+      const height = Math.max(240, Math.floor(el.clientHeight));
       sizeRef.current = { width, height };
     };
     updateSize();
@@ -1009,8 +1008,6 @@ export function BeamformerDefenderGame() {
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
           canvas.height = targetH;
-          canvas.style.width = `${width}px`;
-          canvas.style.height = `${height}px`;
         }
 
         const ctx = canvas.getContext('2d');
@@ -1708,6 +1705,8 @@ export function BeamformerDefenderGame() {
         <canvas
           ref={canvasRef}
           style={{
+            position: 'absolute',
+            inset: 0,
             display: 'block',
             width: '100%',
             height: '100%',

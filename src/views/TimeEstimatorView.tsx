@@ -1208,9 +1208,8 @@ function ThreeDiceStage({
 
     // Resize observer
     const updateSize = () => {
-      const rect = host.getBoundingClientRect();
-      const w = Math.max(280, Math.round(rect.width));
-      const h = Math.max(220, Math.round(rect.height));
+      const w = Math.max(280, Math.round(host.clientWidth));
+      const h = Math.max(220, Math.round(host.clientHeight));
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();

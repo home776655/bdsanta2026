@@ -1590,11 +1590,13 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
       alpha: false,
     });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, initialProfile.dprCap));
-    renderer.setSize(width, height);
+    renderer.setSize(width, height, false);
     renderer.shadowMap.enabled = initialProfile.tier !== 'low';
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
+    renderer.domElement.style.position = 'absolute';
+    renderer.domElement.style.inset = '0';
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -1948,7 +1950,7 @@ export function SmorzaUseiView({ onBack }: SmorzaUseiViewProps) {
       const h = Math.max(220, Math.floor(entry.contentRect.height));
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     });
     resizeObserver.observe(host);
 
