@@ -118,7 +118,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badgeClass: 'cat-legendary',
     frameClass: 'card-frame-legendary',
     isLegendary: true,
-    subtitle: 'Dadi 3D · 2 settimane',
+    subtitle: 'Dado, slot e sfera',
     route: { view: 'estimator' },
     accentHex: '#F6E29C',
     borderRgba: 'rgba(212, 175, 55, 0.5)',
