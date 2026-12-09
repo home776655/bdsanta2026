@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { ZenAtmosphere, buildZenSprites, initialParticleBudget, type Rgb3, type ZenSprites } from '../zen/zenFx';
 import { Pause, Play } from 'lucide-react';
 import type { BreathPattern } from '../types';
 import { PHASE_LABEL, computeBreathSignal, type BreathPhase } from '../zen/breathSignal';
@@ -222,22 +223,23 @@ const FOCAL: Record<OrbThemeId, { x: number; y: number }> = {
   'smart-working-reset': { x: 0.5, y: 0.5 },
 };
 
-type Mote = { x: number; y: number; speed: number; size: number; phase: number; drift: number };
+/** Accent colour of the atmosphere (particles, halo, rays) per scene. */
+const ATMO_RGB: Record<OrbThemeId, Rgb3> = {
+  'morning-boot': [255, 205, 140],
+  'pre-meeting-buffer': [130, 232, 255],
+  'emergency-cooling': [255, 190, 130],
+  'incremental-peace': [190, 238, 255],
+  'smart-working-reset': [160, 205, 255],
+};
 
-function createMotes(): Mote[] {
-  const motes: Mote[] = [];
-  for (let i = 0; i < 16; i += 1) {
-    motes.push({
-      x: ((i * 47 + 9) % 100) / 100,
-      y: ((i * 31 + 5) % 100) / 100,
-      speed: 0.012 + ((i * 7) % 6) * 0.006,
-      size: i % 6 === 0 ? 1.9 : i % 2 === 0 ? 1.2 : 0.8,
-      phase: (i * 1.91) % (Math.PI * 2),
-      drift: 0.008 + ((i * 3) % 5) * 0.004,
-    });
-  }
-  return motes;
-}
+/** Halo centre (cover image px) and radius around each scene's focal object. */
+const HALO: Record<OrbThemeId, { x: number; y: number; r: number }> = {
+  'morning-boot': { x: 430, y: 215, r: 95 },
+  'pre-meeting-buffer': { x: 493, y: 310, r: 82 },
+  'emergency-cooling': { x: 330, y: 190, r: 80 },
+  'incremental-peace': { x: 360, y: 200, r: 90 },
+  'smart-working-reset': { x: 365, y: 140, r: 85 },
+};
 
 type Layers = {
   key: string;
@@ -249,7 +251,7 @@ type Layers = {
 
 type Fx = {
   c: CanvasRenderingContext2D;
-  /** Texture clock: advances only with |flow|, so HOLD and REST are almost still. */
+  /** Texture clock: never stops (ambient floor), faster with |flow|. */
   t: number;
   /** Breath level b (0..1): drives light, alpha, colour. */
   b: number;
@@ -259,6 +261,8 @@ type Fx = {
   flow: number;
   /** 0 with reduced motion (no travelling elements), else 1. */
   motion: number;
+  /** Smoothed phase weights: inhale, hold, exhale, rest. */
+  w: Float32Array;
   layers: Layers;
 };
 
@@ -498,8 +502,8 @@ function strokeWave(
   }
 }
 
-/* All scene effects are driven by the breath signal: b (level), flow (signed velocity), t (clock
- * advanced by |flow|). Nothing runs on free time, so HOLD and REST look suspended. */
+/* Scene effects follow the breath signal: b (level), flow (signed velocity), w (phase weights) and
+ * t, a clock that never stops (ambient floor) and speeds up with |flow|. */
 const mix = (a: number, b: number, k: number) => a + (b - a) * k;
 const mixRgb = (a: Rgb, b: Rgb, k: number): Rgb => [mix(a[0], b[0], k), mix(a[1], b[1], k), mix(a[2], b[2], k)];
 
@@ -515,7 +519,7 @@ function fxMorningBoot(fx: Fx): void {
   glowAt(c, 250, 250, 90, [255, 170, 90], 0.02 + 0.08 * b, 0.4);
 
   // Steam rises and thickens on the inhale, hovers on hold, drifts away and thins on the exhale
-  const thick = 0.12 + 0.88 * b;
+  const thick = 0.18 + 0.82 * b + 0.3 * fx.w[2];
   puffStream(fx, layers.puffWarm, [252, 244, 236, 150, 264, 36], 22, t * 0.09 * motion, 7 + 3 * b, 30, 0.04 + 0.26 * thick, 26, 1);
   puffStream(fx, layers.puffWarm, [246, 244, 262, 170, 244, 70], 14, t * 0.07 * motion, 5 + 2 * b, 20, 0.03 + 0.2 * thick, 18, 2);
 
@@ -603,6 +607,20 @@ function fxPreMeeting(fx: Fx): void {
     c.restore();
   }
 
+  // always-on slow ripples leaving the duck
+  for (let i = 0; i < 3; i += 1) {
+    const u = frac(t * 0.09 + i / 3);
+    const a = 0.3 * Math.sin(Math.PI * u) * (0.5 + 0.5 * b + 0.4 * fx.w[2]);
+    c.save();
+    c.translate(cx, cy);
+    c.scale(1, 0.235);
+    c.lineWidth = 1.1 / 0.235 * 0.45;
+    c.strokeStyle = rgbaStr([150, 245, 255], a);
+    c.beginPath();
+    c.arc(0, 0, 36 + 90 * u, 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
+  }
   glowAt(c, 292, 262, 70, CYAN_RGB, 0.02 + 0.09 * b, 0.9);
   glowAt(c, 215, 245, 52, CYAN_RGB, 0.015 + 0.065 * b, 0.9);
   glowAt(c, 312, 275, 22, [255, 220, 140], 0.02 + 0.12 * b, 0.8);
@@ -625,7 +643,7 @@ function fxEmergency(fx: Fx): void {
     c.fillRect(gx - gr, gy - gr, gr * 2, gr * 2);
   }
   c.globalCompositeOperation = 'screen';
-  const flick = 1 + 0.03 * Math.sin(t * 7.3) * Math.abs(fx.flow);
+  const flick = 1 + 0.04 * Math.sin(t * 3.1) + 0.02 * Math.sin(t * 5.3 + 1);
   glowAt(c, 238, 130, 85, ORANGE_RGB, (0.05 + 0.5 * heat) * flick, 1.25);
   glowAt(c, 236, 182, 70, ORANGE_RGB, (0.04 + 0.42 * heat) * flick, 1);
   glowAt(c, 238, 126, 22, [255, 220, 150], 0.7 * heat * heat * flick, 1);
@@ -634,7 +652,7 @@ function fxEmergency(fx: Fx): void {
 
   // Smoke is pulled in toward the tube on the inhale (travel falls with b) and flows
   // out, away from the heatsink, on the exhale (travel rises as b falls back).
-  const travel = -1.1 * g * motion;
+  const travel = (-1.1 * g + t * 0.025) * motion;
   const dens = 0.05 + 0.1 * b + 0.05 * cold * (1 - b);
   puffStream(fx, layers.puffCyan, [300, 250, 340, 60, 470, 70], 22, travel, 16, 46, dens, 40, 1);
   puffStream(fx, layers.puffCyan, [340, 290, 560, 190, 650, 262], 22, travel * 0.9, 14, 40, dens, 30, 2);
@@ -806,35 +824,6 @@ function drawScene(themeId: OrbThemeId, fx: Fx): void {
   fx.c.globalAlpha = 1;
 }
 
-function drawMotes(
-  ctx: CanvasRenderingContext2D,
-  motes: Mote[],
-  time: number,
-  w: number,
-  h: number,
-  exp: number,
-  dt: number,
-  flowAbs: number,
-  motionScale: number,
-): void {
-  ctx.save();
-  ctx.globalCompositeOperation = 'screen';
-  const lift = (0.02 + 1.3 * flowAbs) * motionScale; // dust only drifts while the breath moves
-  for (const m of motes) {
-    m.y -= m.speed * dt * lift;
-    if (m.y < -0.03) m.y = 1.03;
-    const px = (m.x + Math.sin(time * 0.35 + m.phase) * m.drift) * w;
-    const py = m.y * h;
-    const tw = 0.45 + 0.55 * Math.sin(time * 1.3 + m.phase * 2);
-    const alpha = (0.08 + 0.3 * tw) * (0.35 + 0.8 * exp);
-    ctx.fillStyle = rgbaStr(CHAMPAGNE_RGB, alpha);
-    ctx.beginPath();
-    ctx.arc(px, py, m.size, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-
 let measureCtx: CanvasRenderingContext2D | null | undefined;
 
 /** Largest font (<= 9.5px) at which the phase word fits the chord of the progress ring at its height. */
@@ -887,10 +876,7 @@ export function BreathingOrb({
   if (!simRef.current) {
     simRef.current = createInitialSimState();
   }
-  const motesRef = useRef<Mote[] | null>(null);
-  if (!motesRef.current) {
-    motesRef.current = createMotes();
-  }
+  const atmoRef = useRef<ZenAtmosphere | null>(null);
 
   const coverRef = useRef<{ id: string; img: HTMLImageElement } | null>(null);
   const coverVersionRef = useRef(0);
@@ -979,6 +965,11 @@ export function BreathingOrb({
     let lastDraw = 0;
     let inView = true;
     let layers: Layers | null = null;
+    let sprites: ZenSprites | null = null;
+    let spritesTheme: OrbThemeId | null = null;
+    let costAcc = 0;
+    let costN = 0;
+    let costMax = 0;
     const reducedMotion =
       typeof window !== 'undefined' &&
       typeof window.matchMedia === 'function' &&
@@ -1009,8 +1000,7 @@ export function BreathingOrb({
       }
       lastDraw = now;
       const sim = simRef.current;
-      const motes = motesRef.current;
-      if (!sim || !motes) {
+      if (!sim) {
         return;
       }
 
@@ -1057,8 +1047,9 @@ export function BreathingOrb({
         : isPausedMidway
           ? 0
           : Math.cos(sim.time * 0.72 - Math.PI / 2) * 0.6;
-      // Texture clock advances with |flow| only (tiny floor), so HOLD and REST look still
-      sim.tex += dt * (0.03 + 1.1 * Math.abs(flow)) * (reducedMotion ? 0 : 1);
+      const phW = atmoRef.current?.weights();
+      // ambient floor 0.4 (never still), faster with the flow; the hold keeps a gentle swell
+      sim.tex += dt * (0.4 + 0.9 * Math.abs(flow) + (phW ? 0.15 * phW[1] : 0)) * (reducedMotion ? 0.35 : 1);
 
       const { width: w, height: h } = dimsRef.current;
       const dpr = dprRef.current;
@@ -1076,23 +1067,67 @@ export function BreathingOrb({
       ctx.fillStyle = '#070D17';
       ctx.fillRect(0, 0, w, h);
 
+      if (!atmoRef.current) {
+        const bud = initialParticleBudget(dpr);
+        atmoRef.current = new ZenAtmosphere(bud.max, bud.start);
+      }
+      const atmo = atmoRef.current;
+      if (!sprites || spritesTheme !== themeId) {
+        sprites = buildZenSprites(ATMO_RGB[themeId]);
+        spritesTheme = themeId;
+      }
+      // parallax camera: slow drift plus a dolly that follows the breath level
+      const camX = reducedMotion ? 0 : 3.5 * Math.sin(sim.time * 0.21) + 3 * (exp - 0.5);
+      const camY = reducedMotion ? 0 : 2.5 * Math.cos(sim.time * 0.17) - 6 * (exp - 0.5);
+      const t0 = performance.now();
+
       const cover = coverRef.current;
       if (cover && cover.id === themeId && cover.img.complete && cover.img.naturalWidth > 0) {
-        // object-fit: cover around a per-scene focal point, with a Ken Burns breath (1.00 -> 1.06)
+        // object-fit: cover around a per-scene focal point, with a Ken Burns breath (1.03 -> 1.09)
         const focal = FOCAL[themeId];
-        const zoom = reducedMotion ? 1.02 : 1 + 0.06 * exp; // in on inhale, steady on hold, out on exhale
+        const zoom = reducedMotion ? 1.04 : 1.03 + 0.06 * exp; // in on inhale, steady on hold, out on exhale
         const s = Math.max(w / IW, h / IH) * zoom;
-        const ox = Math.min(0, Math.max(w - IW * s, w / 2 - focal.x * IW * s));
-        const oy = Math.min(0, Math.max(h - IH * s, h / 2 - focal.y * IH * s));
+        const ox = Math.min(0, Math.max(w - IW * s, w / 2 - focal.x * IW * s + camX * 0.35));
+        const oy = Math.min(0, Math.max(h - IH * s, h / 2 - focal.y * IH * s + camY * 0.35));
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
         ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
         ctx.drawImage(cover.img, 0, 0, IW, IH);
-        drawScene(themeId, { c: ctx, t: sim.tex, b: exp, g: shape, flow, motion: reducedMotion ? 0 : 1, layers: L });
+        drawScene(themeId, { c: ctx, t: sim.tex, b: exp, g: shape, flow, motion: reducedMotion ? 0 : 1, w: atmo.weights(), layers: L });
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const ha = HALO[themeId];
+        const hx = Math.min(w * 0.85, Math.max(w * 0.15, ox + ha.x * s));
+        const hy = Math.min(h * 0.85, Math.max(h * 0.15, oy + ha.y * s));
+        atmo.draw(ctx, sprites, {
+          w,
+          h,
+          hx,
+          hy,
+          hr: ha.r * s,
+          phase: isRunning || isPausedMidway ? breath.key : 'rest',
+          progress: isRunning ? breath.phaseProgress : 1,
+          b: exp,
+          time: sim.time,
+          dt,
+          camX,
+          camY,
+          reduced: reducedMotion,
+        });
       }
+      // adaptive particle count from the measured cost of this frame
+      costAcc += performance.now() - t0;
+      costN += 1;
+      if (costN >= 45) {
+        const avg = costAcc / costN;
+        if (avg > 9 && atmo.active > 60) atmo.active = Math.max(60, atmo.active - 20);
+        else if (avg < 3.5 && atmo.active < atmo.max) atmo.active = Math.min(atmo.max, atmo.active + 10);
+        (window as unknown as { __zenCost?: unknown }).__zenCost = { avg, max: costMax, n: atmo.active };
+        costAcc = 0;
+        costN = 0;
+        costMax = 0;
+      }
+      costMax = Math.max(costMax, performance.now() - t0);
 
-      drawMotes(ctx, motes, sim.tex, w, h, exp, dt, Math.abs(flow), reducedMotion ? 0 : 1);
       ctx.drawImage(L.overlay, 0, 0, w, h);
     };
 
