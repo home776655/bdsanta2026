@@ -45,6 +45,7 @@ import {
   subscribeGlobalAudioMuted,
   toggleGlobalAudioMuted,
 } from '../utils/audioSettings';
+import { setGameMusicPaused, startGameMusic, stopGameMusic } from '../utils/gameMusic';
 import { AdaptiveQualityMonitor } from '../utils/adaptiveQuality';
 
 
@@ -1117,6 +1118,15 @@ export function SmorzaUseiView() {
   const sfxRef = useRef<SmorzaRunnerSfx | null>(null);
 
   const [phase, setPhase] = useState<GamePhase>('ready');
+
+  // Background MP3 (public/audio/games/smorza-usei.mp3): loop, paused with the game pause.
+  useEffect(() => {
+    startGameMusic('smorza-usei');
+    return () => stopGameMusic();
+  }, []);
+  useEffect(() => {
+    setGameMusicPaused(phase === 'paused');
+  }, [phase]);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isPseudoFullscreen, setIsPseudoFullscreen] = useState(false);

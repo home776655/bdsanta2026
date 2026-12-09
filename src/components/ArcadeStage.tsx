@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { setGameMusicPaused } from '../utils/gameMusic';
 import type { CSSProperties, ReactNode } from 'react';
 import {
   Gamepad2,
@@ -132,6 +133,10 @@ export function ArcadeStage({
 
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
+  useEffect(() => {
+    setGameMusicPaused(paused);
+    return () => setGameMusicPaused(false);
+  }, [paused]);
 
   const onTogglePauseRef = useRef(onTogglePause);
   onTogglePauseRef.current = onTogglePause;

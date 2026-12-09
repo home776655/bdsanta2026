@@ -4,6 +4,7 @@
  * pointer/key gesture for iOS Safari & Android Chrome.
  */
 import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from './audioSettings';
+import { isGameMusicActive } from './gameMusic';
 
 export type ChiptuneTrack =
   | 'hex-calm'
@@ -200,7 +201,7 @@ export class ChiptuneSynth {
 
   private startLoopInternal(track: ChiptuneTrack): void {
     this.pauseLoopOnly();
-    if (this.isMuted()) return;
+    if (this.isMuted() || isGameMusicActive()) return;
     this.ensureContext();
     this.attachGestureUnlock();
 
@@ -210,7 +211,7 @@ export class ChiptuneSynth {
     this.playing = true;
 
     const tick = () => {
-      if (!this.playing || this.isMuted()) return;
+      if (!this.playing || this.isMuted() || isGameMusicActive()) return;
       const ctx = this.ctx;
       if (!ctx || ctx.state !== 'running') return;
       const idx = this.step % def.lead.length;

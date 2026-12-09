@@ -1,0 +1,301 @@
+/**
+ * Background MP3 for each game: public/audio/games/<game-id>.mp3 (see README there).
+ * - Missing file (or SPA text/html fallback) => silent, nothing changes for the game.
+ * - Present file => loop, fade in/out, global mute, pause/resume, and the chiptune BGM is suppressed.
+ * Autoplay: playback starts on the first user gesture inside the game; if blocked, retries on the next one.
+ */
+import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from './audioSettings';
+import { logger } from './logger';
+
+export const GAME_MUSIC_VOL = 0.6; // same base level as the Zen music (musicPlayer BASE_VOL)
+export const GAME_MUSIC_FADE_IN_MS = 800;
+export const GAME_MUSIC_FADE_OUT_MS = 500;
+const FADE_TICK_MS = 25;
+const GESTURE_EVENTS = ['pointerdown', 'touchstart', 'keydown', 'mousedown'] as const;
+
+export const RESUME_SAVE_MS = 2000;
+export const HOME_MUSIC_ID = 'home';
+export const HOME_MUSIC_STORAGE_KEY = 'bdsanta.homeMusicPos';
+
+export interface GameMusicOptions {
+  /** Override of the file URL (default: audio/games/<id>.mp3). */
+  url?: string;
+  /** localStorage key: when set, the position is saved (memory + storage) and restored on the next start. */
+  resumeKey?: string;
+}
+
+/** Home page music: public/audio/music/home.mp3, resumes from the last position. */
+export function startHomeMusic(): void {
+  startGameMusic(HOME_MUSIC_ID, { url: getMusicUrl('music/home.mp3'), resumeKey: HOME_MUSIC_STORAGE_KEY });
+}
+
+const positions = new Map<string, number>();
+let resumeKey: string | null = null;
+
+const existsCache = new Map<string, boolean>();
+
+let gameId: string | null = null;
+let generation = 0;
+let exists = false;
+let gestured = false;
+let paused = false;
+let hidden = false;
+let muted = isGlobalAudioMuted();
+let audio: HTMLAudioElement | null = null;
+let volume = 0;
+let fadeTimer: ReturnType<typeof setInterval> | null = null;
+let cleanups: Array<() => void> = [];
+
+/** True while an MP3 exists for the open game: chiptune BGM must stay silent (SFX unaffected). */
+export function isGameMusicActive(): boolean {
+  return exists;
+}
+
+function getMusicUrl(path: string): string {
+  const rawBase = import.meta.env?.BASE_URL ?? '/';
+  const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
+  return `${base}audio/${path}`;
+}
+
+export function getGameMusicUrl(id: string): string {
+  return getMusicUrl(`games/${id}.mp3`);
+}
+
+export function loadMusicPosition(key: string): number {
+  const mem = positions.get(key);
+  if (mem !== undefined) return mem;
+  try {
+    const v = Number(globalThis.localStorage?.getItem(key));
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveMusicPosition(): void {
+  if (!resumeKey || !audio) return;
+  const t = audio.currentTime;
+  if (!Number.isFinite(t)) return;
+  positions.set(resumeKey, t);
+  try {
+    globalThis.localStorage?.setItem(resumeKey, String(t));
+  } catch {
+    // storage full or blocked
+  }
+}
+
+/** Same content-type check as musicPlayer: a SPA fallback (text/html) means "missing". */
+export function isAudioResponse(ok: boolean, contentType: string): boolean {
+  const ct = contentType.toLowerCase();
+  return (
+    ok &&
+    !ct.includes('text/html') &&
+    (ct.startsWith('audio/') || ct.startsWith('video/mp4') || ct.includes('octet-stream'))
+  );
+}
+
+async function checkExists(url: string): Promise<boolean> {
+  const cached = existsCache.get(url);
+  if (cached !== undefined) return cached;
+  if (typeof caches !== 'undefined') {
+    try {
+      if (await caches.match(url)) {
+        existsCache.set(url, true);
+        return true;
+      }
+    } catch {
+      // ignore CacheStorage errors
+    }
+  }
+  if (typeof fetch !== 'function') return false;
+  try {
+    const res = await fetch(url, { method: 'HEAD' });
+    const ok = isAudioResponse(res.ok, res.headers.get('content-type') ?? '');
+    if (ok || res.status === 404 || res.ok) existsCache.set(url, ok);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function clearFade(): void {
+  if (fadeTimer !== null) {
+    clearInterval(fadeTimer);
+    fadeTimer = null;
+  }
+}
+
+function setVolume(v: number): void {
+  volume = Math.max(0, Math.min(1, v));
+  if (audio) {
+    try {
+      audio.volume = volume;
+    } catch {
+      // read-only volume on some mobile platforms
+    }
+  }
+}
+
+function fadeTo(target: number, ms: number, done?: () => void): void {
+  clearFade();
+  const start = volume;
+  const delta = target - start;
+  if (!audio || ms <= 0 || Math.abs(delta) < 0.002) {
+    setVolume(target);
+    done?.();
+    return;
+  }
+  const t0 = Date.now();
+  fadeTimer = setInterval(() => {
+    const t = Math.min(1, (Date.now() - t0) / ms);
+    setVolume(start + delta * t);
+    if (t >= 1) {
+      clearFade();
+      done?.();
+    }
+  }, FADE_TICK_MS);
+}
+
+function shouldPlay(): boolean {
+  return exists && gestured && !paused && !hidden && !muted;
+}
+
+function sync(): void {
+  const a = audio;
+  if (!a) return;
+  a.muted = muted;
+  if (shouldPlay()) {
+    if (a.paused) {
+      const gen = generation;
+      try {
+        const p = a.play();
+        void Promise.resolve(p).then(
+          () => {
+            if (gen === generation && shouldPlay()) fadeTo(GAME_MUSIC_VOL, GAME_MUSIC_FADE_IN_MS);
+          },
+          (err: unknown) => {
+            if (gen !== generation) return;
+            logger.debug('gameMusic', 'play blocked, waiting next gesture', err);
+            gestured = false; // retry on the next user gesture
+          },
+        );
+      } catch {
+        gestured = false;
+      }
+    } else {
+      fadeTo(GAME_MUSIC_VOL, GAME_MUSIC_FADE_IN_MS);
+    }
+  } else if (!a.paused) {
+    const gen = generation;
+    fadeTo(0, muted ? 160 : GAME_MUSIC_FADE_OUT_MS, () => {
+      if (gen === generation && !shouldPlay()) a.pause();
+    });
+  }
+}
+
+function teardown(): void {
+  saveMusicPosition();
+  resumeKey = null;
+  generation += 1;
+  clearFade();
+  cleanups.forEach((fn) => fn());
+  cleanups = [];
+  if (audio) {
+    try {
+      audio.pause();
+      audio.src = '';
+    } catch {
+      // ignore
+    }
+    audio = null;
+  }
+  volume = 0;
+  exists = false;
+  gestured = false;
+  paused = false;
+  gameId = null;
+}
+
+/** Call when a game is opened. Safe to call again with another id (previous one is stopped). */
+export function startGameMusic(id: string, opts: GameMusicOptions = {}): void {
+  teardown();
+  if (typeof Audio === 'undefined') return;
+  gameId = id;
+  hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+  muted = isGlobalAudioMuted();
+  const gen = generation;
+
+  const onGesture = () => {
+    if (gestured) return;
+    gestured = true;
+    sync();
+  };
+  const onVisibility = () => {
+    hidden = document.visibilityState === 'hidden';
+    if (hidden) saveMusicPosition();
+    sync();
+  };
+  if (typeof document !== 'undefined') {
+    GESTURE_EVENTS.forEach((ev) => {
+      document.addEventListener(ev, onGesture, true);
+      cleanups.push(() => document.removeEventListener(ev, onGesture, true));
+    });
+    document.addEventListener('visibilitychange', onVisibility);
+    cleanups.push(() => document.removeEventListener('visibilitychange', onVisibility));
+  }
+  if (opts.resumeKey) {
+    resumeKey = opts.resumeKey;
+    const timer = setInterval(saveMusicPosition, RESUME_SAVE_MS);
+    cleanups.push(() => clearInterval(timer));
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', saveMusicPosition);
+      cleanups.push(() => window.removeEventListener('pagehide', saveMusicPosition));
+    }
+  }
+  cleanups.push(
+    subscribeGlobalAudioMuted((m) => {
+      muted = m;
+      sync();
+    }),
+  );
+
+  const url = opts.url ?? getGameMusicUrl(id);
+  void checkExists(url).then((ok) => {
+    if (gen !== generation || !ok || gameId !== id) return;
+    const a = new Audio(url);
+    a.loop = true;
+    a.preload = 'auto';
+    a.muted = muted;
+    if (opts.resumeKey) {
+      const pos = loadMusicPosition(opts.resumeKey);
+      if (pos > 0) {
+        const apply = () => {
+          const d = a.duration;
+          try {
+            a.currentTime = Number.isFinite(d) && d > 0 ? pos % d : pos;
+          } catch {
+            // not seekable yet
+          }
+        };
+        apply();
+        a.addEventListener?.('loadedmetadata', apply, { once: true });
+      }
+    }
+    audio = a;
+    setVolume(0);
+    exists = true;
+    sync();
+  });
+}
+
+/** Call when the game is closed. */
+export function stopGameMusic(): void {
+  teardown();
+}
+
+/** Game pause (ArcadeStage). Fades out on pause, fades in on resume. */
+export function setGameMusicPaused(value: boolean): void {
+  if (paused === value) return;
+  paused = value;
+  sync();
+}

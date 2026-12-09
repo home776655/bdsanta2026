@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import type { AppRoute } from '../types';
+import { startHomeMusic, stopGameMusic } from '../utils/gameMusic';
 
 export interface HomeViewProps {
   onNavigate: (route: AppRoute) => void;
@@ -132,6 +133,11 @@ const WAVE_BARS = [16, 28, 42, 62, 46, 84, 58, 96, 68, 86, 48, 66, 36, 24, 16];
 export function HomeView({ onNavigate }: HomeViewProps) {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const baseUrl = import.meta.env.BASE_URL;
+
+  useEffect(() => {
+    startHomeMusic();
+    return () => stopGameMusic();
+  }, []);
 
   const markFailed = (key: string) => {
     setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));

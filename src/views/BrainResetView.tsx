@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startGameMusic, stopGameMusic } from '../utils/gameMusic';
 import type { ReactNode } from 'react';
 import { ChevronRight, Cpu, Orbit, Radio, Sparkles, Terminal } from 'lucide-react';
 import { BugInvadersGame } from '../games/code/BugInvadersGame';
@@ -270,6 +271,12 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
     setActiveGame(gameId);
     onGameChange?.(gameId ?? undefined);
   };
+
+  useEffect(() => {
+    if (!activeGame) return undefined;
+    startGameMusic(activeGame);
+    return () => stopGameMusic();
+  }, [activeGame]);
 
   const handleCoverError = useCallback((gameId: GameId) => {
     setFailedCovers((prev) => (prev[gameId] ? prev : { ...prev, [gameId]: true }));
