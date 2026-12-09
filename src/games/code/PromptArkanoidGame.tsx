@@ -1,19 +1,64 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Music, Volume2, VolumeX } from 'lucide-react';
-import { useFitBox } from './useFitBox';
+import { ChevronRight, Music, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
-import { VirtualJoypad } from '../../components/VirtualJoypad';
-import type { JoypadState } from '../../components/VirtualJoypad';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
-import { isGlobalAudioMuted } from '../../utils/audioSettings';
+import { AdaptiveQualityMonitor } from '../../utils/adaptiveQuality';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
 import { ChiptuneSynth } from '../../utils/chiptune';
+import { mergeBest } from '../dsp/phaseLockLogic';
+import type { BestRecord } from '../dsp/phaseLockLogic';
+import { BrickAudioFx } from './arkanoid/arkanoidAudio';
+import {
+  BRICK_FX_COLOR,
+  SPRITE_PADDING,
+  SpriteCache,
+  drawCore,
+  makeBackground,
+  makeBallSprite,
+  makeBrickSprite,
+  makePaddleSprite,
+} from './arkanoid/arkanoidArt';
+import {
+  LEVEL_COUNT,
+  LEVEL_NAMES,
+  START_LIVES,
+  WORLD_W,
+  ballSpeedForLevel,
+  buildLevel,
+  circleCircleHit,
+  circleRectHit,
+  crackStage,
+  dragPaddle,
+  isTap,
+  livesAfterClear,
+  mergeBestScore,
+  normalizeVelocity,
+  paddleBounce,
+  randomPowerUp,
+  reflect,
+  starsForLevel,
+  stepDockTimer,
+} from './arkanoid/arkanoidLogic';
+import type { BrickKind, Hit, PowerUpKind } from './arkanoid/arkanoidLogic';
 
-type BrickKind = 'Allucinazione' | 'Bias' | 'Over-Hype' | 'Token' | 'Halluc. Core';
-type PowerUpKind = 'RAG' | 'MULTI-AGENT' | 'TEMP 0.1' | 'FINE-TUNE';
-type GamePhase = 'playing' | 'won' | 'lost';
+const BEST_KEY = 'arkanoid:best';
+const BEST_SCORE_KEY = 'arkanoid:bestscore';
+const BALL_R = 6;
+const PADDLE_H = 16;
+const BASE_PADDLE_W = 84;
+const RAG_PADDLE_W = 124;
+const MIN_H = 440;
+const MAX_H = 820;
 
-interface BrickItem {
+const POWER_STYLE: Record<PowerUpKind, { color: string; short: string; toast: string }> = {
+  RAG: { color: '#22D3EE', short: 'RAG', toast: 'RAG · paddle esteso' },
+  'MULTI-AGENT': { color: '#4ADE80', short: 'MULTI', toast: 'MULTI-AGENT · 3 sfere' },
+  'TEMP 0.1': { color: '#F97316', short: 'T 0.1', toast: 'TEMP 0.1 · laser automatico' },
+  'FINE-TUNE': { color: '#FBBF24', short: 'FINE', toast: 'FINE-TUNE · sfera perforante' },
+};
+
+interface Brick {
   id: number;
   kind: BrickKind;
   x: number;
@@ -22,708 +67,204 @@ interface BrickItem {
   h: number;
   hp: number;
   maxHp: number;
-  color: string;
-  hitFlash: number;
+  flash: number;
 }
-
-interface TruthBall {
-  id: number;
+interface Ball {
   x: number;
   y: number;
   vx: number;
   vy: number;
   docked: boolean;
   trail: Array<{ x: number; y: number }>;
-  piercedIds: Map<number, number>;
+  pierced: Map<number, number>;
 }
-
-interface PaddleLaser {
+interface Laser {
   x: number;
   y: number;
-  vy: number;
 }
-
-interface FallingCapsule {
+interface Capsule {
   x: number;
   y: number;
-  vy: number;
   kind: PowerUpKind;
 }
-
-interface BrickParticle {
+interface Spark {
   x: number;
   y: number;
   vx: number;
   vy: number;
   life: number;
-  maxLife: number;
+  max: number;
   size: number;
   color: string;
 }
-
-interface ShardFragment {
+interface Shard {
   x: number;
   y: number;
   vx: number;
   vy: number;
   rot: number;
-  vRot: number;
+  vr: number;
   w: number;
   h: number;
   life: number;
-  maxLife: number;
+  max: number;
   color: string;
-  highlight: string;
 }
 
-class BrickAudioFx {
-  private ctx: AudioContext | null = null;
-  private disposed = false;
+type Phase = 'playing' | 'cleared' | 'lost';
 
-  private ensureCtx(): AudioContext | null {
-    if (this.disposed || isGlobalAudioMuted() || typeof window === 'undefined') {
-      return null;
-    }
-    if (!this.ctx) {
-      const win = window as Window & { webkitAudioContext?: typeof AudioContext };
-      const Ctor = window.AudioContext ?? win.webkitAudioContext;
-      if (!Ctor) return null;
-      try {
-        this.ctx = new Ctor();
-      } catch {
-        return null;
-      }
-    }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
-    return this.ctx.state === 'running' ? this.ctx : null;
-  }
-
-  private tone(
-    freq: number,
-    endFreq: number,
-    dur: number,
-    type: OscillatorType,
-    vol: number,
-    delay = 0,
-  ): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (endFreq !== freq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
-    }
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.015);
-  }
-
-  public playBrickImpact(kind: BrickKind, broken: boolean): void {
-    if (kind === 'Token') {
-      // Translucent Glass chime / shatter
-      this.tone(1480, 1760, 0.08, 'sine', 0.055);
-      if (broken) {
-        this.tone(2217, 2637, 0.09, 'sine', 0.045, 0.03);
-        this.tone(2960, 2400, 0.07, 'triangle', 0.03, 0.06);
-      }
-    } else if (kind === 'Over-Hype') {
-      // Brushed Metal clang
-      this.tone(410, 320, 0.11, 'triangle', 0.06);
-      this.tone(635, 510, 0.09, 'square', 0.024, 0.005);
-      if (broken) {
-        this.tone(890, 520, 0.12, 'triangle', 0.045, 0.035);
-      }
-    } else if (kind === 'Bias') {
-      // Amber Crystal resonant ping
-      this.tone(987, 1174, 0.1, 'sine', 0.055);
-      this.tone(1480, 1480, 0.08, 'triangle', 0.03, 0.02);
-      if (broken) {
-        this.tone(1975, 2349, 0.11, 'sine', 0.045, 0.04);
-      }
-    } else if (kind === 'Allucinazione') {
-      // Ruby Prism crisp snap
-      this.tone(740, 460, 0.085, 'triangle', 0.055);
-      if (broken) {
-        this.tone(1108, 1396, 0.09, 'sine', 0.045, 0.03);
-      }
-    } else {
-      // Halluc. Core: Heavy Armored Core thud / detonation
-      this.tone(155, 68, 0.14, 'sawtooth', 0.065);
-      this.tone(230, 110, 0.11, 'square', 0.035);
-      if (broken) {
-        this.tone(310, 55, 0.25, 'sawtooth', 0.07, 0.03);
-        this.tone(880, 440, 0.18, 'triangle', 0.045, 0.06);
-      }
-    }
-  }
-
-  public playPaddleHit(): void {
-    this.tone(320, 540, 0.065, 'triangle', 0.05);
-  }
-
-  public playWallTick(): void {
-    this.tone(460, 420, 0.04, 'sine', 0.03);
-  }
-
-  public dispose(): void {
-    this.disposed = true;
-    if (this.ctx) {
-      const c = this.ctx;
-      this.ctx = null;
-      void c.close().catch(() => {});
-    }
-  }
+interface Card {
+  kind: 'clear' | 'lost';
+  level: number;
+  campaignWin: boolean;
+  stars: number;
+  timeSec: number;
+  score: number;
+  best: BestRecord | null;
+  newBest: boolean;
+  bestScore: number;
+  newBestScore: boolean;
+  lives: number;
 }
 
-const CANVAS_W = 380;
-const CANVAS_H = 322;
-const DPR = 3;
-const PADDLE_Y = CANVAS_H - 24;
-const BASE_PADDLE_W = 84;
-const PADDLE_H = 13;
-const BALL_R = 6;
-
-const BRICK_COLORS: Record<BrickKind, string> = {
-  Allucinazione: '#F43F5E',
-  Bias: '#F59E0B',
-  'Over-Hype': '#A855F7',
-  Token: '#22D3EE',
-  'Halluc. Core': '#FB7185',
-};
-
-const LEVEL_NAMES: Record<number, string> = {
-  1: 'Lv.1 Context Wall',
-  2: 'Lv.2 Bias Pyramid',
-  3: 'Lv.3 Over-Hype Tunnel',
-  4: 'Lv.4 Token Grid',
-  5: 'Lv.5 Hallucination Core',
-};
-
-const POWERUP_STYLES: Record<
-  PowerUpKind,
-  { color: string; bg: string; text: string; banner: string }
-> = {
-  RAG: {
-    color: '#22D3EE',
-    bg: 'rgba(34, 211, 238, 0.24)',
-    text: '#CFFAFE',
-    banner: 'RAG · SYSTEM PROMPT ampliato!',
-  },
-  'MULTI-AGENT': {
-    color: '#4ADE80',
-    bg: 'rgba(74, 222, 128, 0.24)',
-    text: '#DCFCE7',
-    banner: 'MULTI-AGENT · Sfere TRUTH multiple!',
-  },
-  'TEMP 0.1': {
-    color: '#F97316',
-    bg: 'rgba(249, 115, 22, 0.24)',
-    text: '#FFEDD5',
-    banner: 'TEMP 0.1 · Laser automatici attivi (7s)!',
-  },
-  'FINE-TUNE': {
-    color: '#FBBF24',
-    bg: 'rgba(251, 191, 36, 0.26)',
-    text: '#FEF3C7',
-    banner: 'FINE-TUNE · Sfera dorata perforante (6s)!',
-  },
-};
-
-function buildBricksForLevel(level: number): BrickItem[] {
-  const bricks: BrickItem[] = [];
-  let id = 1;
-
-  const add = (
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    kind: BrickKind,
-    hp: number,
-  ) => {
-    bricks.push({
-      id: id++,
-      kind,
-      x,
-      y,
-      w,
-      h,
-      hp,
-      maxHp: hp,
-      color: BRICK_COLORS[kind],
-      hitFlash: 0,
-    });
-  };
-
-  if (level === 1) {
-    const kinds: BrickKind[] = ['Allucinazione', 'Bias', 'Over-Hype', 'Token'];
-    const cols = 5;
-    const rows = 4;
-    const padX = 16;
-    const gap = 7;
-    const bw = (CANVAS_W - padX * 2 - gap * (cols - 1)) / cols;
-    const bh = 19;
-    for (let r = 0; r < rows; r += 1) {
-      const kind = kinds[r % kinds.length];
-      for (let c = 0; c < cols; c += 1) {
-        add(padX + c * (bw + gap), 30 + r * (bh + 7), bw, bh, kind, 1);
-      }
-    }
-  } else if (level === 2) {
-    const colsMax = 7;
-    const bw = 44;
-    const bh = 18;
-    const gap = 5;
-    const rowCounts = [1, 3, 5, 7, 5];
-    rowCounts.forEach((count, r) => {
-      const totalW = count * bw + (count - 1) * gap;
-      const startX = (CANVAS_W - totalW) / 2;
-      for (let c = 0; c < count; c += 1) {
-        const isEdge = c === 0 || c === count - 1 || r === 0;
-        const kind: BrickKind = isEdge
-          ? 'Bias'
-          : r % 2 === 0
-            ? 'Allucinazione'
-            : 'Over-Hype';
-        add(
-          startX + c * (bw + gap),
-          28 + r * (bh + 6),
-          bw,
-          bh,
-          kind,
-          isEdge && count <= colsMax ? 2 : 1,
-        );
-      }
-    });
-  } else if (level === 3) {
-    const cols = 6;
-    const padX = 16;
-    const gap = 6;
-    const bw = (CANVAS_W - padX * 2 - gap * (cols - 1)) / cols;
-    const bh = 18;
-    for (let r = 0; r < 5; r += 1) {
-      for (let c = 0; c < cols; c += 1) {
-        if (r >= 2 && (c === 1 || c === 4)) continue;
-        const armored =
-          r === 0 || c === 0 || c === cols - 1 || (r === 2 && (c === 2 || c === 3));
-        const kind: BrickKind =
-          r === 0 ? 'Over-Hype' : c === 0 || c === cols - 1 ? 'Bias' : 'Allucinazione';
-        add(
-          padX + c * (bw + gap),
-          28 + r * (bh + 7),
-          bw,
-          bh,
-          kind,
-          armored ? 2 : 1,
-        );
-      }
-    }
-  } else if (level === 4) {
-    const cols = 7;
-    const rows = 6;
-    const padX = 14;
-    const gap = 5;
-    const bw = (CANVAS_W - padX * 2 - gap * (cols - 1)) / cols;
-    const bh = 16;
-    const kinds: BrickKind[] = ['Token', 'Over-Hype', 'Bias', 'Allucinazione'];
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < cols; c += 1) {
-        if ((r + c) % 2 === 1 && r > 0 && r < rows - 1) continue;
-        const kind = kinds[(r + c) % kinds.length];
-        const hp = r <= 1 || (r === 3 && c % 2 === 0) ? 2 : 1;
-        add(padX + c * (bw + gap), 26 + r * (bh + 6), bw, bh, kind, hp);
-      }
-    }
-  } else {
-    const coreW = 86;
-    const coreH = 26;
-    const cx = (CANVAS_W - coreW) / 2;
-    const cy = 78;
-    add(cx, cy, coreW, coreH, 'Halluc. Core', 4);
-
-    const ringSlots: Array<{
-      x: number;
-      y: number;
-      w: number;
-      h: number;
-      kind: BrickKind;
-      hp: number;
-    }> = [
-      { x: 54, y: 34, w: 62, h: 17, kind: 'Bias', hp: 2 },
-      { x: 124, y: 28, w: 62, h: 17, kind: 'Over-Hype', hp: 2 },
-      { x: 194, y: 28, w: 62, h: 17, kind: 'Over-Hype', hp: 2 },
-      { x: 264, y: 34, w: 62, h: 17, kind: 'Bias', hp: 2 },
-      { x: 26, y: 66, w: 54, h: 18, kind: 'Allucinazione', hp: 2 },
-      { x: 90, y: 66, w: 48, h: 18, kind: 'Token', hp: 1 },
-      { x: 242, y: 66, w: 48, h: 18, kind: 'Token', hp: 1 },
-      { x: 300, y: 66, w: 54, h: 18, kind: 'Allucinazione', hp: 2 },
-      { x: 26, y: 94, w: 54, h: 18, kind: 'Allucinazione', hp: 2 },
-      { x: 90, y: 94, w: 48, h: 18, kind: 'Bias', hp: 1 },
-      { x: 242, y: 94, w: 48, h: 18, kind: 'Bias', hp: 1 },
-      { x: 300, y: 94, w: 54, h: 18, kind: 'Allucinazione', hp: 2 },
-      { x: 54, y: 124, w: 62, h: 17, kind: 'Token', hp: 2 },
-      { x: 124, y: 128, w: 62, h: 17, kind: 'Allucinazione', hp: 2 },
-      { x: 194, y: 128, w: 62, h: 17, kind: 'Allucinazione', hp: 2 },
-      { x: 264, y: 124, w: 62, h: 17, kind: 'Token', hp: 2 },
-    ];
-    for (const slot of ringSlots) {
-      add(slot.x, slot.y, slot.w, slot.h, slot.kind, slot.hp);
-    }
-  }
-
-  return bricks;
+function makeBricks(level: number): Brick[] {
+  return buildLevel(level).map((b, i) => ({ id: i + 1, ...b, maxHp: b.hp, flash: 0 }));
 }
 
-function createDockedBall(id: number, paddleX: number): TruthBall {
-  return {
-    id,
-    x: paddleX,
-    y: PADDLE_Y - PADDLE_H / 2 - BALL_R - 2,
-    vx: 138,
-    vy: -205,
-    docked: true,
-    trail: [],
-    piercedIds: new Map<number, number>(),
-  };
-}
-
-function randomPowerUpKind(): PowerUpKind {
-  const kinds: PowerUpKind[] = ['RAG', 'MULTI-AGENT', 'TEMP 0.1', 'FINE-TUNE'];
-  return kinds[Math.floor(Math.random() * kinds.length)];
-}
-
-function spawnBrickDebris(
-  particles: BrickParticle[],
-  shards: ShardFragment[],
-  b: BrickItem,
-  hitX: number,
-  hitY: number,
-  broken: boolean,
-  overrideColor?: string,
-): void {
-  const mainColor = overrideColor ?? b.color;
-  const palette = [mainColor, '#FFFFFF', '#67E8F9', '#FDE68A'];
-  const pCount = broken ? 12 : 5;
-  for (let i = 0; i < pCount; i += 1) {
-    const angle = (Math.PI * 2 * i) / pCount + (Math.random() - 0.5) * 0.5;
-    const spd = 45 + Math.random() * 115;
-    const life = 0.25 + Math.random() * 0.35;
-    particles.push({
-      x: hitX,
-      y: hitY,
-      vx: Math.cos(angle) * spd,
-      vy: Math.sin(angle) * spd,
-      life,
-      maxLife: life,
-      size: 2 + Math.random() * 2.2,
-      color: palette[i % palette.length],
-    });
-  }
-
-  // Physical tumbling material fragments with gravity when brick shatters
-  if (broken) {
-    const fragCount = b.kind === 'Halluc. Core' ? 14 : 8;
-    const cols = b.kind === 'Halluc. Core' ? 4 : 4;
-    const rows = 2;
-    const cellW = b.w / cols;
-    const cellH = b.h / rows;
-    for (let i = 0; i < fragCount; i += 1) {
-      const c = i % cols;
-      const r = Math.floor(i / cols) % rows;
-      const sx = b.x + (c + 0.5) * cellW + (Math.random() - 0.5) * 3;
-      const sy = b.y + (r + 0.5) * cellH + (Math.random() - 0.5) * 2;
-      const life = 0.65 + Math.random() * 0.45;
-      shards.push({
-        x: sx,
-        y: sy,
-        vx: (sx - (b.x + b.w / 2)) * 3.4 + (Math.random() - 0.5) * 65,
-        vy: -35 - Math.random() * 95,
-        rot: Math.random() * Math.PI * 2,
-        vRot: (Math.random() - 0.5) * 14,
-        w: 4.5 + Math.random() * 4.5,
-        h: 3.2 + Math.random() * 3.5,
-        life,
-        maxLife: life,
-        color: mainColor,
-        highlight: b.kind === 'Over-Hype' ? '#E2E8F0' : '#FFFFFF',
-      });
-    }
-  }
-}
-
-/** Draws 3D material-specific bricks: Translucent Glass, Brushed Metal, Amber Crystal, Armored Core */
-function drawMaterialBrick(ctx: CanvasRenderingContext2D, b: BrickItem, time: number): void {
-  const flash = b.hitFlash > 0;
-  ctx.save();
-
-  // Soft 2.5D drop shadow under brick
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-  ctx.beginPath();
-  ctx.roundRect(b.x + 1.5, b.y + 2.2, b.w, b.h, 3.5);
-  ctx.fill();
-
-  if (b.kind === 'Token') {
-    // 1. TRANSLUCENT FROSTED GLASS
-    ctx.shadowColor = flash ? '#FFFFFF' : '#22D3EE';
-    ctx.shadowBlur = flash ? 12 : 6;
-    const glassGrad = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
-    glassGrad.addColorStop(0, flash ? 'rgba(255,255,255,0.9)' : 'rgba(103, 232, 249, 0.36)');
-    glassGrad.addColorStop(0.5, 'rgba(14, 116, 144, 0.28)');
-    glassGrad.addColorStop(1, 'rgba(8, 51, 68, 0.52)');
-    ctx.fillStyle = glassGrad;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 3.5);
-    ctx.fill();
-
-    // Inner glass refraction sheen & caustic edge
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.26)';
-    ctx.beginPath();
-    ctx.moveTo(b.x + 3, b.y + 1.5);
-    ctx.lineTo(b.x + b.w * 0.48, b.y + 1.5);
-    ctx.lineTo(b.x + b.w * 0.24, b.y + b.h - 1.5);
-    ctx.lineTo(b.x + 3, b.y + b.h - 1.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = flash ? '#FFFFFF' : 'rgba(165, 243, 252, 0.85)';
-    ctx.lineWidth = b.hp > 1 ? 1.8 : 1.1;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 3.5);
-    ctx.stroke();
-  } else if (b.kind === 'Over-Hype') {
-    // 2. BRUSHED TITANIUM METAL
-    const metalGrad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-    metalGrad.addColorStop(0, flash ? '#FFFFFF' : '#94A3B8');
-    metalGrad.addColorStop(0.25, '#4C1D95');
-    metalGrad.addColorStop(0.75, '#2E1065');
-    metalGrad.addColorStop(1, '#0F172A');
-    ctx.fillStyle = metalGrad;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 2.5);
-    ctx.fill();
-
-    // Horizontal brushed metal grain streaks
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.lineWidth = 0.7;
-    for (let gy = b.y + 3.5; gy < b.y + b.h - 2.5; gy += 3) {
-      ctx.beginPath();
-      ctx.moveTo(b.x + 3, gy);
-      ctx.lineTo(b.x + b.w - 3, gy);
-      ctx.stroke();
-    }
-
-    // Corner metallic rivets
-    ctx.fillStyle = '#E2E8F0';
-    for (const rx of [b.x + 3.2, b.x + b.w - 3.2]) {
-      for (const ry of [b.y + 3.2, b.y + b.h - 3.2]) {
-        ctx.beginPath();
-        ctx.arc(rx, ry, 0.9, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    ctx.strokeStyle = flash ? '#FFFFFF' : '#C084FC';
-    ctx.lineWidth = b.hp > 1 ? 1.8 : 1.2;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 2.5);
-    ctx.stroke();
-  } else if (b.kind === 'Bias') {
-    // 3. AMBER CRYSTAL PRISM
-    ctx.shadowColor = flash ? '#FFFFFF' : '#F59E0B';
-    ctx.shadowBlur = flash ? 13 : 8;
-    const crysGrad = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
-    crysGrad.addColorStop(0, flash ? '#FFFFFF' : '#FEF3C7');
-    crysGrad.addColorStop(0.38, '#F59E0B');
-    crysGrad.addColorStop(1, '#78350F');
-    ctx.fillStyle = crysGrad;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 3);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Internal crystal diamond facets
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
-    ctx.beginPath();
-    ctx.moveTo(b.x + b.w * 0.5, b.y + 1.5);
-    ctx.lineTo(b.x + b.w - 4, b.y + b.h * 0.5);
-    ctx.lineTo(b.x + b.w * 0.5, b.y + b.h - 1.5);
-    ctx.lineTo(b.x + 4, b.y + b.h * 0.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.strokeStyle = flash ? '#FFFFFF' : '#FDE68A';
-    ctx.lineWidth = b.hp > 1 ? 1.9 : 1.2;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 3);
-    ctx.stroke();
-  } else if (b.kind === 'Allucinazione') {
-    // 4. RUBY ENAMEL / CERAMIC PRISM
-    ctx.shadowColor = flash ? '#FFFFFF' : '#F43F5E';
-    ctx.shadowBlur = flash ? 12 : 6;
-    const rubyGrad = ctx.createLinearGradient(b.x, b.y, b.x, b.y + b.h);
-    rubyGrad.addColorStop(0, flash ? '#FFFFFF' : '#FDA4AF');
-    rubyGrad.addColorStop(0.4, '#E11D48');
-    rubyGrad.addColorStop(1, '#4C0519');
-    ctx.fillStyle = rubyGrad;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 3.5);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Top specular bevel
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-    ctx.fillRect(b.x + 3, b.y + 1.5, b.w - 6, 2.2);
-
-    ctx.strokeStyle = flash ? '#FFFFFF' : '#FB7185';
-    ctx.lineWidth = b.hp > 1 ? 1.8 : 1.1;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 3.5);
-    ctx.stroke();
-  } else {
-    // 5. ARMORED REACTOR CORE (Halluc. Core)
-    const pulse = 0.65 + 0.35 * Math.sin(time * 7);
-    ctx.shadowColor = flash ? '#FFFFFF' : '#F43F5E';
-    ctx.shadowBlur = 14;
-    const armorGrad = ctx.createLinearGradient(b.x, b.y, b.x + b.w, b.y + b.h);
-    armorGrad.addColorStop(0, flash ? '#FFFFFF' : '#475569');
-    armorGrad.addColorStop(0.5, '#1E293B');
-    armorGrad.addColorStop(1, '#090D16');
-    ctx.fillStyle = armorGrad;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 4);
-    ctx.fill();
-    ctx.shadowBlur = 0;
-
-    // Hazard side plates & glowing core window
-    ctx.fillStyle = `rgba(244, 63, 94, ${0.45 + 0.4 * pulse})`;
-    ctx.fillRect(b.x + 12, b.y + 4, b.w - 24, b.h - 8);
-    ctx.strokeStyle = '#F6E29C';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 4);
-    ctx.stroke();
-  }
-
-  // Crisp 3D beveled glass-prism top specular highlight + bottom shade on every brick
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.fillRect(b.x + 2.5, b.y + 1.2, b.w - 5, 2.1);
-  ctx.fillStyle = 'rgba(2, 6, 23, 0.36)';
-  ctx.fillRect(b.x + 2.5, b.y + b.h - 2.6, b.w - 5, 1.8);
-
-  // Damage cracks on damaged multi-HP bricks
-  if (b.hp < b.maxHp) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(b.x + b.w * 0.25, b.y + 2);
-    ctx.lineTo(b.x + b.w * 0.42, b.y + b.h * 0.55);
-    ctx.lineTo(b.x + b.w * 0.33, b.y + b.h - 2);
-    ctx.stroke();
-  }
-
-  ctx.font =
-    b.kind === 'Halluc. Core'
-      ? '800 8.5px JetBrains Mono, monospace'
-      : '800 7px JetBrains Mono, monospace';
-  ctx.fillStyle =
-    flash || b.kind === 'Bias' ? '#0B1220' : '#F8FAFC';
-  ctx.textAlign = 'center';
-  const shortLabel =
-    b.kind === 'Allucinazione' && b.w < 54
-      ? 'Alluc.'
-      : b.kind === 'Over-Hype' && b.w < 54
-        ? 'Hype'
-        : b.kind;
-  ctx.fillText(shortLabel, b.x + b.w / 2, b.y + b.h / 2 + 2.6);
-
-  if (b.hp > 1) {
-    ctx.fillStyle = '#F6E29C';
-    ctx.font = '800 6.5px JetBrains Mono, monospace';
-    ctx.textAlign = 'right';
-    ctx.fillText(`×${b.hp}`, b.x + b.w - 3, b.y + 8);
-  }
-  ctx.restore();
+function dockedBall(x: number, y: number): Ball {
+  return { x, y, vx: 0, vy: 0, docked: true, trail: [], pierced: new Map() };
 }
 
 export function PromptArkanoidGame() {
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const synthRef = useRef<ChiptuneSynth | null>(null);
   const fxRef = useRef<BrickAudioFx | null>(null);
-  const draggingRef = useRef<boolean>(false);
 
-  const [paused, setPaused] = useState<boolean>(false);
-  const pausedRef = useRef<boolean>(false);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
   pausedRef.current = paused;
+  const [musicOn, setMusicOn] = useState(true);
+  const [sfxOn, setSfxOn] = useState(true);
+  const sfxRef = useRef(true);
+  sfxRef.current = sfxOn;
+  const [card, setCard] = useState<Card | null>(null);
+  const cardRef = useRef<Card | null>(null);
+  cardRef.current = card;
 
-  const joypadRef = useRef<JoypadState>({
-    up: false,
-    down: false,
-    left: false,
-    right: false,
-    x: 0,
-    y: 0,
-    actionA: false,
-    actionB: false,
-  });
+  const layout = useRef({ w: 0, h: 0, scale: 1, ox: 0, oy: 0, dpr: 1, H: 640, bg: null as HTMLCanvasElement | null });
+  const sprites = useRef(new SpriteCache());
+  const keys = useRef({ left: false, right: false });
+  const pad = useRef({ a: false, pause: false });
 
-  const prevPadRef = useRef({
-    actionA: false,
-    actionB: false,
-    pausePressed: false,
-  });
-
-  const [musicOn, setMusicOn] = useState<boolean>(true);
-  const [sfxOn, setSfxOn] = useState<boolean>(true);
-  const sfxOnRef = useRef<boolean>(true);
-  sfxOnRef.current = sfxOn;
-
-  const simRef = useRef({
+  const sim = useRef({
     level: 1,
     score: 0,
-    lives: 3,
-    phase: 'playing' as GamePhase,
-    paddleX: CANVAS_W / 2,
-    paddleRecoil: 0,
-    paddleSquash: 0,
-    ragTimer: 0,
-    tempLaserTimer: 0,
-    tempLaserFireCd: 0,
-    manualLaserCd: 0,
-    fineTuneTimer: 0,
-    nextBallId: 2,
-    balls: [createDockedBall(1, CANVAS_W / 2)],
-    lasers: [] as PaddleLaser[],
-    bricks: buildBricksForLevel(1),
-    capsules: [] as FallingCapsule[],
-    particles: [] as BrickParticle[],
-    shards: [] as ShardFragment[],
-    bannerText: LEVEL_NAMES[1],
-    bannerTimer: 2.4,
+    levelStartScore: 0,
+    lives: START_LIVES,
+    livesLost: 0,
+    phase: 'playing' as Phase,
+    paddleX: WORLD_W / 2,
+    paddleW: BASE_PADDLE_W,
+    recoil: 0,
+    rag: 0,
+    laser: 0,
+    laserCd: 0,
+    fine: 0,
+    dock: 0,
+    levelTime: 0,
     time: 0,
+    launchedOnce: false,
+    bricks: makeBricks(1),
+    balls: [dockedBall(WORLD_W / 2, 560)] as Ball[],
+    lasers: [] as Laser[],
+    caps: [] as Capsule[],
+    sparks: [] as Spark[],
+    shards: [] as Shard[],
+    toast: LEVEL_NAMES[0],
+    toastT: 2.2,
+    toastColor: '#F6E29C',
+    pScale: 1,
+    glow: true,
   });
 
-  const [hud, setHud] = useState({
-    level: 1,
-    score: 0,
-    lives: 3,
-    phase: 'playing' as GamePhase,
-    ballCount: 1,
-    ballDocked: true,
-    ragActive: false,
-    tempLaserActive: false,
-    fineTuneActive: false,
-    laserReady: true,
-  });
+  const [hud, setHud] = useState({ level: 1, score: 0, lives: START_LIVES, rag: false, laser: false, fine: false, balls: 1 });
 
+  const paddleY = () => layout.current.H - 42;
+
+  const startLevel = useCallback((level: number) => {
+    const s = sim.current;
+    s.level = level;
+    s.phase = 'playing';
+    s.bricks = makeBricks(level);
+    s.balls = [dockedBall(s.paddleX, paddleY() - PADDLE_H / 2 - BALL_R - 1)];
+    s.lasers = [];
+    s.caps = [];
+    s.sparks = [];
+    s.shards = [];
+    s.rag = 0;
+    s.laser = 0;
+    s.laserCd = 0;
+    s.fine = 0;
+    s.dock = 0;
+    s.levelTime = 0;
+    s.livesLost = 0;
+    s.levelStartScore = s.score;
+    s.toast = LEVEL_NAMES[level - 1];
+    s.toastColor = '#F6E29C';
+    s.toastT = 2.2;
+    setCard(null);
+  }, []);
+
+  const resetAll = useCallback(() => {
+    const s = sim.current;
+    s.score = 0;
+    s.lives = START_LIVES;
+    s.paddleX = WORLD_W / 2;
+    startLevel(1);
+    setPaused(false);
+  }, [startLevel]);
+
+  const retryLevel = useCallback(() => {
+    const s = sim.current;
+    s.score = s.levelStartScore;
+    s.lives = START_LIVES;
+    startLevel(s.level);
+  }, [startLevel]);
+
+  const nextLevel = useCallback(() => {
+    const c = cardRef.current;
+    if (!c) return;
+    if (c.campaignWin) {
+      resetAll();
+    } else {
+      startLevel(sim.current.level + 1);
+    }
+  }, [resetAll, startLevel]);
+
+  const launch = useCallback(() => {
+    const s = sim.current;
+    if (s.phase !== 'playing') return;
+    let did = false;
+    const spd = ballSpeedForLevel(s.level);
+    for (const b of s.balls) {
+      if (b.docked) {
+        b.docked = false;
+        const v = paddleBounce((Math.random() - 0.5) * 0.7, spd);
+        b.vx = v.vx;
+        b.vy = v.vy;
+        did = true;
+      }
+    }
+    if (did) {
+      s.launchedOnce = true;
+      s.dock = 0;
+      s.recoil = 3;
+      if (sfxRef.current) synthRef.current?.playBlip(true);
+    }
+  }, []);
+
+  // Audio
   useEffect(() => {
     const synth = new ChiptuneSynth();
     const fx = new BrickAudioFx();
@@ -736,795 +277,624 @@ export function PromptArkanoidGame() {
       synthRef.current = null;
       fxRef.current = null;
     };
-  }, []);
-
+  }, [startLevel]);
   useEffect(() => {
     synthRef.current?.setLocalMuted(paused || !musicOn);
   }, [paused, musicOn]);
 
-  const toggleMusic = useCallback(() => {
-    setMusicOn((prev) => !prev);
-  }, []);
+  // Keyboard
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.current.left = true;
+      else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.current.right = true;
+      else if (e.key === ' ' || e.key === 'ArrowUp' || e.key === 'Enter') {
+        if (cardRef.current) {
+          if (cardRef.current.kind === 'lost') retryLevel();
+          else nextLevel();
+        } else if (!pausedRef.current) launch();
+        e.preventDefault();
+      } else if (e.key === 'p' || e.key === 'P') setPaused((v) => !v);
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') keys.current.left = false;
+      else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') keys.current.right = false;
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, [launch, nextLevel, retryLevel]);
 
-  const handleTogglePause = useCallback(() => {
-    setPaused((prev) => !prev);
-  }, []);
-
-  const resetGame = useCallback(() => {
-    const s = simRef.current;
-    s.level = 1;
-    s.score = 0;
-    s.lives = 3;
-    s.phase = 'playing';
-    s.paddleX = CANVAS_W / 2;
-    s.paddleRecoil = 0;
-    s.paddleSquash = 0;
-    s.ragTimer = 0;
-    s.tempLaserTimer = 0;
-    s.tempLaserFireCd = 0;
-    s.manualLaserCd = 0;
-    s.fineTuneTimer = 0;
-    s.nextBallId = 2;
-    s.balls = [createDockedBall(1, s.paddleX)];
-    s.lasers = [];
-    s.bricks = buildBricksForLevel(1);
-    s.capsules = [];
-    s.particles = [];
-    s.shards = [];
-    s.bannerText = LEVEL_NAMES[1];
-    s.bannerTimer = 2.4;
-    setPaused(false);
-  }, []);
-
-  const handleLaunch = useCallback(() => {
-    if (pausedRef.current) return;
-    const s = simRef.current;
-    if (s.phase !== 'playing') return;
-    let launched = false;
-    const baseSpd = 215 + (s.level - 1) * 18;
-    for (const ball of s.balls) {
-      if (ball.docked) {
-        ball.docked = false;
-        const dir = Math.random() < 0.5 ? -1 : 1;
-        ball.vx = dir * (baseSpd * 0.56);
-        ball.vy = -baseSpd * 0.86;
-        launched = true;
-      }
-    }
-    if (launched) {
-      s.paddleRecoil = 3.5;
-      s.paddleSquash = 0.14;
-      if (sfxOnRef.current) synthRef.current?.playBlip(true);
-    }
-  }, []);
-
-  const handleLaser = useCallback(() => {
-    if (pausedRef.current) return;
-    const s = simRef.current;
-    if (s.phase !== 'playing') return;
-    if (s.manualLaserCd > 0) return;
-
-    const paddleW = s.ragTimer > 0 ? BASE_PADDLE_W * 1.48 : BASE_PADDLE_W;
-    s.lasers.push(
-      { x: s.paddleX - paddleW / 2 + 6, y: PADDLE_Y - 10, vy: -360 },
-      { x: s.paddleX + paddleW / 2 - 6, y: PADDLE_Y - 10, vy: -360 },
-    );
-    s.manualLaserCd = s.tempLaserTimer > 0 ? 0.25 : 1.35;
-    s.paddleRecoil = 2.5;
-    if (sfxOnRef.current) {
-      synthRef.current?.playShoot();
-    }
-  }, []);
-
-  const handleJoypadChange = useCallback((state: JoypadState) => {
-    joypadRef.current = state;
-  }, []);
-
-  const movePaddleFromPointer = useCallback((clientX: number) => {
-    if (pausedRef.current) return;
+  // Layout: the canvas fills the box, the world is 360 wide and as tall as the box aspect allows.
+  const quality = useRef<AdaptiveQualityMonitor | null>(null);
+  const applyLayout = useCallback(() => {
+    const box = boxRef.current;
     const canvas = canvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const x = ((clientX - rect.left) / rect.width) * CANVAS_W;
-    const s = simRef.current;
-    const pw = s.ragTimer > 0 ? BASE_PADDLE_W * 1.48 : BASE_PADDLE_W;
-    s.paddleX = Math.max(pw / 2 + 6, Math.min(CANVAS_W - pw / 2 - 6, x));
-    for (const ball of s.balls) {
-      if (ball.docked) {
-        ball.x = s.paddleX;
-      }
+    if (!box || !canvas) return;
+    const bw = box.clientWidth;
+    const bh = box.clientHeight;
+    if (bw <= 0 || bh <= 0) return;
+    const profile = quality.current?.getProfile();
+    const dpr = Math.max(1, Math.min(2, window.devicePixelRatio || 1, profile?.dprCap ?? 2));
+    const H = Math.max(MIN_H, Math.min(MAX_H, (WORLD_W * bh) / bw));
+    const cssScale = Math.min(bw / WORLD_W, bh / H);
+    const pw = Math.round(bw * dpr);
+    const ph = Math.round(bh * dpr);
+    const L = layout.current;
+    if (canvas.width !== pw || canvas.height !== ph || L.dpr !== dpr || L.w !== bw || L.h !== bh) {
+      canvas.width = pw;
+      canvas.height = ph;
+      L.bg = makeBackground(pw, ph);
     }
+    L.w = bw;
+    L.h = bh;
+    L.dpr = dpr;
+    L.H = H;
+    L.scale = cssScale * dpr;
+    L.ox = (pw - WORLD_W * L.scale) / 2;
+    L.oy = (ph - H * L.scale) / 2;
+    sprites.current.setScale(L.scale);
+    const s = sim.current;
+    const py = H - 42 - PADDLE_H / 2 - BALL_R - 1;
+    for (const b of s.balls) if (b.docked) b.y = py;
   }, []);
 
   useEffect(() => {
-    let rafId = 0;
-    let lastTs = performance.now();
-    let hudAccum = 0;
+    quality.current = new AdaptiveQualityMonitor();
+    const box = boxRef.current;
+    if (!box) return;
+    applyLayout();
+    const ro = new ResizeObserver(applyLayout);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [applyLayout]);
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.035, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
+  // Pointer: relative drag in the lower part moves the paddle; tap without drag launches.
+  const ptr = useRef<{ id: number; x: number; t: number; moved: number; lower: boolean } | null>(null);
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const r = e.currentTarget.getBoundingClientRect();
+    ptr.current = {
+      id: e.pointerId,
+      x: e.clientX,
+      t: performance.now(),
+      moved: 0,
+      lower: (e.clientY - r.top) / r.height >= 0.4,
+    };
+  };
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = ptr.current;
+    if (!p || p.id !== e.pointerId) return;
+    const dx = e.clientX - p.x;
+    p.x = e.clientX;
+    p.moved += Math.abs(dx);
+    if (!p.lower || pausedRef.current || cardRef.current) return;
+    const s = sim.current;
+    const cssScale = layout.current.scale / layout.current.dpr || 1;
+    s.paddleX = dragPaddle(s.paddleX, (dx / cssScale) * 1.25, s.paddleW);
+  };
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const p = ptr.current;
+    ptr.current = null;
+    if (!p || e.type === 'pointercancel') return;
+    if (isTap(p.moved, performance.now() - p.t) && !pausedRef.current && !cardRef.current) launch();
+  };
 
-      const pad = pollPrimaryGamepad();
-      const prevPad = prevPadRef.current;
-      if (pad.connected) {
-        if (pad.pausePressed && !prevPad.pausePressed) {
-          setPaused((p) => !p);
-        }
-        if (!pausedRef.current) {
-          if (pad.actionA && !prevPad.actionA) {
-            if (simRef.current.phase !== 'playing') {
-              resetGame();
-            } else {
-              handleLaunch();
-            }
-          }
-          if (pad.actionB && !prevPad.actionB) {
-            handleLaser();
+  // Main loop
+  useEffect(() => {
+    let raf = 0;
+    let last = performance.now();
+    let hudAcc = 0;
+    let hudKey = '';
+
+    const spawnDebris = (s: typeof sim.current, b: Brick, hx: number, hy: number, broken: boolean, tint?: string) => {
+      const color = tint ?? BRICK_FX_COLOR[b.kind];
+      const n = Math.round((broken ? 12 : 5) * s.pScale);
+      for (let i = 0; i < n; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 40 + Math.random() * 120;
+        const life = 0.25 + Math.random() * 0.3;
+        s.sparks.push({
+          x: hx, y: hy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life, max: life,
+          size: 1.4 + Math.random() * 1.8, color: i % 3 === 0 ? '#FFFFFF' : color,
+        });
+      }
+      if (broken && s.shards.length < 140) {
+        const cols = b.kind === 'Core' ? 5 : 4;
+        const rows = b.kind === 'Core' ? 5 : 2;
+        const cw = b.w / cols;
+        const ch = b.h / rows;
+        for (let c = 0; c < cols; c += 1) {
+          for (let r = 0; r < rows; r += 1) {
+            if (s.pScale < 0.5 && (c + r) % 2) continue;
+            const sx = b.x + (c + 0.5) * cw;
+            const sy = b.y + (r + 0.5) * ch;
+            const life = 0.7 + Math.random() * 0.5;
+            s.shards.push({
+              x: sx, y: sy,
+              vx: (sx - (b.x + b.w / 2)) * 3 + (Math.random() - 0.5) * 70,
+              vy: -40 - Math.random() * 110,
+              rot: Math.random() * 6.28, vr: (Math.random() - 0.5) * 16,
+              w: cw * (0.6 + Math.random() * 0.5), h: ch * (0.5 + Math.random() * 0.5),
+              life, max: life, color,
+            });
           }
         }
       }
-      prevPadRef.current = {
-        actionA: pad.actionA,
-        actionB: pad.actionB,
-        pausePressed: pad.pausePressed,
-      };
+    };
 
-      const s = simRef.current;
-      const joy = joypadRef.current;
-      const moveX =
-        Math.abs(joy.x) > 0.05 ? joy.x : pad.connected && Math.abs(pad.x) > 0.05 ? pad.x : 0;
-      const paddleW = s.ragTimer > 0 ? BASE_PADDLE_W * 1.48 : BASE_PADDLE_W;
+    const damage = (s: typeof sim.current, b: Brick, dmg: number, hx: number, hy: number, tint?: string) => {
+      b.hp -= dmg;
+      b.flash = 0.12;
+      const broken = b.hp <= 0;
+      s.score += broken ? (b.kind === 'Core' ? 500 : 100) : 40;
+      spawnDebris(s, b, hx, hy, broken, tint);
+      if (sfxRef.current) fxRef.current?.playBrickImpact(b.kind, broken);
+      if (broken && b.kind !== 'Core' && Math.random() < 0.24) {
+        s.caps.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, kind: randomPowerUp(Math.random()) });
+      }
+    };
 
+    const hitBrick = (b: Brick, x: number, y: number, r: number): Hit | null =>
+      b.kind === 'Core'
+        ? circleCircleHit(x, y, r, b.x + b.w / 2, b.y + b.h / 2, b.w / 2 - 1)
+        : circleRectHit(x, y, r, b.x, b.y, b.w, b.h);
+
+    const finishClear = (s: typeof sim.current) => {
+      s.phase = 'cleared';
+      const timeSec = s.levelTime;
+      const stars = starsForLevel(s.level, timeSec, s.livesLost);
+      const bestMap = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {});
+      const { record, newBest } = mergeBest(bestMap[String(s.level)], timeSec, stars);
+      safeSetJson(BEST_KEY, { ...bestMap, [String(s.level)]: record });
+      const sm = safeGetJson<Record<string, number>>(BEST_SCORE_KEY, {});
+      const levelScore = s.score;
+      const ms = mergeBestScore(sm[String(s.level)], levelScore);
+      safeSetJson(BEST_SCORE_KEY, { ...sm, [String(s.level)]: ms.best });
+      s.lives = livesAfterClear(s.lives);
+      if (sfxRef.current) {
+        if (s.level >= LEVEL_COUNT) synthRef.current?.playWin();
+        else synthRef.current?.playLevelUp();
+      }
+      setCard({
+        kind: 'clear', level: s.level, campaignWin: s.level >= LEVEL_COUNT, stars, timeSec,
+        score: levelScore, best: record, newBest, bestScore: ms.best, newBestScore: ms.newBest, lives: s.lives,
+      });
+    };
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.033, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const s = sim.current;
+      const L = layout.current;
+      const q = quality.current;
+      if (q) {
+        const before = q.getProfile().tier;
+        const prof = (q.sampleFrame(dt * 1000), q.getProfile());
+        s.pScale = prof.particleScale;
+        s.glow = prof.enablePostGlow;
+        if (prof.tier !== before) applyLayout();
+      }
+
+      const gp = pollPrimaryGamepad();
+      if (gp.connected) {
+        if (gp.pausePressed && !pad.current.pause) setPaused((v) => !v);
+        if (gp.actionA && !pad.current.a && !pausedRef.current) {
+          const c = cardRef.current;
+          if (c) (c.kind === 'lost' ? retryLevel : nextLevel)();
+          else launch();
+        }
+      }
+      pad.current = { a: gp.actionA, pause: gp.pausePressed };
+
+      const PY = L.H - 42;
       if (!pausedRef.current) {
         s.time += dt;
+        const playing = s.phase === 'playing';
+        if (playing) s.levelTime += dt;
+        s.toastT = Math.max(0, s.toastT - dt);
+        s.rag = Math.max(0, s.rag - dt);
+        s.laser = Math.max(0, s.laser - dt);
+        s.laserCd = Math.max(0, s.laserCd - dt);
+        s.fine = Math.max(0, s.fine - dt);
+        s.recoil *= Math.exp(-16 * dt);
+        const targetW = s.rag > 0 ? RAG_PADDLE_W : BASE_PADDLE_W;
+        s.paddleW += (targetW - s.paddleW) * Math.min(1, dt * 12);
+        if (Math.abs(targetW - s.paddleW) < 0.3) s.paddleW = targetW;
+        s.paddleX = dragPaddle(s.paddleX, 0, s.paddleW);
+        for (const b of s.bricks) b.flash = Math.max(0, b.flash - dt);
 
-        if (s.bannerTimer > 0) s.bannerTimer = Math.max(0, s.bannerTimer - dt);
-        if (s.ragTimer > 0) s.ragTimer = Math.max(0, s.ragTimer - dt);
-        if (s.tempLaserTimer > 0) s.tempLaserTimer = Math.max(0, s.tempLaserTimer - dt);
-        if (s.tempLaserFireCd > 0) s.tempLaserFireCd = Math.max(0, s.tempLaserFireCd - dt);
-        if (s.manualLaserCd > 0) s.manualLaserCd = Math.max(0, s.manualLaserCd - dt);
-        if (s.fineTuneTimer > 0) s.fineTuneTimer = Math.max(0, s.fineTuneTimer - dt);
-
-        // Spring-damped paddle recoil & squash recovery
-        s.paddleRecoil *= Math.exp(-18 * dt);
-        s.paddleSquash *= Math.exp(-18 * dt);
-        if (s.paddleRecoil < 0.05) s.paddleRecoil = 0;
-        if (s.paddleSquash < 0.005) s.paddleSquash = 0;
-
-        for (const b of s.bricks) {
-          if (b.hitFlash > 0) b.hitFlash = Math.max(0, b.hitFlash - dt);
+        for (let i = s.sparks.length - 1; i >= 0; i -= 1) {
+          const p = s.sparks[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            s.sparks.splice(i, 1);
+            continue;
+          }
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vx *= 0.96;
+          p.vy *= 0.96;
+        }
+        for (let i = s.shards.length - 1; i >= 0; i -= 1) {
+          const p = s.shards[i];
+          p.life -= dt;
+          if (p.life <= 0) {
+            s.shards.splice(i, 1);
+            continue;
+          }
+          p.vy += 420 * dt;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.rot += p.vr * dt;
         }
 
-        const nextParticles: BrickParticle[] = [];
-        for (const pt of s.particles) {
-          pt.life -= dt;
-          if (pt.life > 0) {
-            pt.x += pt.vx * dt;
-            pt.y += pt.vy * dt;
-            pt.vx *= 0.96;
-            pt.vy *= 0.96;
-            nextParticles.push(pt);
-          }
-        }
-        s.particles = nextParticles;
+        if (playing) {
+          const kx = (keys.current.right ? 1 : 0) - (keys.current.left ? 1 : 0);
+          const mv = kx || (gp.connected && Math.abs(gp.x) > 0.05 ? gp.x : 0);
+          if (mv) s.paddleX = dragPaddle(s.paddleX, mv * 340 * dt, s.paddleW);
 
-        const nextShards: ShardFragment[] = [];
-        for (const sh of s.shards) {
-          sh.life -= dt;
-          if (sh.life > 0) {
-            sh.vy += 390 * dt;
-            sh.x += sh.vx * dt;
-            sh.y += sh.vy * dt;
-            sh.rot += sh.vRot * dt;
-            nextShards.push(sh);
-          }
-        }
-        s.shards = nextShards;
+          // auto launch
+          const anyDocked = s.balls.some((b) => b.docked);
+          const d = stepDockTimer(s.dock, anyDocked, dt);
+          s.dock = d.timer;
+          if (d.launch) launch();
 
-        if (s.phase === 'playing') {
-          if (Math.abs(moveX) > 0.05) {
-            s.paddleX = Math.max(
-              paddleW / 2 + 6,
-              Math.min(CANVAS_W - paddleW / 2 - 6, s.paddleX + moveX * 290 * dt),
-            );
+          // laser
+          if (s.laser > 0 && s.laserCd <= 0) {
+            s.laserCd = 0.26;
+            s.lasers.push({ x: s.paddleX - s.paddleW / 2 + 7, y: PY - 8 }, { x: s.paddleX + s.paddleW / 2 - 7, y: PY - 8 });
+            if (sfxRef.current) synthRef.current?.playShoot();
           }
-
-          if (s.tempLaserTimer > 0 && s.tempLaserFireCd <= 0) {
-            s.tempLaserFireCd = 0.28;
-            s.lasers.push(
-              { x: s.paddleX - paddleW / 2 + 6, y: PADDLE_Y - 10, vy: -360 },
-              { x: s.paddleX + paddleW / 2 - 6, y: PADDLE_Y - 10, vy: -360 },
-            );
-          }
-
-          const activeLasers: PaddleLaser[] = [];
-          for (const lz of s.lasers) {
-            lz.y += lz.vy * dt;
-            if (lz.y < 6) continue;
-            let hitBrick = false;
-            for (const b of s.bricks) {
-              if (b.hp <= 0) continue;
-              if (lz.x >= b.x && lz.x <= b.x + b.w && lz.y >= b.y && lz.y <= b.y + b.h) {
-                b.hp -= 1;
-                b.hitFlash = 0.1;
-                hitBrick = true;
-                const broken = b.hp <= 0;
-                s.score += broken ? 90 : 35;
-                spawnBrickDebris(s.particles, s.shards, b, lz.x, lz.y, broken);
-                if (sfxOnRef.current) {
-                  fxRef.current?.playBrickImpact(b.kind, broken);
+          for (let i = s.lasers.length - 1; i >= 0; i -= 1) {
+            const lz = s.lasers[i];
+            lz.y -= 460 * dt;
+            let gone = lz.y < 4;
+            if (!gone) {
+              for (const b of s.bricks) {
+                if (b.hp <= 0) continue;
+                const h = hitBrick(b, lz.x, lz.y, 2);
+                if (h) {
+                  damage(s, b, 1, lz.x, lz.y, '#FDBA74');
+                  gone = true;
+                  break;
                 }
-                if (broken && Math.random() < 0.25) {
-                  s.capsules.push({
-                    x: b.x + b.w / 2,
-                    y: b.y + b.h / 2,
-                    vy: 90,
-                    kind: randomPowerUpKind(),
-                  });
-                }
-                break;
               }
             }
-            if (!hitBrick) activeLasers.push(lz);
+            if (gone) s.lasers.splice(i, 1);
           }
-          s.lasers = activeLasers;
-          s.bricks = s.bricks.filter((b) => b.hp > 0);
 
-          // Sub-stepped reliable TRUTH ball physics
-          const fineTune = s.fineTuneTimer > 0;
-          const survivingBalls: TruthBall[] = [];
-
+          // balls
+          const fine = s.fine > 0;
+          const spd = ballSpeedForLevel(s.level);
+          const survivors: Ball[] = [];
           for (const ball of s.balls) {
             if (ball.docked) {
               ball.x = s.paddleX;
-              ball.y = PADDLE_Y - PADDLE_H / 2 - BALL_R - 2;
-              survivingBalls.push(ball);
+              ball.y = PY - PADDLE_H / 2 - BALL_R - 1 - s.recoil * 0.3;
+              survivors.push(ball);
               continue;
             }
-
-            for (const [bid, cd] of ball.piercedIds.entries()) {
-              if (cd - dt <= 0) ball.piercedIds.delete(bid);
-              else ball.piercedIds.set(bid, cd - dt);
+            for (const [id, cd] of ball.pierced) {
+              if (cd - dt <= 0) ball.pierced.delete(id);
+              else ball.pierced.set(id, cd - dt);
             }
-
-            const totalStepDist = Math.hypot(ball.vx * dt, ball.vy * dt);
-            const subSteps = Math.max(1, Math.ceil(totalStepDist / 3.4));
-            const subDt = dt / subSteps;
-
-            for (let step = 0; step < subSteps; step += 1) {
-              ball.x += ball.vx * subDt;
-              ball.y += ball.vy * subDt;
-
-              // Wall bounces
-              if (ball.x - BALL_R < 6) {
-                ball.x = 6 + BALL_R;
+            const steps = Math.max(1, Math.ceil((Math.hypot(ball.vx, ball.vy) * dt) / 3));
+            const sdt = dt / steps;
+            for (let st = 0; st < steps; st += 1) {
+              ball.x += ball.vx * sdt;
+              ball.y += ball.vy * sdt;
+              if (ball.x - BALL_R < 4) {
+                ball.x = 4 + BALL_R;
                 ball.vx = Math.abs(ball.vx);
-                if (sfxOnRef.current) fxRef.current?.playWallTick();
-              } else if (ball.x + BALL_R > CANVAS_W - 6) {
-                ball.x = CANVAS_W - 6 - BALL_R;
+                if (sfxRef.current) fxRef.current?.playWallTick();
+              } else if (ball.x + BALL_R > WORLD_W - 4) {
+                ball.x = WORLD_W - 4 - BALL_R;
                 ball.vx = -Math.abs(ball.vx);
-                if (sfxOnRef.current) fxRef.current?.playWallTick();
+                if (sfxRef.current) fxRef.current?.playWallTick();
               }
-              if (ball.y - BALL_R < 8) {
-                ball.y = 8 + BALL_R;
+              if (ball.y - BALL_R < 6) {
+                ball.y = 6 + BALL_R;
                 ball.vy = Math.abs(ball.vy);
-                if (sfxOnRef.current) fxRef.current?.playWallTick();
+                if (sfxRef.current) fxRef.current?.playWallTick();
               }
-
-              // Paddle collision with proportional bounce & metallic recoil
+              // paddle
               if (
                 ball.vy > 0 &&
-                ball.y + BALL_R >= PADDLE_Y - PADDLE_H / 2 &&
-                ball.y - BALL_R <= PADDLE_Y + PADDLE_H / 2 &&
-                Math.abs(ball.x - s.paddleX) <= paddleW / 2 + BALL_R
+                ball.y + BALL_R >= PY - PADDLE_H / 2 &&
+                ball.y - BALL_R <= PY + PADDLE_H / 2 &&
+                Math.abs(ball.x - s.paddleX) <= s.paddleW / 2 + BALL_R * 0.6
               ) {
-                const hitOffset = Math.max(
-                  -0.96,
-                  Math.min(0.96, (ball.x - s.paddleX) / (paddleW / 2)),
-                );
-                const speed = Math.hypot(ball.vx, ball.vy);
-                const bounceAngle = hitOffset * (Math.PI * 0.36);
-                ball.vx = Math.sin(bounceAngle) * speed;
-                ball.vy = -Math.max(70, Math.abs(Math.cos(bounceAngle) * speed));
-                ball.y = PADDLE_Y - PADDLE_H / 2 - BALL_R - 1;
-                s.paddleRecoil = 4.6;
-                s.paddleSquash = 0.2;
-                if (sfxOnRef.current) fxRef.current?.playPaddleHit();
+                const off = (ball.x - s.paddleX) / (s.paddleW / 2);
+                const v = paddleBounce(off, spd);
+                ball.vx = v.vx;
+                ball.vy = v.vy;
+                ball.y = PY - PADDLE_H / 2 - BALL_R - 0.5;
+                s.recoil = 4;
+                if (sfxRef.current) fxRef.current?.playPaddleHit();
               }
-
-              // Sub-stepped Brick collisions
+              // bricks
               for (const b of s.bricks) {
                 if (b.hp <= 0) continue;
-                if (fineTune && ball.piercedIds.has(b.id)) continue;
-
-                const closestX = Math.max(b.x, Math.min(ball.x, b.x + b.w));
-                const closestY = Math.max(b.y, Math.min(ball.y, b.y + b.h));
-                const dx = ball.x - closestX;
-                const dy = ball.y - closestY;
-
-                if (dx * dx + dy * dy <= BALL_R * BALL_R) {
-                  const dmg = fineTune ? 2 : 1;
-                  b.hp -= dmg;
-                  b.hitFlash = 0.1;
-                  const broken = b.hp <= 0;
-                  s.score += broken ? (b.kind === 'Halluc. Core' ? 400 : 100) : 45;
-
-                  spawnBrickDebris(
-                    s.particles,
-                    s.shards,
-                    b,
-                    closestX,
-                    closestY,
-                    broken,
-                    fineTune ? '#FBBF24' : undefined,
-                  );
-
-                  if (sfxOnRef.current) {
-                    fxRef.current?.playBrickImpact(b.kind, broken);
-                  }
-
-                  if (broken && Math.random() < 0.3) {
-                    s.capsules.push({
-                      x: b.x + b.w / 2,
-                      y: b.y + b.h / 2,
-                      vy: 90,
-                      kind: randomPowerUpKind(),
-                    });
-                  }
-
-                  if (fineTune) {
-                    ball.piercedIds.set(b.id, 0.22);
-                  } else {
-                    if (Math.abs(dx) > Math.abs(dy)) {
-                      ball.vx *= -1;
-                    } else {
-                      ball.vy *= -1;
-                    }
-                    if (Math.abs(ball.vy) < 48) {
-                      ball.vy = ball.vy >= 0 ? 55 : -55;
-                    }
-                    break;
-                  }
+                if (fine && ball.pierced.has(b.id)) continue;
+                const h = hitBrick(b, ball.x, ball.y, BALL_R);
+                if (!h) continue;
+                damage(s, b, fine ? 2 : 1, ball.x, ball.y, fine ? '#FBBF24' : undefined);
+                if (fine) {
+                  ball.pierced.set(b.id, 0.25);
+                } else {
+                  const r = reflect(ball.vx, ball.vy, h.nx, h.ny);
+                  const n = normalizeVelocity(r.vx, r.vy, spd);
+                  ball.vx = n.vx;
+                  ball.vy = n.vy;
+                  ball.x += h.nx * (h.depth + 0.1);
+                  ball.y += h.ny * (h.depth + 0.1);
+                  break;
                 }
               }
               s.bricks = s.bricks.filter((b) => b.hp > 0);
             }
-
             ball.trail.push({ x: ball.x, y: ball.y });
-            if (ball.trail.length > 16) ball.trail.shift();
-
-            if (ball.y - BALL_R <= CANVAS_H + 10) {
-              survivingBalls.push(ball);
-            }
+            if (ball.trail.length > 12) ball.trail.shift();
+            if (ball.y - BALL_R <= L.H + 10) survivors.push(ball);
           }
+          s.balls = survivors;
 
-          s.balls = survivingBalls;
-
-          if (s.balls.length === 0) {
-            s.lives -= 1;
-            if (sfxOnRef.current) synthRef.current?.playFail();
-            if (s.lives <= 0) {
-              s.lives = 0;
-              s.phase = 'lost';
-            } else {
-              s.balls = [createDockedBall(s.nextBallId++, s.paddleX)];
-            }
-          }
-
-          const nextCaps: FallingCapsule[] = [];
-          for (const c of s.capsules) {
-            c.y += c.vy * dt;
-            if (
-              Math.abs(c.y - PADDLE_Y) <= 15 &&
-              Math.abs(c.x - s.paddleX) <= paddleW / 2 + 18
-            ) {
+          // capsules
+          for (let i = s.caps.length - 1; i >= 0; i -= 1) {
+            const c = s.caps[i];
+            c.y += 120 * dt;
+            if (Math.abs(c.y - PY) <= 14 && Math.abs(c.x - s.paddleX) <= s.paddleW / 2 + 20) {
+              s.caps.splice(i, 1);
               s.score += 80;
-              const style = POWERUP_STYLES[c.kind];
-              if (c.kind === 'RAG') {
-                s.ragTimer = 11.0;
-              } else if (c.kind === 'TEMP 0.1') {
-                s.tempLaserTimer = 7.0;
-                s.tempLaserFireCd = 0;
-              } else if (c.kind === 'FINE-TUNE') {
-                s.fineTuneTimer = 6.0;
-              } else if (c.kind === 'MULTI-AGENT') {
-                const refBall = s.balls[0];
-                if (refBall) {
-                  if (refBall.docked) {
-                    refBall.docked = false;
-                    refBall.vx = 0;
-                    refBall.vy = -225;
+              const st = POWER_STYLE[c.kind];
+              s.toast = st.toast;
+              s.toastColor = st.color;
+              s.toastT = 1.4;
+              if (sfxRef.current) synthRef.current?.playPowerup();
+              if (c.kind === 'RAG') s.rag = 12;
+              else if (c.kind === 'TEMP 0.1') s.laser = 7;
+              else if (c.kind === 'FINE-TUNE') s.fine = 6;
+              else {
+                const ref = s.balls.find((b) => !b.docked) ?? s.balls[0];
+                if (ref) {
+                  if (ref.docked) {
+                    ref.docked = false;
+                    const v = paddleBounce(0.1, spd);
+                    ref.vx = v.vx;
+                    ref.vy = v.vy;
                   }
-                  const speed = Math.max(210, Math.hypot(refBall.vx, refBall.vy));
                   while (s.balls.length < 3) {
-                    const spread = s.balls.length === 1 ? -0.45 : 0.45;
-                    const baseAngle = Math.atan2(refBall.vy, refBall.vx) + spread;
-                    s.balls.push({
-                      id: s.nextBallId++,
-                      x: refBall.x,
-                      y: refBall.y,
-                      vx: Math.cos(baseAngle) * speed,
-                      vy:
-                        Math.abs(Math.sin(baseAngle) * speed) < 60
-                          ? -speed * 0.75
-                          : Math.sin(baseAngle) * speed,
-                      docked: false,
-                      trail: [],
-                      piercedIds: new Map<number, number>(),
-                    });
+                    const k = s.balls.length === 1 ? -1 : 1;
+                    const n = normalizeVelocity(ref.vx + k * 90, ref.vy, spd);
+                    s.balls.push({ x: ref.x, y: ref.y, vx: n.vx, vy: n.vy, docked: false, trail: [], pierced: new Map() });
                   }
                 }
               }
-
-              s.bannerText = style.banner;
-              s.bannerTimer = 2.0;
-              s.paddleSquash = 0.16;
-              for (let k = 0; k < 10; k += 1) {
-                const ang = (Math.PI * 2 * k) / 10;
-                s.particles.push({
-                  x: s.paddleX,
-                  y: PADDLE_Y - 6,
-                  vx: Math.cos(ang) * 90,
-                  vy: Math.sin(ang) * 90,
-                  life: 0.35,
-                  maxLife: 0.35,
-                  size: 2.5,
-                  color: style.color,
-                });
-              }
-              if (sfxOnRef.current) synthRef.current?.playPowerup();
-              continue;
-            }
-            if (c.y < CANVAS_H + 16) nextCaps.push(c);
+            } else if (c.y > L.H + 20) s.caps.splice(i, 1);
           }
-          s.capsules = nextCaps;
 
-          if (s.bricks.length === 0 && s.phase === 'playing') {
-            if (s.level < 5) {
-              s.level += 1;
-              s.score += 350;
-              s.balls = [createDockedBall(s.nextBallId++, s.paddleX)];
-              s.lasers = [];
-              s.capsules = [];
-              s.bricks = buildBricksForLevel(s.level);
-              s.bannerText = LEVEL_NAMES[s.level] ?? `Lv.${s.level}`;
-              s.bannerTimer = 2.5;
-              if (sfxOnRef.current) synthRef.current?.playLevelUp();
+          if (s.bricks.length === 0) finishClear(s);
+          else if (s.balls.length === 0) {
+            s.lives -= 1;
+            s.livesLost += 1;
+            if (sfxRef.current) synthRef.current?.playFail();
+            if (s.lives <= 0) {
+              s.lives = 0;
+              s.phase = 'lost';
+              setCard({
+                kind: 'lost', level: s.level, campaignWin: false, stars: 0, timeSec: s.levelTime, score: s.score,
+                best: null, newBest: false, bestScore: 0, newBestScore: false, lives: 0,
+              });
             } else {
-              s.score += 750;
-              s.phase = 'won';
-              if (sfxOnRef.current) synthRef.current?.playWin();
+              s.balls = [dockedBall(s.paddleX, PY - PADDLE_H / 2 - BALL_R - 1)];
+              s.dock = 0;
+              s.rag = 0;
+              s.laser = 0;
+              s.fine = 0;
+              s.toast = `Sfera persa · ${s.lives} ${s.lives === 1 ? 'vita' : 'vite'}`;
+              s.toastColor = '#FCA5A5';
+              s.toastT = 1.3;
             }
           }
         }
       }
 
-      // Render 3D Material Bricks, Shards & Energy Sphere Canvas
+      draw(s, L, PY);
+
+      hudAcc += dt;
+      if (hudAcc >= 0.1) {
+        hudAcc = 0;
+        const key = `${s.level}|${s.score}|${s.lives}|${s.rag > 0}|${s.laser > 0}|${s.fine > 0}|${s.balls.length}`;
+        if (key !== hudKey) {
+          hudKey = key;
+          setHud({ level: s.level, score: s.score, lives: s.lives, rag: s.rag > 0, laser: s.laser > 0, fine: s.fine > 0, balls: s.balls.length });
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+
+    const draw = (s: typeof sim.current, L: typeof layout.current, PY: number) => {
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
-      if (ctx) {
-        ctx.save();
-        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      if (!canvas || !ctx || canvas.width === 0) return;
+      const cache = sprites.current;
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (L.bg) ctx.drawImage(L.bg, 0, 0);
+      else {
+        ctx.fillStyle = '#050A18';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      ctx.setTransform(L.scale, 0, 0, L.scale, L.ox, L.oy);
 
-        const bg = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-        bg.addColorStop(0, '#050914');
-        bg.addColorStop(0.6, '#091122');
-        bg.addColorStop(1, '#0B172B');
-        ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+      // blinking server LEDs for depth
+      for (let i = 0; i < 10; i += 1) {
+        const on = Math.sin(s.time * (1.3 + i * 0.37) + i * 2.1) > 0.3;
+        if (!on) continue;
+        const x = i % 2 ? WORLD_W - 6 - (i % 5) * 3 : 6 + (i % 5) * 3;
+        ctx.fillStyle = i % 3 === 0 ? 'rgba(74,222,128,0.8)' : 'rgba(34,211,238,0.8)';
+        ctx.fillRect(x, 80 + i * 44, 2, 2);
+      }
 
-        ctx.strokeStyle = 'rgba(34, 211, 238, 0.045)';
-        ctx.lineWidth = 1;
-        for (let gx = 20; gx < CANVAS_W; gx += 28) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 6);
-          ctx.lineTo(gx, CANVAS_H - 6);
-          ctx.stroke();
+      // play-field border (glass rail)
+      ctx.strokeStyle = 'rgba(120,200,255,0.16)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(2.5, 4.5, WORLD_W - 5, L.H - 7);
+
+      // bricks
+      for (const b of s.bricks) {
+        if (b.kind === 'Core') {
+          drawCore(ctx, b.x + b.w / 2, b.y + b.h / 2, b.w / 2, s.time, b.hp / b.maxHp, b.flash, s.glow);
+          continue;
         }
-        for (let gy = 20; gy < CANVAS_H; gy += 28) {
-          ctx.beginPath();
-          ctx.moveTo(6, gy);
-          ctx.lineTo(CANVAS_W - 6, gy);
-          ctx.stroke();
-        }
-
-        const borderGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-        if (s.fineTuneTimer > 0) {
-          borderGrad.addColorStop(0, '#FFF5C8');
-          borderGrad.addColorStop(0.5, '#F59E0B');
-          borderGrad.addColorStop(1, '#F5DC93');
-        } else {
-          borderGrad.addColorStop(0, '#FFF5C8');
-          borderGrad.addColorStop(0.35, '#94A3B8');
-          borderGrad.addColorStop(0.7, '#D4AF37');
-          borderGrad.addColorStop(1, '#38BDF8');
-        }
-        ctx.strokeStyle = borderGrad;
-        ctx.lineWidth = 2.2;
-        ctx.strokeRect(3, 3, CANVAS_W - 6, CANVAS_H - 6);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-        ctx.lineWidth = 0.8;
-        ctx.strokeRect(5.5, 5.5, CANVAS_W - 11, CANVAS_H - 11);
-
-        for (const b of s.bricks) {
-          drawMaterialBrick(ctx, b, s.time);
-        }
-
-        // Physical tumbling fragments with gravity
-        for (const sh of s.shards) {
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, sh.life / sh.maxLife);
-          ctx.translate(sh.x, sh.y);
-          ctx.rotate(sh.rot);
-          ctx.fillStyle = sh.color;
-          ctx.beginPath();
-          ctx.moveTo(-sh.w * 0.5, -sh.h * 0.4);
-          ctx.lineTo(sh.w * 0.5, -sh.h * 0.2);
-          ctx.lineTo(sh.w * 0.35, sh.h * 0.5);
-          ctx.lineTo(-sh.w * 0.4, sh.h * 0.4);
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = sh.highlight;
-          ctx.lineWidth = 0.6;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // Falling power-up capsules
-        for (const c of s.capsules) {
-          const st = POWERUP_STYLES[c.kind];
-          ctx.save();
-          ctx.shadowColor = st.color;
-          ctx.shadowBlur = 9;
-          ctx.fillStyle = st.bg;
-          ctx.strokeStyle = st.color;
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.roundRect(c.x - 32, c.y - 8.5, 64, 17, 6);
-          ctx.fill();
-          ctx.stroke();
-          ctx.shadowBlur = 0;
-          ctx.font = '800 7.2px JetBrains Mono, monospace';
-          ctx.fillStyle = st.text;
-          ctx.textAlign = 'center';
-          ctx.fillText(c.kind, c.x, c.y + 3);
-          ctx.restore();
-        }
-
-        // Paddle lasers
-        for (const lz of s.lasers) {
-          ctx.save();
-          ctx.shadowColor = '#FB923C';
-          ctx.shadowBlur = 8;
-          ctx.fillStyle = '#FED7AA';
-          ctx.fillRect(lz.x - 1.6, lz.y - 7, 3.2, 13);
-          ctx.restore();
-        }
-
-        // Sparks
-        for (const pt of s.particles) {
-          ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-          ctx.fillStyle = pt.color;
-          ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
-        }
-        ctx.globalAlpha = 1;
-
-        // Energy Sphere TRUTH + Luminous Cyan/Gold Energy Ball Trail
-        const isGolden = s.fineTuneTimer > 0;
-        for (const ball of s.balls) {
-          if (ball.trail.length > 1) {
-            ctx.save();
-            ctx.lineCap = 'round';
-            for (let idx = 1; idx < ball.trail.length; idx += 1) {
-              const frac = idx / ball.trail.length;
-              const p0 = ball.trail[idx - 1];
-              const p1 = ball.trail[idx];
-              // Outer glowing energy wake
-              ctx.beginPath();
-              ctx.moveTo(p0.x, p0.y);
-              ctx.lineTo(p1.x, p1.y);
-              ctx.strokeStyle = isGolden
-                ? `rgba(245, 220, 147, ${frac * 0.62})`
-                : `rgba(0, 230, 255, ${frac * 0.58})`;
-              ctx.lineWidth = BALL_R * (0.55 + frac * 1.25);
-              ctx.stroke();
-
-              // Inner hot white-gold / cyan plasma filament
-              ctx.beginPath();
-              ctx.moveTo(p0.x, p0.y);
-              ctx.lineTo(p1.x, p1.y);
-              ctx.strokeStyle = isGolden
-                ? `rgba(255, 251, 235, ${frac * 0.85})`
-                : `rgba(224, 249, 255, ${frac * 0.82})`;
-              ctx.lineWidth = Math.max(1, BALL_R * frac * 0.48);
-              ctx.stroke();
-            }
-            ctx.restore();
-          }
-
-          ctx.save();
-          const ballGrad = ctx.createRadialGradient(
-            ball.x - 2,
-            ball.y - 2,
-            0.8,
-            ball.x,
-            ball.y,
-            BALL_R + 1,
-          );
-          if (isGolden) {
-            ballGrad.addColorStop(0, '#FFFFFF');
-            ballGrad.addColorStop(0.4, '#FFF2B8');
-            ballGrad.addColorStop(0.75, '#D4AF37');
-            ballGrad.addColorStop(1, '#785A12');
-          } else {
-            ballGrad.addColorStop(0, '#FFFFFF');
-            ballGrad.addColorStop(0.38, '#A5F3FC');
-            ballGrad.addColorStop(0.75, '#00E6FF');
-            ballGrad.addColorStop(1, '#075985');
-          }
-          ctx.beginPath();
-          ctx.arc(ball.x, ball.y, BALL_R, 0, Math.PI * 2);
-          ctx.fillStyle = ballGrad;
-          ctx.shadowColor = isGolden ? '#F5DC93' : '#00E6FF';
-          ctx.shadowBlur = isGolden ? 16 : 14;
-          ctx.fill();
-          ctx.shadowBlur = 0;
-
-          // Glossy glass-orb specular catchlight
-          ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-          ctx.beginPath();
-          ctx.ellipse(ball.x - 2, ball.y - 2.2, 2.0, 1.1, -0.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-
-          ctx.font = '700 7px JetBrains Mono, monospace';
-          ctx.fillStyle = isGolden ? '#F6E29C' : '#A5F3FC';
-          ctx.textAlign = 'center';
-          ctx.fillText('TRUTH', ball.x, ball.y - 9);
-        }
-
-        // Brushed Chrome & Champagne-Gold Metallic Paddle with Glowing Cyan Core Strip
-        ctx.save();
-        const scaleX = 1 + s.paddleSquash * 0.55;
-        const scaleY = 1 - s.paddleSquash;
-        ctx.translate(s.paddleX, PADDLE_Y + s.paddleRecoil);
-        ctx.scale(scaleX, scaleY);
-
-        const pLeft = -paddleW / 2;
-        const pTop = -PADDLE_H / 2;
-        const pGrad = ctx.createLinearGradient(pLeft, pTop, pLeft, pTop + PADDLE_H);
-        pGrad.addColorStop(0, '#F8FAFC');
-        pGrad.addColorStop(0.24, '#CBD5E1');
-        pGrad.addColorStop(0.52, '#64748B');
-        pGrad.addColorStop(0.82, '#334155');
-        pGrad.addColorStop(1, '#0F172A');
-        ctx.fillStyle = pGrad;
-        ctx.strokeStyle =
-          s.tempLaserTimer > 0 ? '#00E6FF' : s.ragTimer > 0 ? '#67E8F9' : '#F5DC93';
-        ctx.shadowColor = s.tempLaserTimer > 0 ? '#00E6FF' : '#D4AF37';
-        ctx.shadowBlur = 11;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.roundRect(pLeft, pTop, paddleW, PADDLE_H, 5);
-        ctx.fill();
-        ctx.stroke();
-        ctx.shadowBlur = 0;
-
-        // Champagne-gold chamfered metallic end-caps
-        const capW = 11;
-        const capGrad = ctx.createLinearGradient(0, pTop, 0, pTop + PADDLE_H);
-        capGrad.addColorStop(0, '#FFF7D6');
-        capGrad.addColorStop(0.45, '#D4AF37');
-        capGrad.addColorStop(1, '#6E5210');
-        ctx.fillStyle = capGrad;
-        ctx.beginPath();
-        ctx.roundRect(pLeft + 0.6, pTop + 0.6, capW, PADDLE_H - 1.2, [4.5, 1, 1, 4.5]);
-        ctx.roundRect(
-          pLeft + paddleW - capW - 0.6,
-          pTop + 0.6,
-          capW,
-          PADDLE_H - 1.2,
-          [1, 4.5, 4.5, 1],
+        const stage = crackStage(b.hp, b.maxHp);
+        const kind = b.kind;
+        const spr = cache.get(`${kind}|${b.w.toFixed(1)}|${b.h}|${stage}`, () =>
+          makeBrickSprite(kind, b.w, b.h, stage, cache.scale),
         );
-        ctx.fill();
+        ctx.drawImage(spr, b.x - SPRITE_PADDING, b.y - SPRITE_PADDING, b.w + SPRITE_PADDING * 2, b.h + SPRITE_PADDING * 2);
+        if (b.flash > 0) {
+          ctx.fillStyle = `rgba(255,255,255,${Math.min(0.6, b.flash * 5)})`;
+          ctx.beginPath();
+          ctx.roundRect(b.x, b.y, b.w, b.h, 3.5);
+          ctx.fill();
+        }
+      }
 
-        // Top brushed chrome specular highlight strip
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-        ctx.fillRect(pLeft + capW + 2, pTop + 1.2, paddleW - capW * 2 - 4, 1.6);
-
-        // Glowing cyan core energy strip recessed along the paddle
-        const coreColor = s.fineTuneTimer > 0 ? '#F5DC93' : '#00E6FF';
-        ctx.fillStyle = '#06101F';
-        ctx.fillRect(pLeft + capW + 2, pTop + PADDLE_H - 3.6, paddleW - capW * 2 - 4, 2.4);
+      // capsules
+      for (const c of s.caps) {
+        const st = POWER_STYLE[c.kind];
+        const w = 46;
+        const h = 18;
         ctx.save();
-        ctx.shadowColor = coreColor;
-        ctx.shadowBlur = 8;
-        ctx.fillStyle = coreColor;
-        ctx.fillRect(pLeft + capW + 3, pTop + PADDLE_H - 3.1, paddleW - capW * 2 - 6, 1.4);
+        ctx.shadowColor = st.color;
+        ctx.shadowBlur = s.glow ? 10 : 0;
+        const g = ctx.createLinearGradient(0, c.y - h / 2, 0, c.y + h / 2);
+        g.addColorStop(0, '#FFFFFF');
+        g.addColorStop(0.3, st.color);
+        g.addColorStop(1, '#0B1226');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.roundRect(c.x - w / 2, c.y - h / 2, w, h, 9);
+        ctx.fill();
         ctx.restore();
-
-        // Edge laser emitters
-        ctx.fillStyle = s.tempLaserTimer > 0 ? '#00E6FF' : '#FFF5C8';
-        ctx.fillRect(pLeft + 4, pTop - 3, 4, 4);
-        ctx.fillRect(pLeft + paddleW - 8, pTop - 3, 4, 4);
-
-        ctx.font = '800 7.4px JetBrains Mono, monospace';
-        ctx.fillStyle = '#0B1220';
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.roundRect(c.x - w / 2 + 0.5, c.y - h / 2 + 0.5, w - 1, h - 1, 9);
+        ctx.stroke();
+        ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
         ctx.textAlign = 'center';
-        ctx.fillText('SYSTEM PROMPT', 0, 2.3);
-        ctx.restore();
-
-        // Banner overlay
-        if (s.bannerTimer > 0 && s.phase === 'playing' && !pausedRef.current) {
-          ctx.fillStyle = 'rgba(7, 11, 20, 0.88)';
-          ctx.strokeStyle = 'rgba(34, 211, 238, 0.5)';
-          ctx.lineWidth = 1;
-          ctx.fillRect(20, CANVAS_H / 2 + 12, CANVAS_W - 40, 26);
-          ctx.strokeRect(20, CANVAS_H / 2 + 12, CANVAS_W - 40, 26);
-          ctx.font = '700 10px JetBrains Mono, monospace';
-          ctx.fillStyle = '#FDE68A';
-          ctx.textAlign = 'center';
-          ctx.fillText(s.bannerText, CANVAS_W / 2, CANVAS_H / 2 + 29);
-        }
-
-        if (pausedRef.current) {
-          ctx.fillStyle = 'rgba(5, 9, 20, 0.76)';
-          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-          ctx.textAlign = 'center';
-          ctx.font = '800 18px JetBrains Mono, monospace';
-          ctx.fillStyle = '#F6E29C';
-          ctx.fillText('PAUSA', CANVAS_W / 2, CANVAS_H / 2 - 4);
-          ctx.font = '700 10px JetBrains Mono, monospace';
-          ctx.fillStyle = '#00E6FF';
-          ctx.fillText('Premi P o Riprendi per continuare', CANVAS_W / 2, CANVAS_H / 2 + 18);
-        } else if (s.phase === 'won' || s.phase === 'lost') {
-          ctx.fillStyle = 'rgba(5, 9, 20, 0.86)';
-          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-          ctx.textAlign = 'center';
-          ctx.font = '800 17px Inter, sans-serif';
-          ctx.fillStyle = s.phase === 'won' ? '#4ADE80' : '#FCA5A5';
-          ctx.fillText(
-            s.phase === 'won' ? 'GROUND TRUTH VERIFIED ✓' : 'CONTEXT EXHAUSTED',
-            CANVAS_W / 2,
-            CANVAS_H / 2 - 12,
-          );
-          ctx.font = '700 13px JetBrains Mono, monospace';
-          ctx.fillStyle = '#22D3EE';
-          ctx.fillText(`SCORE: ${s.score} · LV ${s.level}/5`, CANVAS_W / 2, CANVAS_H / 2 + 16);
-        }
-
-        ctx.textAlign = 'left';
-        ctx.restore();
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#06101F';
+        ctx.fillText(st.short, c.x, c.y + 0.5);
       }
 
-      hudAccum += dt;
-      if (hudAccum >= 0.08) {
-        hudAccum = 0;
-        setHud({
-          level: s.level,
-          score: s.score,
-          lives: s.lives,
-          phase: s.phase,
-          ballCount: s.balls.length,
-          ballDocked: s.balls.some((b) => b.docked),
-          ragActive: s.ragTimer > 0,
-          tempLaserActive: s.tempLaserTimer > 0,
-          fineTuneActive: s.fineTuneTimer > 0,
-          laserReady: s.manualLaserCd <= 0,
-        });
+      // shards
+      for (const p of s.shards) {
+        const a = Math.min(1, (p.life / p.max) * 1.6);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, Math.max(0.8, p.h * 0.3));
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+
+      // sparks
+      if (s.glow) ctx.globalCompositeOperation = 'lighter';
+      for (const p of s.sparks) {
+        ctx.globalAlpha = Math.max(0, p.life / p.max);
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+      }
+      ctx.globalAlpha = 1;
+
+      // lasers
+      for (const lz of s.lasers) {
+        const g = ctx.createLinearGradient(0, lz.y, 0, lz.y + 16);
+        g.addColorStop(0, 'rgba(255,237,213,1)');
+        g.addColorStop(1, 'rgba(249,115,22,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(lz.x - 1.5, lz.y, 3, 16);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+
+      // paddle
+      const pw = Math.round(s.paddleW / 2) * 2;
+      const label = pw >= 110 ? 'SYSTEM PROMPT' : 'PROMPT';
+      const pspr = cache.get(`pad|${pw}`, () => makePaddleSprite(pw, PADDLE_H, cache.scale, label));
+      const pPad = 9;
+      const yOff = s.recoil * 0.4;
+      ctx.drawImage(pspr, s.paddleX - pw / 2 - pPad, PY - PADDLE_H / 2 - pPad + yOff, pw + pPad * 2, PADDLE_H + pPad * 2);
+      if (s.laser > 0) {
+        ctx.fillStyle = '#F97316';
+        ctx.fillRect(s.paddleX - pw / 2 + 5, PY - PADDLE_H / 2 - 2 + yOff, 4, 3);
+        ctx.fillRect(s.paddleX + pw / 2 - 9, PY - PADDLE_H / 2 - 2 + yOff, 4, 3);
       }
 
-      rafId = window.requestAnimationFrame(tick);
+      // balls
+      const gold = s.fine > 0;
+      const bspr = cache.get(`ball|${gold ? 1 : 0}`, () => makeBallSprite(BALL_R, gold, cache.scale));
+      const bs = BALL_R * 7;
+      for (const b of s.balls) {
+        if (s.glow && b.trail.length > 1) {
+          ctx.globalCompositeOperation = 'lighter';
+          for (let i = 0; i < b.trail.length - 1; i += 1) {
+            const f = i / b.trail.length;
+            const a = b.trail[i];
+            const z = bs * (0.25 + 0.4 * f);
+            ctx.globalAlpha = 0.28 * f;
+            ctx.drawImage(bspr, a.x - z / 2, a.y - z / 2, z, z);
+          }
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = 'source-over';
+        }
+        ctx.drawImage(bspr, b.x - bs / 2, b.y - bs / 2, bs, bs);
+      }
+
+      // toast
+      if (s.toastT > 0) {
+        const a = Math.min(1, s.toastT / 0.4);
+        ctx.globalAlpha = a;
+        ctx.font = '800 12px "JetBrains Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(s.toast).width + 22;
+        const ty = L.H * 0.56;
+        ctx.fillStyle = 'rgba(5,10,24,0.78)';
+        ctx.beginPath();
+        ctx.roundRect(WORLD_W / 2 - tw / 2, ty - 13, tw, 26, 13);
+        ctx.fill();
+        ctx.strokeStyle = s.toastColor;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = s.toastColor;
+        ctx.fillText(s.toast, WORLD_W / 2, ty + 0.5);
+        ctx.globalAlpha = 1;
+      }
+
+      // one-line hint while the first ball waits
+      if (!s.launchedOnce && s.phase === 'playing' && s.balls.some((b) => b.docked)) {
+        ctx.font = '700 10px "JetBrains Mono", ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(203,213,225,0.82)';
+        ctx.fillText('Trascina per muovere · tocca per lanciare', WORLD_W / 2, PY + 28);
+      }
     };
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [handleLaser, handleLaunch, resetGame]);
-
-  const { boxRef, size: fit } = useFitBox(CANVAS_W / CANVAS_H);
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [applyLayout, launch, nextLevel, retryLevel]);
 
   const hudStyle: CSSProperties = {
     display: 'flex',
@@ -1541,122 +911,175 @@ export function PromptArkanoidGame() {
     background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
     border: '1px solid rgba(0, 230, 255, 0.34)',
   };
-
   const hudTop = (
-    <div className="mono" style={hudStyle} title={`Lv.${hud.level}/5 · ${LEVEL_NAMES[hud.level]}`}>
+    <div className="mono" style={hudStyle} title={LEVEL_NAMES[hud.level - 1]}>
       <span style={{ color: '#A5F3FC' }}>LV{hud.level}/5</span>
       <span style={{ color: '#F6E29C' }}>{hud.score}</span>
       <span style={{ color: hud.lives > 1 ? '#4ADE80' : '#F43F5E' }}>{'♥'.repeat(hud.lives) || '0'}</span>
     </div>
   );
 
-  const audioButtons = (
-    <>
-      <div
-        className="mono"
-        style={{ position: 'absolute', top: 6, left: 6, display: 'flex', gap: 4, zIndex: 2, pointerEvents: 'none', fontSize: '0.66rem', fontWeight: 800 }}
-      >
-        {hud.ragActive && <span className="badge badge-cyan mono">RAG</span>}
-        {hud.tempLaserActive && <span className="badge badge-amber mono">TEMP 0.1</span>}
-        {hud.fineTuneActive && <span className="badge badge-amber mono">FINE-TUNE</span>}
-        {hud.ballCount > 1 && <span className="badge badge-success mono">x{hud.ballCount}</span>}
-      </div>
-    <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 6, zIndex: 2 }}>
-      <button
-        type="button"
-        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-        onClick={toggleMusic}
-        aria-pressed={musicOn}
-        aria-label="Attiva o disattiva musica"
-        style={{ minHeight: 36, minWidth: 36, padding: 0, justifyContent: 'center', opacity: 0.88 }}
-      >
-        <Music size={15} />
-      </button>
-      <button
-        type="button"
-        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-        onClick={() => setSfxOn((v) => !v)}
-        aria-pressed={sfxOn}
-        aria-label="Attiva o disattiva SFX"
-        style={{ minHeight: 36, minWidth: 36, padding: 0, justifyContent: 'center', opacity: 0.88 }}
-      >
-        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
-      </button>
-    </div>
-    </>
-  );
+  const iconBtn: CSSProperties = { minHeight: 34, minWidth: 34, padding: 0, justifyContent: 'center', opacity: 0.85 };
+  const tierTimes = card && card.kind === 'clear' ? card.best : null;
 
   return (
     <ArcadeStage
       title="Prompt Arkanoid · Ground Truth"
-      subtitle={LEVEL_NAMES[hud.level]}
-      tutorialHint={
-        hud.ballDocked
-          ? 'Tocca o premi LAUNCH per lanciare TRUTH · Trascina sul campo per guidare il paddle'
-          : 'Trascina il dito sul campo o usa ← → · Premi LASER per colpi ausiliari'
-      }
+      subtitle={LEVEL_NAMES[hud.level - 1]}
+      tutorialHint="Trascina il dito nella metà bassa per muovere il paddle · tocca per lanciare (parte da sola dopo 1,5 s)."
       paused={paused}
-      onTogglePause={handleTogglePause}
-      onRestart={resetGame}
-      preferLandscape
+      onTogglePause={() => setPaused((v) => !v)}
+      onRestart={resetAll}
       hudTop={hudTop}
-      overlayControls={
-        <VirtualJoypad
-          mode="2way"
-          labelA="LAUNCH"
-          toneA="cyan"
-          labelB="LASER"
-          toneB="amber"
-          onChange={handleJoypadChange}
-          onPressA={handleLaunch}
-          onPressB={handleLaser}
-        />
-      }
     >
       <div
         ref={boxRef}
-        style={{
-          position: 'relative',
-          flex: '1 1 0',
-          minHeight: 0,
-          width: '100%',
-          overflow: 'hidden',
-          background: '#050914',
-        }}
+        style={{ position: 'relative', flex: '1 1 0', minHeight: 0, width: '100%', overflow: 'hidden', background: '#050914' }}
       >
-        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         <canvas
           ref={canvasRef}
-          width={CANVAS_W * DPR}
-          height={CANVAS_H * DPR}
-          style={{
-            width: fit.w || undefined,
-            height: fit.h || undefined,
-            display: 'block',
-            borderRadius: 10,
-            touchAction: 'none',
-          }}
-          onPointerDown={(e) => {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            draggingRef.current = true;
-            movePaddleFromPointer(e.clientX);
-            if (simRef.current.balls.some((b) => b.docked)) {
-              handleLaunch();
-            }
-          }}
-          onPointerMove={(e) => {
-            if (!draggingRef.current) return;
-            movePaddleFromPointer(e.clientX);
-          }}
-          onPointerUp={() => {
-            draggingRef.current = false;
-          }}
-          onPointerCancel={() => {
-            draggingRef.current = false;
-          }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
         />
+        <div
+          className="mono"
+          style={{ position: 'absolute', top: 6, left: 6, display: 'flex', gap: 4, pointerEvents: 'none', fontSize: '0.66rem', fontWeight: 800 }}
+        >
+          {hud.rag && <span className="badge badge-cyan mono">RAG</span>}
+          {hud.laser && <span className="badge badge-amber mono">LASER</span>}
+          {hud.fine && <span className="badge badge-amber mono">FINE-TUNE</span>}
+          {hud.balls > 1 && <span className="badge badge-success mono">x{hud.balls}</span>}
         </div>
-        {audioButtons}
+        <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 6 }}>
+          <button
+            type="button"
+            className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setMusicOn((v) => !v)}
+            aria-pressed={musicOn}
+            aria-label="Attiva o disattiva musica"
+            style={iconBtn}
+          >
+            <Music size={15} />
+          </button>
+          <button
+            type="button"
+            className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
+            onClick={() => setSfxOn((v) => !v)}
+            aria-pressed={sfxOn}
+            aria-label="Attiva o disattiva SFX"
+            style={iconBtn}
+          >
+            {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
+          </button>
+        </div>
+
+        {paused && !card && (
+          <div
+            style={{
+              position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center',
+              justifyContent: 'center', gap: 10, background: 'rgba(3, 7, 14, 0.7)', backdropFilter: 'blur(3px)',
+            }}
+          >
+            <span className="mono" style={{ fontSize: '0.8rem', letterSpacing: '0.14em', color: '#F6E29C' }}>
+              IN PAUSA
+            </span>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setPaused(false)}
+              style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}
+            >
+              Riprendi
+            </button>
+          </div>
+        )}
+
+        {card && (
+          <div
+            style={{
+              position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              padding: 10, background: 'rgba(3, 7, 14, 0.66)', backdropFilter: 'blur(3px)',
+            }}
+          >
+            <div className="card-frame-legendary" data-testid="level-card" style={{ width: 'min(100%, 280px)', maxHeight: '100%' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: '#F6E29C' }}>
+                  {card.campaignWin ? 'CAMPAGNA COMPLETATA' : `LIVELLO ${card.level}/${LEVEL_COUNT}`}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {card.kind === 'lost' ? null : card.campaignWin ? <Trophy size={18} /> : <Sparkles size={16} />}
+                  {card.kind === 'lost' ? 'CONTESTO ESAURITO' : LEVEL_NAMES[card.level - 1].replace(/^Lv\.\d /, '')}
+                </h3>
+                <hr className="collector-divider" />
+                {card.kind === 'clear' && (
+                  <div style={{ display: 'flex', gap: 6 }} aria-label={`${card.stars} stelle su 3`}>
+                    {[1, 2, 3].map((n) => (
+                      <Star
+                        key={n}
+                        size={30}
+                        strokeWidth={1.6}
+                        color={n <= card.stars ? '#F6E29C' : '#475569'}
+                        fill={n <= card.stars ? '#D4AF37' : 'transparent'}
+                        style={{ filter: n <= card.stars ? 'drop-shadow(0 0 6px rgba(212,175,55,0.7))' : 'none' }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
+                  <div>
+                    PUNTI {card.score} · TEMPO {card.timeSec.toFixed(1)}s
+                  </div>
+                  {card.kind === 'clear' && (
+                    <>
+                      <div style={{ color: card.newBestScore ? '#6EE7B7' : '#94A3B8' }}>
+                        {card.newBestScore ? 'NUOVO RECORD ' : 'RECORD '}
+                        {card.bestScore} pt
+                      </div>
+                      <div style={{ color: '#94A3B8' }}>
+                        {tierTimes ? `MIGLIOR TEMPO ${tierTimes.time.toFixed(1)}s · ` : ''}
+                        VITE {'♥'.repeat(card.lives)}
+                      </div>
+                    </>
+                  )}
+                </div>
+                <p className="collector-tagline" style={{ fontSize: '0.72rem' }}>
+                  {card.kind === 'lost'
+                    ? 'Troppe allucinazioni. Si riparte dal livello, con 3 vite.'
+                    : card.stars === 3
+                      ? 'Ground truth verificata. Zero allucinazioni.'
+                      : card.stars === 2
+                        ? 'Buono. Qualche bias è sopravvissuto.'
+                        : 'Passato, ma il modello suda ancora.'}
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 2, width: '100%' }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={retryLevel}
+                    style={{ flex: 1, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}
+                  >
+                    <RotateCcw size={15} />
+                    <span>Riprova</span>
+                  </button>
+                  {card.kind === 'clear' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={nextLevel}
+                      style={{ flex: 1.2, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}
+                    >
+                      <span>{card.campaignWin ? 'Da capo' : 'Avanti'}</span>
+                      <ChevronRight size={16} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </ArcadeStage>
   );
