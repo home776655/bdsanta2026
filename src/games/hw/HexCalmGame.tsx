@@ -1,496 +1,112 @@
-import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ArrowRight,
-  CheckCircle2,
-  Lightbulb,
-  Lock,
-  Music,
-  Undo2,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
+import { ChevronRight, Lightbulb, Lock, RotateCcw, Sparkles, Star, Trophy, Undo2 } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { ChiptuneSynth } from '../../utils/chiptune';
 import type { ChiptuneTrack } from '../../utils/chiptune';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
+import {
+  HEX_LEVELS,
+  bitDiff,
+  computeStars,
+  mergeBestMoves,
+  opsForWorld,
+  solveLevel,
+} from './hexcalm/hexCalmLogic';
+import type { BestMoves, BitOp, ShiftDir, WorldId } from './hexcalm/hexCalmLogic';
+import { Led5mm, SevenSegDisplay, TargetPip, ToggleSwitch } from './hexcalm/HexCalmParts';
 
-type WorldId = 1 | 2 | 3;
-type ShiftAnimDir = 'left' | 'right' | 'rol';
+const BEST_KEY = 'hexcalm:best';
 
 interface WorldTheme {
-  id: WorldId;
   name: string;
   track: ChiptuneTrack;
-  trackLabel: string;
   primary: string;
-  primarySoft: string;
+  soft: string;
   border: string;
-  glow: string;
-  ledBgOn: string;
-  badgeText: string;
+  badge: string;
+  led: string;
 }
 
 const WORLDS: Record<WorldId, WorldTheme> = {
-  1: {
-    id: 1,
-    name: 'Mondo 1 · Emerald Precision',
-    track: 'hex-calm',
-    trackLabel: 'HEX-CALM',
-    primary: '#10B981',
-    primarySoft: 'rgba(16, 185, 129, 0.16)',
-    border: 'rgba(212, 175, 55, 0.65)',
-    glow: 'rgba(16, 185, 129, 0.34)',
-    ledBgOn: 'linear-gradient(180deg, rgba(16, 185, 129, 0.22), rgba(11, 18, 32, 0.96))',
-    badgeText: '#6EE7B7',
-  },
-  2: {
-    id: 2,
-    name: 'Mondo 2 · Optical Cyan',
-    track: 'hex-groove',
-    trackLabel: 'HEX-GROOVE',
-    primary: '#00E6FF',
-    primarySoft: 'rgba(0, 230, 255, 0.16)',
-    border: 'rgba(0, 230, 255, 0.62)',
-    glow: 'rgba(0, 230, 255, 0.34)',
-    ledBgOn: 'linear-gradient(180deg, rgba(0, 230, 255, 0.22), rgba(11, 18, 32, 0.96))',
-    badgeText: '#A5F3FC',
-  },
-  3: {
-    id: 3,
-    name: 'Mondo 3 · Champagne Gold',
-    track: 'hex-boss',
-    trackLabel: 'HEX-BOSS',
-    primary: '#D4AF37',
-    primarySoft: 'rgba(212, 175, 55, 0.2)',
-    border: 'rgba(212, 175, 55, 0.78)',
-    glow: 'rgba(212, 175, 55, 0.36)',
-    ledBgOn: 'linear-gradient(180deg, rgba(212, 175, 55, 0.24), rgba(11, 18, 32, 0.96))',
-    badgeText: '#F6E29C',
-  },
+  1: { name: 'Mondo 1', track: 'hex-calm', primary: '#10B981', soft: 'rgba(16,185,129,0.16)', border: 'rgba(212,175,55,0.65)', badge: '#6EE7B7', led: '#22e08a' },
+  2: { name: 'Mondo 2', track: 'hex-groove', primary: '#00E6FF', soft: 'rgba(0,230,255,0.16)', border: 'rgba(0,230,255,0.62)', badge: '#A5F3FC', led: '#1fd8ff' },
+  3: { name: 'Mondo 3', track: 'hex-boss', primary: '#D4AF37', soft: 'rgba(212,175,55,0.2)', border: 'rgba(212,175,55,0.78)', badge: '#F6E29C', led: '#ffb52e' },
 };
-
-interface HexLevel {
-  id: string;
-  lvNum: number;
-  world: WorldId;
-  target: number;
-  initial: number;
-  parMoves: number;
-  lockedBit?: number;
-  label: string;
-  subtitle: string;
-  hint: string;
-}
-
-const HEX_LEVELS: readonly HexLevel[] = [
-  // Mondo 1 — Phosphor Green (hex-calm)
-  {
-    id: 'bd',
-    lvNum: 1,
-    world: 1,
-    target: 0xbd,
-    initial: 0x18,
-    parMoves: 3,
-    label: '0xBD · BDsound!',
-    subtitle: 'Allinea il registro di boot sulla firma esadecimale storica',
-    hint: 'Percorso Par (3): ~NOT -> XOR 0x0F -> XOR 0x55',
-  },
-  {
-    id: 'ca',
-    lvNum: 2,
-    world: 1,
-    target: 0xca,
-    initial: 0x60,
-    parMoves: 3,
-    label: '0xCA · Calm',
-    subtitle: 'Stabilizza la maschera di stato in modalità silenziosa',
-    hint: 'Percorso Par (3): >> 1 -> XOR 0x55 -> ROL',
-  },
-  {
-    id: '42',
-    lvNum: 3,
-    world: 1,
-    target: 0x42,
-    initial: 0x8b,
-    parMoves: 3,
-    label: '0x42 · Answer',
-    subtitle: 'La risposta fondamentale a 8 bit',
-    hint: 'Percorso Par (3): XOR 0x55 -> ROL -> ~NOT',
-  },
-  {
-    id: 'a1',
-    lvNum: 4,
-    world: 1,
-    target: 0xa1,
-    initial: 0x7a,
-    parMoves: 3,
-    label: '0xA1 · AI',
-    subtitle: 'Calibra il registro di inferenza senza forzature',
-    hint: 'Percorso Par (3): XOR 0x55 -> << 1 -> ~NOT',
-  },
-
-  // Mondo 2 — Cyber Cyan (hex-groove) — Sfida Par Mosse ★
-  {
-    id: '5a',
-    lvNum: 5,
-    world: 2,
-    target: 0x5a,
-    initial: 0x77,
-    parMoves: 3,
-    label: '0x5A · Sync',
-    subtitle: 'Sfida Par ★: allinea il byte alternato di clock in 3 mosse',
-    hint: 'Percorso Par (3): XOR 0xF0 -> ROL -> XOR 0x55',
-  },
-  {
-    id: 'f0',
-    lvNum: 6,
-    world: 2,
-    target: 0xf0,
-    initial: 0xd2,
-    parMoves: 3,
-    label: '0xF0 · MaskHi',
-    subtitle: 'Sfida Par ★: isola il nibble superiore del registro',
-    hint: 'Percorso Par (3): ~NOT -> XOR 0x55 -> << 1',
-  },
-  {
-    id: '3c',
-    lvNum: 7,
-    world: 2,
-    target: 0x3c,
-    initial: 0x66,
-    parMoves: 4,
-    label: '0x3C · Window',
-    subtitle: 'Sfida Par ★: centra i 4 bit interni con rotazione e XOR',
-    hint: 'Percorso Par (4): << 1 -> XOR 0x55 -> ROL -> XOR 0x0F',
-  },
-  {
-    id: '99',
-    lvNum: 8,
-    world: 2,
-    target: 0x99,
-    initial: 0x44,
-    parMoves: 4,
-    label: '0x99 · Mirror',
-    subtitle: 'Sfida Par ★: simmetria speculare dei due nibble',
-    hint: 'Percorso Par (4): XOR 0xF0 -> ROL -> XOR 0x0F -> ~NOT',
-  },
-
-  // Mondo 3 — Amber Gold (hex-boss) — 1 Bit Write-Protected!
-  {
-    id: 'de',
-    lvNum: 9,
-    world: 3,
-    target: 0xde,
-    initial: 0x35,
-    parMoves: 4,
-    lockedBit: 7,
-    label: '0xDE · Guarded',
-    subtitle: 'Bit b7 protetto in scrittura: aggiralo con shift/rotate/XOR!',
-    hint: 'Percorso (4): XOR 0x0F -> << 1 -> XOR 0x55 -> ~NOT',
-  },
-  {
-    id: 'ad',
-    lvNum: 10,
-    world: 3,
-    target: 0xad,
-    initial: 0x04,
-    parMoves: 4,
-    lockedBit: 3,
-    label: '0xAD · FuseLock',
-    subtitle: 'Bit b3 write-protected: usa operazioni bitwise per sbloccarlo!',
-    hint: 'Percorso (4): ~NOT -> XOR 0x55 -> ROL -> XOR 0xF0',
-  },
-  {
-    id: 'be',
-    lvNum: 11,
-    world: 3,
-    target: 0xbe,
-    initial: 0x05,
-    parMoves: 4,
-    lockedBit: 0,
-    label: '0xBE · LSB-Lock',
-    subtitle: 'Bit b0 protetto in scrittura: ruota e shifta per azzerarlo!',
-    hint: 'Percorso (4): ~NOT -> XOR 0x55 -> ROL -> << 1',
-  },
-  {
-    id: 'ef',
-    lvNum: 12,
-    world: 3,
-    target: 0xef,
-    initial: 0xbb,
-    parMoves: 4,
-    lockedBit: 4,
-    label: '0xEF · FinalFuse',
-    subtitle: 'Boss Finale! Bit b4 protetto: chiudi la sequenza 0xDEADBEEF!',
-    hint: 'Percorso (4): >> 1 -> XOR 0x55 -> << 1 -> ~NOT',
-  },
-];
-
-interface BitOp {
-  id: string;
-  label: string;
-  detail: string;
-  tone: 'cyan' | 'amber' | 'green';
-  shiftDir?: ShiftAnimDir;
-  apply: (value: number) => number;
-}
-
-const BIT_OPS: readonly BitOp[] = [
-  {
-    id: 'xor-0f',
-    label: 'XOR 0x0F',
-    detail: 'Nibble basso',
-    tone: 'cyan',
-    apply: (v) => (v ^ 0x0f) & 0xff,
-  },
-  {
-    id: 'xor-55',
-    label: 'XOR 0x55',
-    detail: 'Bit alternati',
-    tone: 'cyan',
-    apply: (v) => (v ^ 0x55) & 0xff,
-  },
-  {
-    id: 'xor-f0',
-    label: 'XOR 0xF0',
-    detail: 'Nibble alto',
-    tone: 'cyan',
-    apply: (v) => (v ^ 0xf0) & 0xff,
-  },
-  {
-    id: 'lshift',
-    label: '<< 1',
-    detail: 'Shift sx',
-    tone: 'amber',
-    shiftDir: 'left',
-    apply: (v) => (v << 1) & 0xff,
-  },
-  {
-    id: 'rshift',
-    label: '>> 1',
-    detail: 'Shift dx',
-    tone: 'amber',
-    shiftDir: 'right',
-    apply: (v) => (v >> 1) & 0xff,
-  },
-  {
-    id: 'rol',
-    label: 'ROL',
-    detail: 'Ruota sx 1b',
-    tone: 'green',
-    shiftDir: 'rol',
-    apply: (v) => ((v << 1) | (v >> 7)) & 0xff,
-  },
-  {
-    id: 'not',
-    label: '~NOT',
-    detail: 'Inverti 8b',
-    tone: 'green',
-    apply: (v) => ~v & 0xff,
-  },
-];
-
-const SEGMENT_MAP: Record<string, readonly [number, number, number, number, number, number, number]> = {
-  '0': [1, 1, 1, 1, 1, 1, 0],
-  '1': [0, 1, 1, 0, 0, 0, 0],
-  '2': [1, 1, 0, 1, 1, 0, 1],
-  '3': [1, 1, 1, 1, 0, 0, 1],
-  '4': [0, 1, 1, 0, 0, 1, 1],
-  '5': [1, 0, 1, 1, 0, 1, 1],
-  '6': [1, 0, 1, 1, 1, 1, 1],
-  '7': [1, 1, 1, 0, 0, 0, 0],
-  '8': [1, 1, 1, 1, 1, 1, 1],
-  '9': [1, 1, 1, 1, 0, 1, 1],
-  A: [1, 1, 1, 0, 1, 1, 1],
-  B: [0, 0, 1, 1, 1, 1, 1],
-  C: [1, 0, 0, 1, 1, 1, 0],
-  D: [0, 1, 1, 1, 1, 0, 1],
-  E: [1, 0, 0, 1, 1, 1, 1],
-  F: [1, 0, 0, 0, 1, 1, 1],
-};
-
-function SevenSegmentDigit({
-  char,
-  color,
-  glowColor,
-}: {
-  char: string;
-  color: string;
-  glowColor: string;
-}) {
-  const segs = SEGMENT_MAP[char.toUpperCase()] ?? [0, 0, 0, 0, 0, 0, 0];
-  const offFill = 'rgba(148, 163, 184, 0.08)';
-
-  const segmentPaths = [
-    // a (top)
-    'M 5 3 L 19 3 L 16.5 6 L 7.5 6 Z',
-    // b (top-right)
-    'M 20 4 L 20 16.5 L 17 14.5 L 17 6.5 Z',
-    // c (bottom-right)
-    'M 20 18.5 L 20 31 L 17 28.5 L 17 20.5 Z',
-    // d (bottom)
-    'M 5 32 L 7.5 29 L 16.5 29 L 19 32 Z',
-    // e (bottom-left)
-    'M 4 18.5 L 7 20.5 L 7 28.5 L 4 31 Z',
-    // f (top-left)
-    'M 4 4 L 7 6.5 L 7 14.5 L 4 16.5 Z',
-    // g (middle)
-    'M 5.5 17.5 L 7.8 15.6 L 16.2 15.6 L 18.5 17.5 L 16.2 19.4 L 7.8 19.4 Z',
-  ];
-
-  return (
-    <svg
-      viewBox="0 0 24 35"
-      width={16}
-      height={24}
-      aria-hidden="true"
-      style={{ display: 'block', overflow: 'visible' }}
-    >
-      {segmentPaths.map((d, idx) => {
-        const isLit = segs[idx] === 1;
-        return (
-          <path
-            key={idx}
-            d={d}
-            fill={isLit ? color : offFill}
-            style={
-              isLit
-                ? {
-                    filter: `drop-shadow(0 0 3px ${color}) drop-shadow(0 0 7px ${glowColor})`,
-                  }
-                : undefined
-            }
-          />
-        );
-      })}
-    </svg>
-  );
-}
-
-function SevenSegmentHexDisplay({
-  label,
-  value,
-  color,
-  glowColor,
-}: {
-  label: string;
-  value: number;
-  color: string;
-  glowColor: string;
-}) {
-  const hexDigits = (value & 0xff).toString(16).toUpperCase().padStart(2, '0');
-
-  return (
-    <div
-      style={{
-        position: 'relative',
-        overflow: 'hidden',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 2,
-        padding: '4px 7px',
-        borderRadius: 10,
-        background:
-          'linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 36%), linear-gradient(180deg, #02050B 0%, #070D19 100%)',
-        border: '1.5px solid rgba(167, 139, 250, 0.4)',
-        boxShadow: `inset 0 3px 12px rgba(0, 0, 0, 0.96), inset 0 1px 0 rgba(246, 226, 156, 0.16), 0 0 16px ${glowColor}`,
-      }}
-    >
-      <span
-        className="mono"
-        style={{
-          fontSize: '0.62rem',
-          fontWeight: 800,
-          letterSpacing: '0.1em',
-          color: '#DDD6FE',
-        }}
-      >
-        {label}
-      </span>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 4 }}>
-        <span
-          className="mono"
-          style={{
-            fontSize: '0.78rem',
-            fontWeight: 800,
-            color,
-            opacity: 0.78,
-            textShadow: `0 0 8px ${glowColor}`,
-            marginBottom: 2,
-          }}
-        >
-          0x
-        </span>
-        <SevenSegmentDigit char={hexDigits[0]} color={color} glowColor={glowColor} />
-        <SevenSegmentDigit char={hexDigits[1]} color={color} glowColor={glowColor} />
-      </div>
-    </div>
-  );
-}
-
-function formatHex(value: number): string {
-  return `0x${(value & 0xff).toString(16).toUpperCase().padStart(2, '0')}`;
-}
-
-function formatBin(value: number): string {
-  const bin = (value & 0xff).toString(2).padStart(8, '0');
-  return `${bin.slice(0, 4)} ${bin.slice(4)}`;
-}
-
-function computeStars(moves: number, parMoves: number): number {
-  if (moves <= parMoves) return 3;
-  if (moves <= parMoves + 2) return 2;
-  return 1;
-}
 
 const BIT_INDICES = [7, 6, 5, 4, 3, 2, 1, 0] as const;
+const OP_COLOR: Record<BitOp['tone'], string> = { cyan: '#5eead4', amber: '#FBBF24', green: '#86EFAC' };
 
-const OP_TONE_BORDER: Record<BitOp['tone'], string> = {
-  cyan: 'rgba(34, 211, 238, 0.5)',
-  amber: 'rgba(245, 158, 11, 0.5)',
-  green: 'rgba(34, 197, 94, 0.5)',
-};
+const CSS = `
+.hxk{appearance:none;cursor:pointer;font-weight:800;font-size:0.72rem;color:#dbe7f5;min-height:38px;padding:0 2px;border-radius:7px;
+ background:linear-gradient(180deg,#34415a 0%,#1d2740 55%,#141c2f 100%);border:1px solid #0a0f1b;
+ box-shadow:0 3px 0 #05080f,0 4px 6px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.22),inset 0 0 0 1px rgba(212,175,55,.18);
+ display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;transition:transform 60ms,box-shadow 60ms}
+.hxk:active:not(:disabled){transform:translateY(3px);box-shadow:0 0 0 #05080f,0 1px 2px rgba(0,0,0,.6),inset 0 1px 3px rgba(0,0,0,.5)}
+.hxk:disabled{opacity:.45;cursor:default}
+.hxcol{appearance:none;border:0;background:transparent;padding:0;margin:0;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;min-width:0;min-height:0;height:100%;-webkit-tap-highlight-color:transparent}
+.hxcol:active .hxtg{transform:translateY(1px) scale(.97)}
+@keyframes hxpop{0%{transform:scale(.8);opacity:0}100%{transform:scale(1);opacity:1}}
+`;
 
-const OP_TONE_COLOR: Record<BitOp['tone'], string> = {
-  cyan: '#22D3EE',
-  amber: '#FBBF24',
-  green: '#4ADE80',
-};
+function vibrate(p: number | number[]): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') navigator.vibrate(p);
+  } catch {
+    /* ignore */
+  }
+}
+
+interface EndCard {
+  levelIdx: number;
+  moves: number;
+  stars: number;
+  best: BestMoves;
+  newBest: boolean;
+}
 
 export function HexCalmGame() {
-  const [levelIdx, setLevelIdx] = useState<number>(0);
-  const [hintStage, setHintStage] = useState<number>(0);
+  const [bestMap, setBestMap] = useState<Record<string, BestMoves>>(() => safeGetJson<Record<string, BestMoves>>(BEST_KEY, {}));
+  const [levelIdx, setLevelIdx] = useState<number>(() => {
+    const saved = safeGetJson<Record<string, BestMoves>>(BEST_KEY, {});
+    const first = HEX_LEVELS.findIndex((l) => !saved[l.id]);
+    return first < 0 ? 0 : first;
+  });
   const level = HEX_LEVELS[levelIdx];
   const world = WORLDS[level.world];
+  const ops = useMemo(() => opsForWorld(level.world), [level.world]);
 
-  const [history, setHistory] = useState<number[]>([level.initial]);
-  const [paused, setPaused] = useState<boolean>(false);
-  const [musicOn, setMusicOn] = useState<boolean>(true);
-  const [sfxOn, setSfxOn] = useState<boolean>(true);
-  const [streak, setStreak] = useState<number>(0);
-  const [starsByLevel, setStarsByLevel] = useState<Record<string, number>>({});
-  const [lockNotice, setLockNotice] = useState<string | null>(null);
-  const [shiftAnim, setShiftAnim] = useState<{ dir: ShiftAnimDir; phase: 'start' | 'end' } | null>(
-    null,
-  );
+  const [history, setHistory] = useState<number[]>(() => [HEX_LEVELS[levelIdx].initial]);
+  const [hintStage, setHintStage] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [lockNotice, setLockNotice] = useState(false);
+  const [shiftDir, setShiftDir] = useState<{ dir: ShiftDir; phase: 'start' | 'end' } | null>(null);
+  const [chase, setChase] = useState<number | null>(null);
+  const [card, setCard] = useState<EndCard | null>(null);
+  const [size, setSize] = useState({ w: 0, h: 0 });
 
+  const boardRef = useRef<HTMLDivElement | null>(null);
   const synthRef = useRef<ChiptuneSynth | null>(null);
-  const currentTrackRef = useRef<ChiptuneTrack | null>(null);
-  const shiftTimerRef = useRef<number | null>(null);
-  const shiftRafRef = useRef<number | null>(null);
+  const trackRef = useRef<ChiptuneTrack | null>(null);
+  const timers = useRef<number[]>([]);
+
+  const addTimer = (fn: () => void, ms: number) => {
+    timers.current.push(window.setTimeout(fn, ms));
+  };
+  const clearTimers = () => {
+    timers.current.forEach((t) => window.clearTimeout(t));
+    timers.current = [];
+  };
 
   useEffect(() => {
     const synth = new ChiptuneSynth();
     synthRef.current = synth;
     synth.startMusic(WORLDS[1].track);
-    currentTrackRef.current = WORLDS[1].track;
+    trackRef.current = WORLDS[1].track;
     return () => {
-      if (shiftTimerRef.current !== null) window.clearTimeout(shiftTimerRef.current);
-      if (shiftRafRef.current !== null) window.cancelAnimationFrame(shiftRafRef.current);
+      clearTimers();
       synth.dispose();
       synthRef.current = null;
-      currentTrackRef.current = null;
+      trackRef.current = null;
     };
   }, []);
 
@@ -498,296 +114,204 @@ export function HexCalmGame() {
     const synth = synthRef.current;
     if (!synth) return;
     synth.setLocalMuted(paused);
-    if (!paused && musicOn && currentTrackRef.current !== world.track) {
+    if (!paused && trackRef.current !== world.track) {
       synth.startMusic(world.track);
-      currentTrackRef.current = world.track;
+      trackRef.current = world.track;
     }
-  }, [musicOn, paused, world.track]);
+  }, [paused, world.track]);
 
-  const current = history[history.length - 1] ?? level.initial;
-  const hintSteps = level.hint.replace(/^[^:]*:\s*/, '').split(' -> ');
-  const moves = history.length - 1;
-  const isMatched = current === level.target;
-
-  const solvedCount = Object.keys(starsByLevel).length;
-  const totalStars = useMemo(
-    () => Object.values(starsByLevel).reduce((acc, s) => acc + s, 0),
-    [starsByLevel],
-  );
-
-  const diffCount = useMemo(() => {
-    let diff = (current ^ level.target) & 0xff;
-    let count = 0;
-    while (diff > 0) {
-      count += diff & 1;
-      diff >>= 1;
-    }
-    return count;
-  }, [current, level.target]);
-
-  const worldLevels = useMemo(
-    () => HEX_LEVELS.filter((lv) => lv.world === level.world),
-    [level.world],
-  );
-
-  const triggerShiftAnimation = useCallback((dir: ShiftAnimDir) => {
-    if (shiftTimerRef.current !== null) window.clearTimeout(shiftTimerRef.current);
-    if (shiftRafRef.current !== null) window.cancelAnimationFrame(shiftRafRef.current);
-
-    setShiftAnim({ dir, phase: 'start' });
-    shiftRafRef.current = window.requestAnimationFrame(() => {
-      shiftRafRef.current = window.requestAnimationFrame(() => {
-        setShiftAnim({ dir, phase: 'end' });
-      });
-    });
-
-    shiftTimerRef.current = window.setTimeout(() => {
-      shiftTimerRef.current = null;
-      setShiftAnim(null);
-    }, 260);
+  // Measure the board BOX (never write back to it).
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    const read = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
-  const toggleMusic = () => {
-    const synth = synthRef.current;
-    if (!synth) return;
-    if (musicOn) {
-      synth.stopMusic();
-      currentTrackRef.current = null;
-      setMusicOn(false);
-    } else {
-      synth.startMusic(world.track);
-      currentTrackRef.current = world.track;
-      setMusicOn(true);
-    }
-  };
+  const current = history[history.length - 1] ?? level.initial;
+  const moves = history.length - 1;
+  const isMatched = current === level.target;
+  const diff = bitDiff(current, level.target);
+  const previewStars = computeStars(moves, level.parMoves);
 
-  const selectLevel = (idx: number) => {
-    const next = HEX_LEVELS[idx];
+  const totalStars = useMemo(() => Object.values(bestMap).reduce((a, b) => a + b.stars, 0), [bestMap]);
+  const solvedInWorld = (w: WorldId) => HEX_LEVELS.filter((l) => l.world === w && bestMap[l.id]).length;
+
+  const hintPath = useMemo(() => (hintStage > 0 && !isMatched ? solveLevel(level, current) : null), [hintStage, isMatched, level, current]);
+
+  const startLevel = useCallback((idx: number) => {
+    clearTimers();
     setLevelIdx(idx);
+    setHistory([HEX_LEVELS[idx].initial]);
     setHintStage(0);
-    setHistory([next.initial]);
-    setLockNotice(null);
-    setShiftAnim(null);
-    if (sfxOn && !paused) {
+    setLockNotice(false);
+    setShiftDir(null);
+    setChase(null);
+    setCard(null);
+    setPaused(false);
+  }, []);
+
+  const celebrate = (finalMoves: number) => {
+    const stars = computeStars(finalMoves, level.parMoves);
+    const { record, newBest } = mergeBestMoves(bestMap[level.id], finalMoves, stars);
+    const next = { ...bestMap, [level.id]: record };
+    setBestMap(next);
+    safeSetJson(BEST_KEY, next);
+    vibrate([40, 50, 40, 50, 120]);
+    const synth = synthRef.current;
+    if (level.lvNum % 4 === 0) synth?.playWin();
+    else synth?.playLevelUp();
+    // LED chase: sweep b7..b0 twice
+    let step = 0;
+    setChase(0);
+    const tick = () => {
+      step += 1;
+      if (step >= 16) {
+        setChase(null);
+        return;
+      }
+      setChase(step);
+      addTimer(tick, 60);
+    };
+    addTimer(tick, 60);
+    addTimer(() => setCard({ levelIdx, moves: finalMoves, stars, best: record, newBest }), 1100);
+  };
+
+  const applyValue = (value: number, high: boolean, dir?: ShiftDir) => {
+    if (paused || card || isMatched) return;
+    const masked = value & 0xff;
+    setLockNotice(false);
+    setHistory((h) => [...h, masked]);
+    if (dir) {
+      setShiftDir({ dir, phase: 'start' });
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => setShiftDir({ dir, phase: 'end' })));
+      addTimer(() => setShiftDir(null), 260);
+    }
+    if (masked === level.target) {
+      celebrate(history.length);
+    } else {
+      synthRef.current?.playBlip(high);
+      vibrate(8);
+    }
+  };
+
+  const toggleBit = (bit: number) => {
+    if (paused || card || isMatched) return;
+    if (level.lockedBit === bit) {
+      setLockNotice(true);
       synthRef.current?.playBlip(false);
-    }
-  };
-
-  const selectWorld = (wId: WorldId) => {
-    const firstIdx = HEX_LEVELS.findIndex((lv) => lv.world === wId);
-    if (firstIdx >= 0) {
-      selectLevel(firstIdx);
-    }
-  };
-
-  const applyValue = (nextValue: number, highBlip = false, shiftDir?: ShiftAnimDir) => {
-    if (paused) return;
-    const masked = nextValue & 0xff;
-    const wasMatched = current === level.target;
-    const nowMatched = masked === level.target;
-    const nextMoves = history.length;
-
-    setLockNotice(null);
-    setHistory((prev) => [...prev, masked]);
-    if (shiftDir) {
-      triggerShiftAnimation(shiftDir);
-    }
-
-    if (!wasMatched && nowMatched) {
-      const earnedStars = computeStars(nextMoves, level.parMoves);
-      const isNewSolve = starsByLevel[level.id] === undefined;
-      setStarsByLevel((prev) => ({
-        ...prev,
-        [level.id]: Math.max(prev[level.id] ?? 0, earnedStars),
-      }));
-      if (isNewSolve) {
-        setStreak((prev) => prev + 1);
-      }
-      if (sfxOn) {
-        if (level.lvNum === HEX_LEVELS.length || level.lvNum % 4 === 0) {
-          synthRef.current?.playWin();
-        } else {
-          synthRef.current?.playLevelUp();
-        }
-      }
-    } else if (sfxOn) {
-      synthRef.current?.playBlip(highBlip);
-    }
-  };
-
-  const handleToggleBit = (bitIndex: number) => {
-    if (paused) return;
-    if (level.lockedBit === bitIndex) {
-      setLockNotice(`Bit b${bitIndex} WRITE-PROTECTED! Usa XOR / shift / ROL`);
-      if (sfxOn) {
-        synthRef.current?.playBlip(false);
-      }
+      vibrate([20, 30, 20]);
+      addTimer(() => setLockNotice(false), 1800);
       return;
     }
-    const nextVal = current ^ (1 << bitIndex);
-    const bitTurnedOn = ((nextVal >> bitIndex) & 1) === 1;
-    applyValue(nextVal, bitTurnedOn);
+    const nv = current ^ (1 << bit);
+    applyValue(nv, ((nv >> bit) & 1) === 1);
   };
 
-  const handleUndo = () => {
-    if (paused || history.length <= 1) return;
-    setHistory((prev) => prev.slice(0, prev.length - 1));
-    setLockNotice(null);
-    if (sfxOn) {
-      synthRef.current?.playBlip(false);
-    }
+  const undo = () => {
+    if (paused || card || isMatched || history.length <= 1) return;
+    setHistory((h) => h.slice(0, -1));
+    setLockNotice(false);
+    synthRef.current?.playBlip(false);
   };
 
-  const handleReset = useCallback(() => {
-    setPaused(false);
-    setHistory([level.initial]);
-    setLockNotice(null);
-    setShiftAnim(null);
-    if (sfxOn) {
-      synthRef.current?.playBlip(false);
-    }
-  }, [level.initial, sfxOn]);
+  const restart = useCallback(() => startLevel(levelIdx), [startLevel, levelIdx]);
+  const nextLevel = () => startLevel((levelIdx + 1) % HEX_LEVELS.length);
 
-  const handleNextLevel = () => {
-    const nextIdx = (levelIdx + 1) % HEX_LEVELS.length;
-    selectLevel(nextIdx);
-  };
-
-  const currentEarnedStars = isMatched ? computeStars(moves, level.parMoves) : 0;
+  // layout of the bit columns from the measured board box
+  const innerW = Math.max(0, size.w - 16);
+  const innerH = Math.max(0, size.h - 34);
+  const colW = innerW / 8;
+  const pipD = Math.max(7, Math.min(11, colW * 0.24));
+  const ledD = Math.max(16, Math.min(colW * 0.62, innerH * 0.18, 34));
+  const togH = Math.max(34, Math.min(innerH * 0.4, colW * 1.5, 92));
+  const togW = Math.max(24, Math.min(colW * 0.86, togH * 0.8));
 
   const hudTop = (
     <div
       className="mono"
+      title={`${totalStars}/${HEX_LEVELS.length * 3} stelle`}
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        height: 40,
-        padding: '0 8px',
-        borderRadius: 12,
-        whiteSpace: 'nowrap',
-        overflow: 'hidden',
-        fontSize: '0.72rem',
-        fontWeight: 800,
-        color: '#E2E8F0',
-        background: 'linear-gradient(180deg, rgba(30, 27, 54, 0.9) 0%, rgba(11, 17, 30, 0.95) 100%)',
-        border: `1px solid ${world.border}`,
+        display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 8px', borderRadius: 12,
+        whiteSpace: 'nowrap', overflow: 'hidden', fontSize: '0.72rem', fontWeight: 800, color: '#E2E8F0',
+        background: 'linear-gradient(180deg, rgba(30,27,54,0.9), rgba(11,17,30,0.95))', border: `1px solid ${world.border}`,
       }}
-      title={`${totalStars}/${HEX_LEVELS.length * 3} stelle · LV ${level.lvNum}/${HEX_LEVELS.length} · ${solvedCount}/12 risolti · ${moves} mosse (PAR ${level.parMoves})`}
     >
       <span style={{ color: '#FCD34D' }}>★{totalStars}</span>
-      <span style={{ color: '#6EE7B7' }}>L{level.lvNum}</span>
-      <span style={{ color: isMatched ? '#6EE7B7' : '#A5F3FC' }}>
+      <span style={{ color: world.badge }}>L{level.lvNum}</span>
+      <span style={{ color: isMatched ? '#6EE7B7' : moves > level.parMoves ? '#FCA5A5' : '#A5F3FC' }}>
         {moves}/{level.parMoves}
       </span>
     </div>
   );
 
-  const iconBtn = (): CSSProperties => ({
-    minHeight: 28,
-    minWidth: 32,
-    padding: 0,
-    justifyContent: 'center',
-    flexShrink: 0,
-  });
+  const keyCount = ops.length + 2;
+  const keyCols = keyCount <= 5 ? keyCount : keyCount <= 8 ? 4 : 5;
+  const hintText =
+    hintStage === 0 || !hintPath
+      ? null
+      : hintStage === 1
+        ? `Prova: ${hintPath[0]?.label}`
+        : hintPath.map((s) => s.label).join(' → ');
+
+  const slide = (bit: number): number => {
+    if (!shiftDir || shiftDir.phase !== 'start') return 0;
+    if (shiftDir.dir === 'right') return -colW * 0.5;
+    if (shiftDir.dir === 'rol' && bit === 0) return -colW * 1.5;
+    return colW * 0.5;
+  };
 
   return (
     <ArcadeStage
       title="HexCalm 8-Bit"
-      subtitle={`Workbench Hardware · ${level.label} — ${level.subtitle}`}
-      tutorialHint={`Aziona gli interruttori a levetta sotto gli 8 LED o usa gli operatori bitwise (XOR, << 1, >> 1, ROL, ~NOT) per allineare CURRENT a TARGET.`}
+      subtitle={`${level.label} — ${level.subtitle}`}
+      tutorialHint="Porta CURRENT uguale a TARGET con meno mosse possibile: tocca una colonna per girare il suo interruttore, oppure usa i tasti XOR, NOT, shift e ROL. 3 stelle se arrivi al par."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
-      onRestart={handleReset}
+      onRestart={restart}
       hudTop={hudTop}
     >
+      <style>{CSS}</style>
       <div
         style={{
-          position: 'relative',
-          width: '100%',
-          flex: '1 1 0',
-          minHeight: 0,
-          overflow: 'hidden',
-          borderRadius: 12,
-          padding: 6,
-          boxSizing: 'border-box',
-          border: `1.5px solid ${isMatched ? '#10B981' : 'rgba(167, 139, 250, 0.52)'}`,
-          background:
-            'radial-gradient(circle at 18% 0%, rgba(167, 139, 250, 0.16) 0%, transparent 48%), linear-gradient(155deg, #2B2D47 0%, #1B2438 46%, #0C1220 100%)',
-          boxShadow: isMatched
-            ? '0 0 24px rgba(16, 185, 129, 0.36), inset 0 0 0 2px rgba(212, 175, 55, 0.28)'
-            : 'inset 0 0 0 2px rgba(212, 175, 55, 0.22)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 5,
+          position: 'relative', width: '100%', flex: '1 1 0', minHeight: 0, overflow: 'hidden', borderRadius: 12,
+          padding: 6, boxSizing: 'border-box', display: 'flex', flexDirection: 'column', gap: 5,
+          border: `1.5px solid ${isMatched ? '#3dff94' : 'rgba(212,175,55,0.5)'}`,
+          background: 'radial-gradient(circle at 20% 0%, rgba(56,80,140,0.3), transparent 50%), linear-gradient(160deg, #1b2540 0%, #0f1627 55%, #080d18 100%)',
+          boxShadow: isMatched ? '0 0 22px rgba(61,255,148,0.4)' : 'inset 0 0 0 1px rgba(255,255,255,0.04)',
         }}
       >
-        {/* World tabs + audio toggles */}
-        <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-          {([1, 2, 3] as const).map((wId) => {
-            const wt = WORLDS[wId];
-            const active = level.world === wId;
-            const worldSolved = HEX_LEVELS.filter(
-              (lv) => lv.world === wId && starsByLevel[lv.id] !== undefined,
-            ).length;
+        {/* world tabs */}
+        <div style={{ display: 'flex', gap: 5 }}>
+          {([1, 2, 3] as const).map((w) => {
+            const wt = WORLDS[w];
+            const active = level.world === w;
             return (
               <button
-                key={wId}
+                key={w}
                 type="button"
-                onClick={() => selectWorld(wId)}
                 className="mono"
+                onClick={() => startLevel(HEX_LEVELS.findIndex((l) => l.world === w))}
                 style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: 28,
-                  padding: '0 4px',
-                  borderRadius: 8,
-                  fontSize: '0.68rem',
-                  fontWeight: 800,
-                  whiteSpace: 'nowrap',
-                  cursor: 'pointer',
-                  border: `1.5px solid ${active ? wt.border : 'rgba(148, 163, 184, 0.24)'}`,
-                  background: active ? wt.primarySoft : 'rgba(15, 23, 34, 0.84)',
-                  color: active ? wt.badgeText : '#94A3B8',
-                  boxShadow: active ? `0 0 12px ${wt.glow}` : 'none',
+                  flex: 1, minWidth: 0, height: 26, padding: '0 4px', borderRadius: 8, fontSize: '0.68rem', fontWeight: 800,
+                  whiteSpace: 'nowrap', cursor: 'pointer',
+                  border: `1.5px solid ${active ? wt.border : 'rgba(148,163,184,0.24)'}`,
+                  background: active ? wt.soft : 'rgba(15,23,34,0.84)', color: active ? wt.badge : '#94A3B8',
                 }}
               >
-                W{wId} · {worldSolved}/4
+                W{w} · {solvedInWorld(w)}/4
               </button>
             );
           })}
-          <button
-            type="button"
-            className={`btn mono ${musicOn ? 'btn-primary' : 'btn-ghost'}`}
-            onClick={toggleMusic}
-            aria-pressed={musicOn}
-            aria-label={musicOn ? `Musica ${world.trackLabel} attiva` : 'Musica spenta'}
-            title={musicOn ? world.trackLabel : 'MUSIC OFF'}
-            style={iconBtn()}
-          >
-            <Music size={14} />
-          </button>
-          <button
-            type="button"
-            className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-            onClick={() => setSfxOn((prev) => !prev)}
-            aria-pressed={sfxOn}
-            aria-label="Attiva o disattiva SFX 8-bit"
-            style={iconBtn()}
-          >
-            {sfxOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
-          </button>
         </div>
-
-        {/* 4 level chips of the current world */}
-        <div
-          role="tablist"
-          aria-label="Livelli registro esadecimale"
-          style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 5 }}
-        >
-          {worldLevels.map((lv) => {
-            const idx = HEX_LEVELS.findIndex((item) => item.id === lv.id);
-            const stars = starsByLevel[lv.id] ?? 0;
+        {/* level chips */}
+        <div role="tablist" aria-label="Livelli" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0,1fr))', gap: 5 }}>
+          {HEX_LEVELS.filter((l) => l.world === level.world).map((lv) => {
+            const idx = HEX_LEVELS.indexOf(lv);
+            const st = bestMap[lv.id]?.stars ?? 0;
             const active = idx === levelIdx;
             return (
               <button
@@ -795,547 +319,201 @@ export function HexCalmGame() {
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => selectLevel(idx)}
                 className="mono"
+                onClick={() => startLevel(idx)}
                 style={{
-                  height: 28,
-                  padding: '0 2px',
-                  borderRadius: 8,
-                  fontSize: '0.66rem',
-                  fontWeight: 800,
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  cursor: 'pointer',
-                  border: `1.5px solid ${
-                    active
-                      ? world.primary
-                      : stars > 0
-                        ? 'rgba(34, 197, 94, 0.5)'
-                        : 'rgba(148, 163, 184, 0.24)'
-                  }`,
-                  background: active ? world.primarySoft : 'rgba(10, 16, 25, 0.9)',
-                  color: active ? '#F8FAFC' : stars > 0 ? '#86EFAC' : '#94A3B8',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 3,
+                  height: 26, padding: '0 2px', borderRadius: 8, fontSize: '0.68rem', fontWeight: 800, whiteSpace: 'nowrap',
+                  overflow: 'hidden', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3,
+                  border: `1.5px solid ${active ? world.primary : st ? 'rgba(212,175,55,0.55)' : 'rgba(148,163,184,0.24)'}`,
+                  background: active ? world.soft : 'rgba(10,16,25,0.9)', color: active ? '#F8FAFC' : st ? '#F6E29C' : '#94A3B8',
                 }}
               >
-                <span>{formatHex(lv.target)}</span>
-                <span style={{ fontSize: '0.56rem', color: stars > 0 ? '#FBBF24' : '#64748B' }}>
-                  {stars > 0 ? '★'.repeat(stars) : ''}
-                </span>
+                {(lv.target & 0xff).toString(16).toUpperCase().padStart(2, '0')}
+                {st > 0 && <span style={{ fontSize: '0.62rem', color: '#FBBF24' }}>{'★'.repeat(st)}</span>}
               </button>
             );
           })}
         </div>
 
-        {/* 7-segment displays + binary telemetry */}
+        {/* displays + HUD */}
         <div
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'auto auto minmax(0, 1fr)',
-            gap: 6,
-            alignItems: 'center',
-            padding: '5px 6px',
-            borderRadius: 10,
-            background: 'linear-gradient(180deg, #0D1420 0%, #060A11 100%)',
-            border: `1.5px solid ${world.border}`,
-            boxShadow: `inset 0 2px 10px rgba(0, 0, 0, 0.85), 0 0 10px ${world.glow}`,
+            display: 'grid', gridTemplateColumns: 'auto auto minmax(0,1fr)', gap: 8, alignItems: 'center', padding: '5px 8px',
+            borderRadius: 10, background: 'linear-gradient(180deg, #0c1220, #060910)', border: '1px solid rgba(212,175,55,0.4)',
+            boxShadow: 'inset 0 2px 8px rgba(0,0,0,0.8)',
           }}
         >
-          <SevenSegmentHexDisplay
-            label="CURRENT"
-            value={current}
-            color={isMatched ? '#34D399' : world.primary}
-            glowColor={isMatched ? 'rgba(52, 211, 153, 0.55)' : world.glow}
-          />
-          <SevenSegmentHexDisplay
-            label="TARGET"
-            value={level.target}
-            color="#FBBF24"
-            glowColor="rgba(251, 191, 36, 0.45)"
-          />
-          <div
-            className="mono"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 2,
-              minWidth: 0,
-              whiteSpace: 'nowrap',
-              fontSize: '0.62rem',
-              color: '#94A3B8',
-            }}
-          >
-            <div>
-              BIN <strong style={{ color: '#E2E8F0' }}>{formatBin(current)}</strong>
-            </div>
-            <div>
-              TGT <strong style={{ color: '#FDE68A' }}>{formatBin(level.target)}</strong>
-            </div>
-            <div>
-              <strong style={{ color: '#FBBF24' }}>{streak}🔥</strong> D
-              <strong style={{ color: '#E2E8F0' }}>{current}</strong>{' '}
-              <span style={{ color: diffCount === 0 ? '#4ADE80' : '#CBD5E1' }}>
-                Δ{diffCount}
-              </span>
-            </div>
+          <SevenSegDisplay label="TARGET" value={level.target} />
+          <SevenSegDisplay label="CURRENT" value={current} matched={isMatched} />
+          <div className="mono" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
+            <span style={{ fontSize: '0.64rem', letterSpacing: '0.1em', color: '#94A3B8' }}>MOSSE / PAR</span>
+            <span style={{ fontSize: '1.05rem', fontWeight: 900, color: moves > level.parMoves ? '#FCA5A5' : '#F8FAFC' }}>
+              {moves}<span style={{ color: '#64748B' }}> / </span><span style={{ color: '#F6E29C' }}>{level.parMoves}</span>
+            </span>
+            <span aria-label={`${previewStars} stelle`} style={{ display: 'flex', gap: 2 }}>
+              {[1, 2, 3].map((n) => (
+                <Star
+                  key={n} size={14} strokeWidth={1.6}
+                  color={n <= previewStars ? '#F6E29C' : '#475569'}
+                  fill={n <= previewStars ? '#D4AF37' : 'transparent'}
+                  style={{ filter: n <= previewStars ? 'drop-shadow(0 0 4px rgba(212,175,55,0.7))' : 'none' }}
+                />
+              ))}
+            </span>
+            <span style={{ fontSize: '0.64rem', color: diff === 0 ? '#4ADE80' : '#94A3B8' }}>
+              {bestMap[level.id] ? `BEST ${bestMap[level.id].moves} · ` : ''}Δ{diff}
+            </span>
           </div>
         </div>
 
-        {/* 8-bit LED + toggle bank: fills the remaining height */}
+        {/* PCB panel */}
         <div
+          ref={boardRef}
           style={{
-            position: 'relative',
-            flex: '1 1 0',
-            minHeight: 0,
-            overflow: 'hidden',
+            position: 'relative', flex: '1 1 0', minHeight: 0, overflow: 'hidden', borderRadius: 8, padding: '6px 8px 4px',
+            boxSizing: 'border-box', display: 'flex', flexDirection: 'column',
             background:
-              'radial-gradient(circle at 50% 0%, rgba(167, 139, 250, 0.14) 0%, transparent 56%), linear-gradient(180deg, #252B42 0%, #161F31 55%, #0D1424 100%)',
-            border: `1.5px solid ${isMatched ? 'rgba(16, 185, 129, 0.9)' : 'rgba(212, 175, 55, 0.65)'}`,
-            borderRadius: 10,
-            padding: 4,
-            boxSizing: 'border-box',
+              'repeating-linear-gradient(0deg, rgba(255,255,255,0.018) 0 1px, transparent 1px 3px), radial-gradient(ellipse at 50% 0%, #1d6b48 0%, #0e3b2a 55%, #082619 100%)',
+            border: '2px solid #04140d',
+            boxShadow: `0 0 0 1px rgba(212,175,55,0.55), inset 0 0 22px rgba(0,0,0,0.65)${isMatched ? ', 0 0 20px rgba(61,255,148,0.35)' : ''}`,
           }}
         >
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
-              gap: 3,
-              height: '100%',
-            }}
-          >
-            {BIT_INDICES.map((bit) => {
-              const isOn = ((current >> bit) & 1) === 1;
-              const targetOn = ((level.target >> bit) & 1) === 1;
-              const matchesBit = isOn === targetOn;
-              const isLocked = level.lockedBit === bit;
-
-              const slideOffsetPx =
-                shiftAnim && shiftAnim.phase === 'start'
-                  ? shiftAnim.dir === 'right'
-                    ? -14
-                    : shiftAnim.dir === 'rol' && bit === 0
-                      ? -24
-                      : 14
-                  : 0;
-
+          {/* mounting holes */}
+          {[{ left: 4, top: 4 }, { right: 4, top: 4 }, { left: 4, bottom: 4 }, { right: 4, bottom: 4 }].map((p, i) => (
+            <span key={i} aria-hidden="true" style={{ position: 'absolute', width: 9, height: 9, borderRadius: '50%', ...p,
+              background: 'radial-gradient(circle, #02080a 40%, #d9ae3a 45%, #8a6212 70%, #0b2a1d 75%)' }} />
+          ))}
+          <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', padding: '0 14px', fontSize: '0.62rem', letterSpacing: '0.08em', color: 'rgba(240,240,225,0.78)', height: 14, lineHeight: '14px' }}>
+            <span>BD-HEX8 REV.C</span>
+            <span>◉ = TARGET</span>
+          </div>
+          {/* copper bus */}
+          <span aria-hidden="true" style={{ position: 'absolute', left: 14, right: 14, top: 22, height: 2, background: 'linear-gradient(90deg, rgba(217,174,58,0.0), rgba(217,174,58,0.45), rgba(217,174,58,0.0))' }} />
+          <div style={{ flex: '1 1 0', minHeight: 0, display: 'grid', gridTemplateColumns: 'repeat(8, minmax(0,1fr))', position: 'relative' }}>
+            {/* nibble separator */}
+            <span aria-hidden="true" style={{ position: 'absolute', left: '50%', top: 2, bottom: 2, borderLeft: '1.5px dashed rgba(240,240,225,0.3)' }} />
+            {BIT_INDICES.map((bit, order) => {
+              const on = ((current >> bit) & 1) === 1;
+              const tOn = ((level.target >> bit) & 1) === 1;
+              const locked = level.lockedBit === bit;
+              const lit = chase !== null && order === chase % 8;
               return (
                 <button
                   key={bit}
                   type="button"
-                  onClick={() => handleToggleBit(bit)}
-                  aria-label={`Interruttore bit ${bit}, valore ${isOn ? 1 : 0}${isLocked ? ', protetto in scrittura' : ''}`}
-                  style={{
-                    minHeight: 0,
-                    height: '100%',
-                    padding: '3px 1px',
-                    borderRadius: 8,
-                    cursor: isLocked ? 'not-allowed' : 'pointer',
-                    border: `1.5px solid ${
-                      isLocked
-                        ? '#F59E0B'
-                        : isMatched
-                          ? '#22C55E'
-                          : matchesBit
-                            ? 'rgba(34, 197, 94, 0.5)'
-                            : 'rgba(148, 163, 184, 0.28)'
-                    }`,
-                    background: isOn
-                      ? isMatched
-                        ? 'linear-gradient(180deg, rgba(34, 197, 94, 0.24), rgba(16, 40, 26, 0.92))'
-                        : world.ledBgOn
-                      : 'linear-gradient(180deg, #131D2D, #090E16)',
-                    boxShadow: isOn
-                      ? `0 0 11px ${isMatched ? 'rgba(34, 197, 94, 0.35)' : world.glow}`
-                      : 'inset 0 2px 6px rgba(0, 0, 0, 0.7)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 2,
-                    position: 'relative',
-                    overflow: 'hidden',
-                  }}
+                  className="hxcol"
+                  onClick={() => toggleBit(bit)}
+                  aria-label={`Bit ${bit}, valore ${on ? 1 : 0}${locked ? ', bloccato' : ''}`}
                 >
-                  {isLocked && (
-                    <Lock
-                      size={10}
-                      style={{
-                        position: 'absolute',
-                        top: 3,
-                        right: 3,
-                        color: '#FBBF24',
-                      }}
-                    />
-                  )}
-
-                  {/* 3D Domed Glass LED with deeper lens reflections & sliding animation */}
+                  <TargetPip size={pipD} targetOn={tOn} match={on === tOn} />
                   <span
                     style={{
-                      position: 'relative',
-                      width: 20,
-                      height: 20,
-                      borderRadius: '50%',
-                      padding: 2,
-                      background:
-                        'linear-gradient(145deg, #FFF2B8 0%, #D4AF37 48%, #5B420D 100%)',
-                      boxShadow:
-                        'inset 0 1px 2px rgba(0,0,0,0.82), 0 1px 3px rgba(0,0,0,0.72), 0 0 0 1px rgba(246, 226, 156, 0.22)',
-                      display: 'grid',
-                      placeItems: 'center',
-                      transform: `translateX(${slideOffsetPx}px)`,
-                      transition:
-                        shiftAnim?.phase === 'end'
-                          ? 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
-                          : 'none',
+                      transform: `translateX(${slide(bit)}px)`,
+                      transition: shiftDir?.phase === 'end' ? 'transform 210ms cubic-bezier(0.22,1,0.36,1)' : 'none',
+                      display: 'block',
                     }}
                   >
-                    <span
-                      style={{
-                        position: 'relative',
-                        width: 14,
-                        height: 14,
-                        borderRadius: '50%',
-                        background: isOn
-                          ? isMatched
-                            ? 'radial-gradient(circle at 36% 32%, #FFFFFF 0%, #6EE7B7 34%, #10B981 68%, #064E3B 100%)'
-                            : `radial-gradient(circle at 36% 32%, #FFFFFF 0%, ${world.primary} 46%, #0B1220 96%)`
-                          : 'radial-gradient(circle at 36% 32%, #64748B 0%, #1E293B 46%, #060A12 100%)',
-                        boxShadow: isOn
-                          ? `0 0 14px ${isMatched ? '#10B981' : world.primary}, inset 0 -3px 4px rgba(0,0,0,0.55), inset 0 1px 2px rgba(255,255,255,0.65)`
-                          : 'inset 0 2px 5px rgba(0,0,0,0.92), inset 0 -1px 2px rgba(148, 163, 184, 0.22)',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {/* Primary upper-left glass lens specular crescent */}
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          position: 'absolute',
-                          top: 1.5,
-                          left: 2.5,
-                          width: 7,
-                          height: 4,
-                          borderRadius: '50%',
-                          background:
-                            'linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.15) 100%)',
-                          transform: 'rotate(-28deg)',
-                        }}
-                      />
-                      {/* Lower-right internal caustic bounce reflection */}
-                      <span
-                        aria-hidden="true"
-                        style={{
-                          position: 'absolute',
-                          bottom: 1.5,
-                          right: 2,
-                          width: 4.5,
-                          height: 2.2,
-                          borderRadius: '50%',
-                          background: isOn
-                            ? 'rgba(255, 255, 255, 0.55)'
-                            : 'rgba(148, 163, 184, 0.24)',
-                          transform: 'rotate(-28deg)',
-                        }}
-                      />
-                    </span>
+                    <Led5mm size={ledD} color={world.led} on={on} flash={lit || (isMatched && chase === null && on)} />
                   </span>
-
-                  {/* Realistic 3D Mechanical Toggle Switch */}
-                  <div
-                    aria-hidden="true"
-                    style={{
-                      position: 'relative',
-                      width: 22,
-                      height: 30,
-                      borderRadius: 6,
-                      background: 'linear-gradient(180deg, #090E17 0%, #1E293B 100%)',
-                      border: '1px solid rgba(148, 163, 184, 0.35)',
-                      boxShadow: 'inset 0 2px 5px rgba(0, 0, 0, 0.9)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                    }}
-                  >
-                    {/* Hex mounting nut bushing */}
-                    <span
-                      style={{
-                        position: 'absolute',
-                        width: 14,
-                        height: 14,
-                        borderRadius: 3,
-                        background:
-                          'linear-gradient(135deg, #CBD5E1 0%, #64748B 52%, #334155 100%)',
-                        border: '1px solid #0F172A',
-                        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.8)',
-                        transform: 'rotate(45deg)',
-                      }}
-                    />
-                    <span
-                      style={{
-                        position: 'absolute',
-                        width: 10,
-                        height: 10,
-                        borderRadius: '50%',
-                        background: '#050810',
-                      }}
-                    />
-
-                    {/* Pivoting chrome bat handle (UP = 1, DOWN = 0) */}
-                    <span
-                      style={{
-                        position: 'absolute',
-                        width: 7,
-                        height: 16,
-                        borderRadius: 999,
-                        background: isLocked
-                          ? 'linear-gradient(90deg, #92400E, #F59E0B, #78350F)'
-                          : isOn
-                            ? 'linear-gradient(90deg, #94A3B8, #FFFFFF 48%, #64748B)'
-                            : 'linear-gradient(90deg, #475569, #CBD5E1 48%, #334155)',
-                        border: '1px solid rgba(15, 23, 42, 0.65)',
-                        boxShadow: isOn
-                          ? '0 -3px 5px rgba(0, 0, 0, 0.65), 0 0 6px rgba(255, 255, 255, 0.25)'
-                          : '0 3px 5px rgba(0, 0, 0, 0.75)',
-                        transformOrigin: '50% 50%',
-                        transform: isOn
-                          ? 'translateY(-6px) scaleY(1.04)'
-                          : 'translateY(6px) scaleY(0.96)',
-                        transition: 'transform 115ms cubic-bezier(0.22, 1, 0.36, 1)',
-                      }}
-                    >
-                      {/* Metallic tip ball */}
-                      <span
-                        style={{
-                          position: 'absolute',
-                          left: -1,
-                          top: isOn ? -2 : undefined,
-                          bottom: isOn ? undefined : -2,
-                          width: 7,
-                          height: 7,
-                          borderRadius: '50%',
-                          background:
-                            'radial-gradient(circle at 35% 35%, #FFFFFF, #94A3B8 65%, #334155)',
-                        }}
-                      />
-                    </span>
-                  </div>
-
-                  {/* Bit State & Index */}
-                  <div
-                    className="mono"
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      lineHeight: 1.05,
-                    }}
-                  >
-                    <span
-                      style={{
-                        fontSize: '0.76rem',
-                        fontWeight: 800,
-                        color: isOn ? '#F8FAFC' : '#64748B',
-                      }}
-                    >
-                      {isOn ? '1' : '0'}
-                    </span>
-                    <span
-                      style={{
-                        fontSize: '0.58rem',
-                        color: isLocked ? '#FBBF24' : '#94A3B8',
-                      }}
-                    >
-                      b{bit}
-                    </span>
-                  </div>
+                  <span className="hxtg" style={{ position: 'relative', display: 'block', transition: 'transform 80ms' }}>
+                    <ToggleSwitch w={togW} h={togH} on={on} locked={locked} />
+                    {locked && <Lock size={11} style={{ position: 'absolute', right: -2, top: 0, color: '#FBBF24' }} />}
+                  </span>
+                  <span className="mono" style={{ fontSize: '0.66rem', fontWeight: 700, color: locked ? '#FBBF24' : 'rgba(240,240,225,0.85)', lineHeight: 1 }}>
+                    b{bit}
+                  </span>
                 </button>
               );
             })}
           </div>
-
-          {shiftAnim && (
-            <span
-              className="mono"
-              style={{
-                position: 'absolute',
-                top: 4,
-                left: 0,
-                right: 0,
-                textAlign: 'center',
-                fontSize: '0.64rem',
-                fontWeight: 800,
-                color: '#00E6FF',
-                textShadow: '0 0 8px rgba(0, 230, 255, 0.65)',
-                pointerEvents: 'none',
-              }}
-            >
-              {shiftAnim.dir === 'left'
-                ? '◀◀ SHIFT << 1'
-                : shiftAnim.dir === 'right'
-                  ? 'SHIFT >> 1 ▶▶'
-                  : '⟲ ROTATE LEFT (ROL)'}
-            </span>
-          )}
-
           {lockNotice && (
-            <div
-              className="mono"
-              style={{
-                position: 'absolute',
-                left: 6,
-                right: 6,
-                top: 6,
-                padding: '4px 8px',
-                borderRadius: 7,
-                background: 'rgba(60, 40, 8, 0.94)',
-                border: '1px solid rgba(245, 158, 11, 0.45)',
-                color: '#FDE68A',
-                fontSize: '0.68rem',
-                textAlign: 'center',
-              }}
-            >
-              {lockNotice}
-            </div>
-          )}
-
-          {isMatched && (
-            <div
-              className="badge-success row-between"
-              style={{
-                position: 'absolute',
-                left: 6,
-                right: 6,
-                bottom: 6,
-                padding: '5px 8px',
-                borderRadius: 10,
-                fontWeight: 700,
-                border: '1.5px solid rgba(34, 197, 94, 0.78)',
-                background: 'rgba(6, 40, 26, 0.96)',
-                gap: 6,
-              }}
-            >
-              <span className="row" style={{ gap: 5, fontSize: '0.74rem', minWidth: 0 }}>
-                <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
-                <span style={{ whiteSpace: 'nowrap' }}>
-                  {formatHex(level.target)} · {moves} mosse · {'★'.repeat(currentEarnedStars)}
-                </span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-primary mono"
-                onClick={handleNextLevel}
-                style={{ padding: '0 10px', minHeight: 32, fontSize: '0.72rem', flexShrink: 0 }}
-              >
-                <span>{levelIdx === HEX_LEVELS.length - 1 ? 'Lv.1' : `Lv.${level.lvNum + 1}`}</span>
-                <ArrowRight size={14} />
-              </button>
+            <div className="mono" style={{ position: 'absolute', left: 8, right: 8, top: 22, padding: '4px 8px', borderRadius: 7, background: 'rgba(60,40,8,0.95)', border: '1px solid rgba(245,158,11,0.55)', color: '#FDE68A', fontSize: '0.68rem', textAlign: 'center', animation: 'hxpop 120ms' }}>
+              Bit b{level.lockedBit} protetto: usa XOR / shift / ROL
             </div>
           )}
         </div>
 
-        {/* ALU operator keys + undo (reset is in the toolbar) */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 4 }}>
-          {BIT_OPS.map((op) => (
+        {hintText && (
+          <div className="mono" style={{ textAlign: 'center', fontSize: '0.7rem', fontWeight: 700, color: '#FDE68A', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            <Lightbulb size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+            {hintText}
+          </div>
+        )}
+
+        {/* keycaps */}
+        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${keyCols}, minmax(0,1fr))`, gap: 6, paddingBottom: 3 }}>
+          {ops.map((op) => (
             <button
               key={op.id}
               type="button"
-              className="btn btn-secondary mono"
+              className="hxk mono"
               title={op.detail}
-              style={{
-                padding: '0 2px',
-                minHeight: 36,
-                justifyContent: 'center',
-                whiteSpace: 'nowrap',
-                fontSize: '0.68rem',
-                fontWeight: 800,
-                color: OP_TONE_COLOR[op.tone],
-                border: `1.5px solid ${OP_TONE_BORDER[op.tone]}`,
-                background:
-                  'linear-gradient(180deg, rgba(22, 34, 50, 0.96), rgba(11, 17, 26, 0.98))',
-              }}
+              style={{ color: OP_COLOR[op.tone] }}
               onClick={() => applyValue(op.apply(current), op.tone !== 'amber', op.shiftDir)}
             >
               {op.label}
             </button>
           ))}
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={handleUndo}
-            disabled={history.length <= 1 || paused}
-            aria-label="Annulla ultima mossa"
-            style={{ padding: 0, minHeight: 36, justifyContent: 'center', fontSize: '0.68rem' }}
-          >
-            <Undo2 size={15} />
-            <span>Undo</span>
+          <button type="button" className="hxk mono" onClick={undo} disabled={history.length <= 1 || paused || isMatched} aria-label="Annulla" style={{ color: '#CBD5E1' }}>
+            <Undo2 size={14} /> Undo
           </button>
           <button
             type="button"
-            className="btn btn-ghost mono"
+            className="hxk mono"
             onClick={() => setHintStage((h) => Math.min(h + 1, 2))}
             disabled={paused || isMatched}
             aria-label="Suggerimento"
-            title="Suggerimento"
-            style={{
-              gridColumn: '1 / -1',
-              padding: '0 6px',
-              minHeight: 40,
-              justifyContent: 'center',
-              whiteSpace: 'nowrap',
-              fontSize: '0.66rem',
-              color: hintStage > 0 ? '#FDE68A' : '#94A3B8',
-            }}
+            style={{ color: hintStage > 0 ? '#FDE68A' : '#CBD5E1' }}
           >
-            <Lightbulb size={18} style={{ flexShrink: 0 }} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {hintStage === 0
-                ? 'Hint'
-                : hintStage === 1
-                  ? `1° passo: ${hintSteps[0]}`
-                  : hintSteps.join(' → ')}
-            </span>
+            <Lightbulb size={14} /> Hint
           </button>
         </div>
 
         {paused && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              zIndex: 15,
-              borderRadius: 12,
-              background: 'rgba(5, 8, 17, 0.78)',
-              backdropFilter: 'blur(4px)',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 10,
-            }}
-          >
-            <span
-              className="mono"
-              style={{
-                fontSize: '1.1rem',
-                fontWeight: 900,
-                color: world.primary,
-                letterSpacing: '0.12em',
-              }}
-            >
-              WORKBENCH IN PAUSA
-            </span>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => setPaused(false)}
-              style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}
-            >
-              Riprendi
-            </button>
+          <div style={{ position: 'absolute', inset: 0, zIndex: 15, borderRadius: 12, background: 'rgba(5,8,17,0.78)', backdropFilter: 'blur(4px)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+            <span className="mono" style={{ fontSize: '1.1rem', fontWeight: 900, color: world.primary, letterSpacing: '0.12em' }}>WORKBENCH IN PAUSA</span>
+            <button type="button" className="btn btn-primary" onClick={() => setPaused(false)} style={{ minHeight: 40, padding: '6px 16px', fontWeight: 700 }}>Riprendi</button>
+          </div>
+        )}
+
+        {card && (
+          <div style={{ position: 'absolute', inset: 0, zIndex: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 10, background: 'rgba(3,7,14,0.7)', backdropFilter: 'blur(3px)' }}>
+            <div className="card-frame-legendary" data-testid="level-card" style={{ width: 'min(100%, 280px)', maxHeight: '100%' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: '#F6E29C' }}>
+                  {card.levelIdx === HEX_LEVELS.length - 1 ? 'CAMPAGNA COMPLETATA' : `LIVELLO ${HEX_LEVELS[card.levelIdx].lvNum}/${HEX_LEVELS.length}`}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {card.levelIdx === HEX_LEVELS.length - 1 ? <Trophy size={18} /> : <Sparkles size={16} />}
+                  {HEX_LEVELS[card.levelIdx].label}
+                </h3>
+                <hr className="collector-divider" />
+                <div style={{ display: 'flex', gap: 6 }} aria-label={`${card.stars} stelle su 3`}>
+                  {[1, 2, 3].map((n) => (
+                    <Star key={n} size={30} strokeWidth={1.6} color={n <= card.stars ? '#F6E29C' : '#475569'} fill={n <= card.stars ? '#D4AF37' : 'transparent'}
+                      style={{ filter: n <= card.stars ? 'drop-shadow(0 0 6px rgba(212,175,55,0.7))' : 'none' }} />
+                  ))}
+                </div>
+                <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
+                  <div>MOSSE {card.moves} · PAR {HEX_LEVELS[card.levelIdx].parMoves}</div>
+                  <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                    {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                    {card.best.moves} mosse
+                  </div>
+                </div>
+                <p className="collector-tagline" style={{ fontSize: '0.72rem' }}>
+                  {card.stars === 3 ? 'Perfetto: il registro è allineato bit per bit.' : card.stars === 2 ? 'Buono. Il par è a un paio di mosse.' : 'Allineato. Con qualche XOR di troppo.'}
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 2, width: '100%' }}>
+                  <button type="button" className="btn btn-ghost" onClick={restart} style={{ flex: 1, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}>
+                    <RotateCcw size={15} /><span>Riprova</span>
+                  </button>
+                  <button type="button" className="btn btn-primary" onClick={nextLevel} style={{ flex: 1.2, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}>
+                    <span>{card.levelIdx === HEX_LEVELS.length - 1 ? 'Da capo' : 'Avanti'}</span><ChevronRight size={16} />
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>
