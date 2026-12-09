@@ -429,9 +429,6 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
                 GARGANTUA: No Time for Hollywood
               </div>
               <hr className="collector-divider" />
-              <p className="collector-tagline" style={{ fontSize: '0.8rem' }}>
-                Cockpit Docking, Miller Escape, Mann Turret &amp; Black Hole Slingshot
-              </p>
               <div className="collector-footer">
                 <span>ANDREA DSP™ · 01/11</span>
                 <span className="collector-stars" aria-label="5 stelle Legendary">
@@ -482,6 +479,7 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
                 type="button"
                 className={`game-card ${frameClass}`}
                 onClick={() => selectGame(game.id)}
+                aria-label={`${game.title}: ${game.description}`}
               >
                 <div className="card-frame-inner">
                   <div
@@ -568,19 +566,6 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
                       {game.title}
                     </div>
                     <hr className="collector-divider" />
-                    <p
-                      className="collector-tagline"
-                      style={{
-                        fontSize: '0.71rem',
-                        lineHeight: 1.34,
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
-                        overflow: 'hidden',
-                      }}
-                    >
-                      {game.description}
-                    </p>
                     <div className="collector-footer">
                       <span>ANDREA DSP™ · {serialNumber}/11</span>
                     </div>

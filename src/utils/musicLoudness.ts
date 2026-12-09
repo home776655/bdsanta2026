@@ -10,7 +10,7 @@ export const TRACK_GAIN: Record<string, number> = {
   'audio/games/asrc-surfer.mp3': 0.918, // -14.26 LUFS, peak 0.9397
   'audio/games/beamformer-defender.mp3': 0.973, // -14.76 LUFS, peak 0.9277
   'audio/games/bug-invaders.mp3': 0.886, // -13.95 LUFS, peak 0.9004
-  'audio/games/gargantua.mp3': 0.759, // -12.6 LUFS, peak 1
+  'audio/games/gargantua.mp3': 0.797, // -13.03 LUFS, peak 1.0284
   'audio/games/hex-calm.mp3': 1.151, // -16.22 LUFS, peak 0.9405
   'audio/games/memory-stack.mp3': 1.048, // -15.41 LUFS, peak 0.9579
   'audio/games/notch-hunter.mp3': 1.464, // -18.31 LUFS, peak 0.9233

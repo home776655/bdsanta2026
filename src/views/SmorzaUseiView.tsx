@@ -15,8 +15,6 @@ import {
   RotateCcw,
   Sparkles,
   Trophy,
-  Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import {
@@ -40,7 +38,6 @@ import { pickWithoutRecentRepeat } from '../utils/antiRepeat';
 import {
   isGlobalAudioMuted,
   subscribeGlobalAudioMuted,
-  toggleGlobalAudioMuted,
 } from '../utils/audioSettings';
 import { setGameMusicPaused, startGameMusic, stopGameMusic } from '../utils/gameMusic';
 import { AdaptiveQualityMonitor } from '../utils/adaptiveQuality';
@@ -2860,21 +2857,6 @@ export function SmorzaUseiView() {
           </button>
         </>
       )}
-      <button
-        type="button"
-        className="smorza-act-btn"
-        onClick={() => toggleGlobalAudioMuted()}
-        aria-label={globalMuted ? 'Attiva audio' : 'Disattiva audio'}
-        style={{
-          background: 'rgba(15, 23, 42, 0.85)',
-          border: globalMuted
-            ? '1px solid rgba(239, 68, 68, 0.45)'
-            : '1px solid rgba(0, 230, 255, 0.35)',
-          color: globalMuted ? '#FCA5A5' : '#00E6FF',
-        }}
-      >
-        {globalMuted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-      </button>
       <button
         type="button"
         className="smorza-act-btn"

@@ -110,7 +110,6 @@
   .reset-hub .game-card .list-cover { aspect-ratio: 2 / 1 !important; }
   .reset-hub .game-card .collector-divider,
   .reset-hub .game-card .collector-footer { display: none; }
-  .reset-hub .game-card .collector-tagline { -webkit-line-clamp: 1 !important; font-size: 0.66rem !important; }
   .reset-hub .row[role='tablist'] { gap: 5px; flex-wrap: nowrap; overflow-x: auto; }
   .reset-hub .row[role='tablist'] .chip { min-height: 34px !important; padding: 4px 10px !important; flex-shrink: 0; }
 }
@@ -138,7 +137,7 @@
   }
   .reset-hub .game-card .list-cover > span { display: none !important; }
   .reset-hub .game-card .card-frame-inner > div:last-child { justify-content: center; min-width: 0; padding: 4px 6px !important; gap: 1px !important; }
-  .reset-hub .game-card .collector-title { font-size: 0.66rem !important; line-height: 1.15 !important; }
+  .reset-hub .game-card .collector-title { font-size: 0.66rem !important; letter-spacing: 0 !important; line-height: 1.18 !important; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 }
 
 /* ---- Zen session player (one screen) ---- */
