@@ -1,102 +1,39 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
-import { Music, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
-import { isGlobalAudioMuted } from '../../utils/audioSettings';
+import { safeGetJson, safeSetJson } from '../../utils/storage';
 import { ChiptuneSynth } from '../../utils/chiptune';
+import { ScopeAudioFx } from './oscflappy/scopeAudio';
+import {
+  COIN_POINTS,
+  GATES_PER_STAGE,
+  GATE_POINTS,
+  GATE_W,
+  GLIDE_HOLD_SEC,
+  HIT_MARGIN,
+  PLAYER_R,
+  STAGES,
+  mergeBest,
+  nextGapCenter,
+  pulse,
+  stageDef,
+  starsFromCoins,
+  stepPlayer,
+  type BestRecord,
+} from './oscflappy/oscFlappyLogic';
+import { PART_CYCLE, RAIL_H, buildLayers, drawPartColumn, type Layers, type PartGate } from './oscflappy/scopeDraw';
 
-type GamePhase = 'ready' | 'playing' | 'clipped';
-type ComponentKind = 'resistor' | 'capacitor' | 'inductor';
+/*
+ * Oscilloscope Flappy. One control for the whole screen: tap = PULSE (instant), hold > 180 ms = DAMP (glide).
+ * Each stage = 8 gates ("Stadio dB"); stars from coins collected; best score saved.
+ */
 
-interface GainStage {
-  stage: number;
-  label: string;
-  gainDb: string;
-  minScore: number;
-  phosphor: string;
-  glow: string;
-  bgTint: string;
-  speed: number;
-  gap: number;
-}
+type Phase = 'ready' | 'playing' | 'clipped' | 'done';
 
-const GAIN_STAGES: readonly GainStage[] = [
-  {
-    stage: 1,
-    label: 'STAGE 1 · P31 CYAN',
-    gainDb: '+6dB',
-    minScore: 0,
-    phosphor: '#00E6FF',
-    glow: 'rgba(0, 230, 255, 0.85)',
-    bgTint: 'rgba(0, 230, 255, 0.045)',
-    speed: 112,
-    gap: 114,
-  },
-  {
-    stage: 2,
-    label: 'STAGE 2 · P1 GREEN',
-    gainDb: '+12dB',
-    minScore: 5,
-    phosphor: '#10B981',
-    glow: 'rgba(16, 185, 129, 0.85)',
-    bgTint: 'rgba(16, 185, 129, 0.055)',
-    speed: 126,
-    gap: 108,
-  },
-  {
-    stage: 3,
-    label: 'STAGE 3 · P7 AMBER',
-    gainDb: '+18dB',
-    minScore: 10,
-    phosphor: '#F6E29C',
-    glow: 'rgba(212, 175, 55, 0.88)',
-    bgTint: 'rgba(212, 175, 55, 0.065)',
-    speed: 140,
-    gap: 102,
-  },
-  {
-    stage: 4,
-    label: 'STAGE 4 · OPTICAL',
-    gainDb: '+24dB',
-    minScore: 16,
-    phosphor: '#38BDF8',
-    glow: 'rgba(56, 189, 248, 0.88)',
-    bgTint: 'rgba(56, 189, 248, 0.07)',
-    speed: 152,
-    gap: 97,
-  },
-  {
-    stage: 5,
-    label: 'STAGE 5 · MASTER',
-    gainDb: 'MASTER',
-    minScore: 23,
-    phosphor: '#22D3EE',
-    glow: 'rgba(34, 211, 238, 0.94)',
-    bgTint: 'rgba(212, 175, 55, 0.08)',
-    speed: 164,
-    gap: 92,
-  },
-];
-
-function getStageForScore(score: number): GainStage {
-  let chosen = GAIN_STAGES[0];
-  for (const st of GAIN_STAGES) {
-    if (score >= st.minScore) chosen = st;
-  }
-  return chosen;
-}
-
-interface RailPair {
-  x: number;
-  w: number;
-  gapCenterY: number;
-  gapH: number;
-  kind: ComponentKind;
-  passed: boolean;
-  coinY: number | null;
-  coinCollected: boolean;
-}
+const BEST_KEY = 'oscflappy:best';
+const PHOSPHOR = ['#00E6FF', '#34D399', '#F6E29C', '#38BDF8', '#22D3EE'];
+const FONT = 'JetBrains Mono, monospace';
 
 interface Spark {
   x: number;
@@ -104,452 +41,199 @@ interface Spark {
   vx: number;
   vy: number;
   life: number;
-  maxLife: number;
   color: string;
 }
-
-class ScopeAudioFx {
-  private ctx: AudioContext | null = null;
-  private disposed = false;
-
-  private ensureCtx(): AudioContext | null {
-    if (this.disposed || isGlobalAudioMuted() || typeof window === 'undefined') {
-      return null;
-    }
-    if (!this.ctx) {
-      const win = window as Window & { webkitAudioContext?: typeof AudioContext };
-      const Ctor = window.AudioContext ?? win.webkitAudioContext;
-      if (!Ctor) return null;
-      try {
-        this.ctx = new Ctor();
-      } catch {
-        return null;
-      }
-    }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
-    return this.ctx.state === 'running' ? this.ctx : null;
-  }
-
-  public playPulse(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(380, now);
-    osc.frequency.exponentialRampToValueAtTime(920, now + 0.065);
-    gain.gain.setValueAtTime(0.06, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.08);
-  }
-
-  public playDamp(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(240, now);
-    osc.frequency.exponentialRampToValueAtTime(145, now + 0.085);
-    gain.gain.setValueAtTime(0.045, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.1);
-  }
-
-  public playCoin(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    [880, 1318.5].forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + idx * 0.045);
-      gain.gain.setValueAtTime(0.055, now + idx * 0.045);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.045 + 0.11);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + idx * 0.045);
-      osc.stop(now + idx * 0.045 + 0.12);
-    });
-  }
-
-  public playClip(): void {
-    const ctx = this.ensureCtx();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(185, now);
-    osc.frequency.exponentialRampToValueAtTime(62, now + 0.22);
-    gain.gain.setValueAtTime(0.07, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.25);
-  }
-
-  public dispose(): void {
-    this.disposed = true;
-    if (this.ctx) {
-      const c = this.ctx;
-      this.ctx = null;
-      void c.close().catch(() => {});
-    }
-  }
+interface Flash {
+  x: number;
+  t: number;
+}
+interface TrailPt {
+  s: number;
+  y: number;
 }
 
-const CANVAS_W = 380;
-const CANVAS_H = 300;
-const DPR = 3;
-const PLAYER_X = 116;
-const PLAYER_R = 8;
-const HIT_MARGIN = 2.5;
-const TRAIL_LEN = 92;
-const GRAVITY = 610;
-const PULSE_IMPULSE = -238;
-const RAIL_SPACING = 178;
-const COMPONENT_CYCLE: readonly ComponentKind[] = ['resistor', 'capacitor', 'inductor'];
+interface Card {
+  kind: 'stage' | 'crash';
+  stage: number;
+  stars: number;
+  score: number;
+  coins: number;
+  best: number;
+  newBest: boolean;
+  campaignWin: boolean;
+}
 
-function drawElectronicComponent(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y0: number,
-  y1: number,
-  w: number,
-  kind: ComponentKind,
-  isTop: boolean,
-): void {
-  const h = y1 - y0;
-  if (h <= 2) return;
-  const cx = x + w / 2;
-
-  ctx.save();
-
-  // Metallic tinned copper axial lead spine
-  const leadGrad = ctx.createLinearGradient(cx - 2.5, 0, cx + 2.5, 0);
-  leadGrad.addColorStop(0, '#64748B');
-  leadGrad.addColorStop(0.5, '#F1F5F9');
-  leadGrad.addColorStop(1, '#475569');
-  ctx.fillStyle = leadGrad;
-  ctx.fillRect(cx - 2.2, y0, 4.4, h);
-
-  const bodyPadTop = isTop ? 4 : 8;
-  const bodyPadBot = isTop ? 8 : 4;
-  const bodyY = y0 + bodyPadTop;
-  const bodyH = Math.max(0, h - bodyPadTop - bodyPadBot);
-
-  if (bodyH > 8) {
-    if (kind === 'resistor') {
-      // Ceramic Resistor Body with 4 Color Bands
-      const bx = x + 4;
-      const bw = w - 8;
-      const resGrad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-      resGrad.addColorStop(0, '#9A8268');
-      resGrad.addColorStop(0.32, '#EFE2CC');
-      resGrad.addColorStop(0.7, '#CBB596');
-      resGrad.addColorStop(1, '#6E5A46');
-      ctx.fillStyle = resGrad;
-      ctx.beginPath();
-      ctx.roundRect(bx, bodyY, bw, bodyH, 6);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
-
-      // 4 Resistor Color Code Bands
-      const bands = ['#78350F', '#0F172A', '#DC2626', '#D4AF37'];
-      const bandGap = bodyH / 5.5;
-      for (let i = 0; i < bands.length; i += 1) {
-        const by = bodyY + bandGap * (i + 0.9);
-        if (by + 3.5 < bodyY + bodyH - 2) {
-          ctx.fillStyle = bands[i];
-          ctx.fillRect(bx + 0.8, by, bw - 1.6, 3.6);
-        }
-      }
-    } else if (kind === 'capacitor') {
-      // Electrolytic Capacitor Cylindrical Can with Polarity Stripe
-      const bx = x + 2;
-      const bw = w - 4;
-      const capGrad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-      capGrad.addColorStop(0, '#0F172A');
-      capGrad.addColorStop(0.3, '#3B82F6');
-      capGrad.addColorStop(0.55, '#1D4ED8');
-      capGrad.addColorStop(1, '#0B132B');
-      ctx.fillStyle = capGrad;
-      ctx.beginPath();
-      ctx.roundRect(bx, bodyY, bw, bodyH, 4);
-      ctx.fill();
-
-      // White polarity stripe with '-' markings
-      ctx.fillStyle = 'rgba(241, 245, 249, 0.85)';
-      ctx.fillRect(bx + bw - 7.5, bodyY + 1, 5, bodyH - 2);
-      ctx.fillStyle = '#0F172A';
-      ctx.font = '800 6px JetBrains Mono, monospace';
-      ctx.textAlign = 'center';
-      if (bodyH > 20) {
-        ctx.fillText('-', bx + bw - 5, bodyY + bodyH * 0.5);
-      }
-
-      // Metallic aluminum crimp rim near gap
-      const rimY = isTop ? bodyY + bodyH - 5 : bodyY;
-      ctx.fillStyle = '#CBD5E1';
-      ctx.fillRect(bx, rimY, bw, 5);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
-      ctx.lineWidth = 0.8;
-      ctx.strokeRect(bx, bodyY, bw, bodyH);
-    } else {
-      // Toroidal Copper-Wound Inductor mounted along rail
-      const bx = x + 3;
-      const bw = w - 6;
-      const coreGrad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-      coreGrad.addColorStop(0, '#1E293B');
-      coreGrad.addColorStop(0.45, '#475569');
-      coreGrad.addColorStop(1, '#0F172A');
-      ctx.fillStyle = coreGrad;
-      ctx.beginPath();
-      ctx.roundRect(bx, bodyY, bw, bodyH, 8);
-      ctx.fill();
-      ctx.strokeStyle = '#64748B';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      // Enamel copper wire windings across core
-      const turns = Math.max(3, Math.floor(bodyH / 7));
-      for (let t = 0; t < turns; t += 1) {
-        const wy = bodyY + 4 + (t * (bodyH - 8)) / Math.max(1, turns - 1);
-        const wireGrad = ctx.createLinearGradient(bx - 1, wy, bx + bw + 1, wy);
-        wireGrad.addColorStop(0, '#9A3412');
-        wireGrad.addColorStop(0.45, '#FDBA74');
-        wireGrad.addColorStop(1, '#7C2D12');
-        ctx.strokeStyle = wireGrad;
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.moveTo(bx - 1, wy - 1.5);
-        ctx.lineTo(bx + bw + 1, wy + 1.5);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // Crisp gold contact cap at exact gap boundary so hitbox is 100% readable
-  const capY = isTop ? y1 - 6 : y0;
-  const capGrad = ctx.createLinearGradient(x - 2, 0, x + w + 2, 0);
-  capGrad.addColorStop(0, '#8F6F1A');
-  capGrad.addColorStop(0.5, '#F6E29C');
-  capGrad.addColorStop(1, '#6D5210');
-  ctx.fillStyle = capGrad;
-  ctx.fillRect(x - 1, capY, w + 2, 6);
-  ctx.strokeStyle = '#FFF2B8';
-  ctx.lineWidth = 0.9;
-  ctx.strokeRect(x - 1, capY, w + 2, 6);
-
-  ctx.restore();
+function makeSim() {
+  return {
+    phase: 'ready' as Phase,
+    y: 200,
+    vy: 0,
+    stageIdx: 0,
+    score: 0,
+    stageStartScore: 0,
+    gates: [] as PartGate[],
+    spawned: 0,
+    passed: 0,
+    coins: 0,
+    lastGapY: 0,
+    gateCounter: 0,
+    trail: [] as TrailPt[],
+    scroll: 0,
+    time: 0,
+    sparks: [] as Spark[],
+    flashes: [] as Flash[],
+    clip: { x: 0, y: 0, t: 0 },
+    cardTimer: 0,
+    redFlash: 0,
+  };
 }
 
 export function OscilloscopeFlappyGame() {
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const synthRef = useRef<ChiptuneSynth | null>(null);
   const fxRef = useRef<ScopeAudioFx | null>(null);
+  const sizeRef = useRef({ w: 360, h: 420, dpr: 1 });
+  const layersRef = useRef<Layers | null>(null);
+  const simRef = useRef(makeSim());
+  const bestRef = useRef<BestRecord>({ score: 0, stars: {} });
 
-  const [paused, setPaused] = useState<boolean>(false);
-  const pausedRef = useRef<boolean>(false);
+  const [paused, setPaused] = useState(false);
+  const pausedRef = useRef(false);
   pausedRef.current = paused;
+  const [soundOn, setSoundOn] = useState(true);
+  const soundRef = useRef(true);
+  soundRef.current = soundOn;
+  const [card, setCard] = useState<Card | null>(null);
+  const cardRef = useRef<Card | null>(null);
+  cardRef.current = card;
 
-  const [musicOn, setMusicOn] = useState<boolean>(true);
-  const [sfxOn, setSfxOn] = useState<boolean>(true);
-  const sfxOnRef = useRef<boolean>(true);
-  sfxOnRef.current = sfxOn;
-
-  const dampHeldRef = useRef<boolean>(false);
-  const dampKeyHeldRef = useRef<boolean>(false);
-  const dampTapTimerRef = useRef<number>(0);
-
-  const prevPadRef = useRef({
-    actionA: false,
-    actionB: false,
-    up: false,
-    pausePressed: false,
-  });
-
-  const simRef = useRef({
-    phase: 'ready' as GamePhase,
-    y: CANVAS_H / 2,
-    vy: 0,
-    score: 0,
-    bestScore: 0,
-    stage: 1,
-    railCounter: 0,
-    rails: [] as RailPair[],
-    trail: [] as number[],
-    sparks: [] as Spark[],
-    scrollX: 0,
-    time: 0,
-    bannerText: '',
-    bannerTimer: 0,
-    clipFlash: 0,
-  });
-
-  const [hud, setHud] = useState({
-    phase: 'ready' as GamePhase,
-    score: 0,
-    bestScore: 0,
-    stage: 1,
-    damping: false,
-  });
+  const pendingCardRef = useRef<Card | null>(null);
+  const inputRef = useRef({ downAt: -1, hardGlide: false });
+  const prevPadRef = useRef({ a: false, b: false, up: false, pause: false });
+  const [hud, setHud] = useState({ score: 0, best: 0, stageIdx: 0, phase: 'ready' as Phase });
 
   const syncHud = useCallback(() => {
     const s = simRef.current;
-    setHud({
-      phase: s.phase,
-      score: s.score,
-      bestScore: s.bestScore,
-      stage: s.stage,
-      damping: dampHeldRef.current || dampKeyHeldRef.current || dampTapTimerRef.current > 0,
-    });
+    setHud({ score: s.score, best: Math.max(bestRef.current.score, s.score), stageIdx: s.stageIdx, phase: s.phase });
   }, []);
 
-  const spawnRail = (xPos: number, gapH: number): RailPair => {
+  const spawnGate = useCallback(() => {
     const s = simRef.current;
-    const kind = COMPONENT_CYCLE[s.railCounter % COMPONENT_CYCLE.length];
-    s.railCounter += 1;
-    const margin = 46 + gapH / 2;
-    const gapCenterY = margin + Math.random() * (CANVAS_H - margin * 2);
-    const hasCoin = Math.random() < 0.85;
-    const coinOffset = (Math.random() - 0.5) * (gapH * 0.42);
-    return {
-      x: xPos,
-      w: 34,
-      gapCenterY,
-      gapH,
-      kind,
+    const { h, w } = sizeRef.current;
+    const st = stageDef(s.stageIdx);
+    const last = s.gates[s.gates.length - 1];
+    const x = last ? last.x + st.spacing : Math.max(w * 0.92, 300);
+    const cy = nextGapCenter(s.lastGapY || h / 2, Math.random, { top: RAIL_H, bottom: h - RAIL_H }, st);
+    s.lastGapY = cy;
+    const coinY = cy + (Math.random() - 0.5) * st.gap * 0.5;
+    s.gates.push({
+      x,
+      w: GATE_W,
+      gapCenterY: cy,
+      gapH: st.gap,
+      kind: PART_CYCLE[s.gateCounter % PART_CYCLE.length],
+      variant: s.gateCounter,
+      coinY,
+      coinTaken: false,
       passed: false,
-      coinY: hasCoin ? gapCenterY + coinOffset : null,
-      coinCollected: false,
-    };
-  };
+    });
+    s.gateCounter += 1;
+    s.spawned += 1;
+  }, []);
 
-  const resetScope = useCallback(() => {
-    const s = simRef.current;
-    s.phase = 'ready';
-    s.y = CANVAS_H / 2;
-    s.vy = 0;
-    s.score = 0;
-    s.stage = 1;
-    s.railCounter = 0;
-    s.rails = [
-      spawnRail(CANVAS_W + 70, GAIN_STAGES[0].gap),
-      spawnRail(CANVAS_W + 70 + RAIL_SPACING, GAIN_STAGES[0].gap),
-      spawnRail(CANVAS_W + 70 + RAIL_SPACING * 2, GAIN_STAGES[0].gap),
-    ];
-    s.trail = Array<number>(TRAIL_LEN).fill(CANVAS_H / 2);
-    s.sparks = [];
-    s.bannerText = '';
-    s.bannerTimer = 0;
-    s.clipFlash = 0;
-    dampTapTimerRef.current = 0;
-    setPaused(false);
-    syncHud();
-  }, [syncHud]);
+  const startStage = useCallback(
+    (stageIdx: number, score: number) => {
+      const s = simRef.current;
+      const { h } = sizeRef.current;
+      s.phase = 'ready';
+      s.stageIdx = stageIdx;
+      s.score = score;
+      s.stageStartScore = score;
+      s.gates = [];
+      s.spawned = 0;
+      s.passed = 0;
+      s.coins = 0;
+      s.lastGapY = h / 2;
+      s.y = h / 2;
+      s.vy = 0;
+      s.trail = [];
+      s.sparks = [];
+      s.flashes = [];
+      s.cardTimer = 0;
+      s.redFlash = 0;
+      s.clip.t = 0;
+      inputRef.current.downAt = -1;
+      for (let i = 0; i < 3; i += 1) spawnGate();
+      setCard(null);
+      setPaused(false);
+      syncHud();
+    },
+    [spawnGate, syncHud],
+  );
+
+  const fullRestart = useCallback(() => {
+    startStage(0, 0);
+  }, [startStage]);
 
   useEffect(() => {
+    const stored = safeGetJson<BestRecord>(BEST_KEY, { score: 0, stars: {} });
+    bestRef.current = { score: stored.score ?? 0, stars: stored.stars ?? {} };
     const synth = new ChiptuneSynth();
     const fx = new ScopeAudioFx();
     synthRef.current = synth;
     fxRef.current = fx;
     synth.startMusic('arcade-pulse');
-    resetScope();
+    startStage(0, 0);
     return () => {
       synth.dispose();
       fx.dispose();
       synthRef.current = null;
       fxRef.current = null;
     };
-  }, [resetScope]);
+  }, [startStage]);
 
   useEffect(() => {
-    synthRef.current?.setLocalMuted(paused || !musicOn);
-  }, [paused, musicOn]);
-
-  const toggleMusic = useCallback(() => {
-    setMusicOn((prev) => !prev);
-  }, []);
-
-  const handleTogglePause = useCallback(() => {
-    setPaused((prev) => !prev);
-  }, []);
+    synthRef.current?.setLocalMuted(paused || !soundOn);
+  }, [paused, soundOn]);
 
   const triggerPulse = useCallback(() => {
-    if (pausedRef.current) return;
+    if (pausedRef.current || cardRef.current) return;
     const s = simRef.current;
-    if (s.phase === 'clipped') {
-      resetScope();
-      return;
-    }
+    if (s.phase === 'clipped' || s.phase === 'done') return;
     if (s.phase === 'ready') {
       s.phase = 'playing';
-      s.bannerText = 'TRIGGER LOCKED!';
-      s.bannerTimer = 0.9;
+      syncHud();
     }
-    s.vy = PULSE_IMPULSE;
-    if (sfxOnRef.current) fxRef.current?.playPulse();
-    syncHud();
-  }, [resetScope, syncHud]);
-
-  const triggerDamp = useCallback(() => {
-    if (pausedRef.current) return;
-    const s = simRef.current;
-    if (s.phase !== 'playing') return;
-    dampTapTimerRef.current = 0.34;
-    if (s.vy > 0) {
-      s.vy *= 0.45;
-    }
-    if (sfxOnRef.current) fxRef.current?.playDamp();
-    syncHud();
+    const p = pulse({ y: s.y, vy: s.vy });
+    s.vy = p.vy;
+    if (soundRef.current) fxRef.current?.playPulse();
   }, [syncHud]);
 
-  const handleDampHold = useCallback(
-    (held: boolean) => {
-      if (dampHeldRef.current === held) return;
-      dampHeldRef.current = held;
-      syncHud();
-    },
-    [syncHud],
-  );
+  const pressStart = useCallback(() => {
+    if (pausedRef.current || cardRef.current) return;
+    inputRef.current.downAt = performance.now();
+    triggerPulse();
+  }, [triggerPulse]);
+  const pressEnd = useCallback(() => {
+    inputRef.current.downAt = -1;
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (pausedRef.current) return;
-      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') {
         e.preventDefault();
-        if (!e.repeat) triggerPulse();
+        if (!e.repeat) pressStart();
       } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
         e.preventDefault();
-        if (!dampKeyHeldRef.current) {
-          dampKeyHeldRef.current = true;
-          triggerDamp();
-        }
+        inputRef.current.hardGlide = true;
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-        dampKeyHeldRef.current = false;
-        syncHud();
-      }
+      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') inputRef.current.hardGlide = false;
+      else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') pressEnd();
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -557,693 +241,447 @@ export function OscilloscopeFlappyGame() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [syncHud, triggerDamp, triggerPulse]);
+  }, [pressStart, pressEnd]);
+
+  // size from the container box (ArcadeStage contract)
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = Math.max(200, Math.floor(el.clientWidth));
+      const h = Math.max(160, Math.floor(el.clientHeight));
+      sizeRef.current = { w, h, dpr: Math.min(2, window.devicePixelRatio || 1) };
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
-    let rafId = 0;
-    let lastTs = performance.now();
+    let raf = 0;
+    let last = performance.now();
 
-    const spawnBurst = (x: number, y: number, color: string, count = 12) => {
+    const burst = (x: number, y: number, color: string, n: number, spd = 120) => {
       const s = simRef.current;
-      for (let i = 0; i < count; i += 1) {
-        const ang = (Math.PI * 2 * i) / count + Math.random() * 0.35;
-        const spd = 45 + Math.random() * 90;
-        s.sparks.push({
-          x,
-          y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd,
-          life: 0.45,
-          maxLife: 0.45,
-          color,
-        });
+      for (let i = 0; i < n; i += 1) {
+        const a = (Math.PI * 2 * i) / n + Math.random() * 0.4;
+        const v = spd * (0.35 + Math.random() * 0.8);
+        s.sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.5, color });
       }
     };
 
-    const tick = (now: number) => {
-      const dt = Math.min(0.035, Math.max(0.001, (now - lastTs) / 1000));
-      lastTs = now;
-
-      const pad = pollPrimaryGamepad();
-      const prevPad = prevPadRef.current;
-      let padDampHeld = false;
-      if (pad.connected) {
-        if (pad.pausePressed && !prevPad.pausePressed) {
-          setPaused((p) => !p);
-        }
-        if (!pausedRef.current) {
-          if ((pad.actionA && !prevPad.actionA) || (pad.up && !prevPad.up)) {
-            triggerPulse();
-          }
-          if (pad.actionB && !prevPad.actionB) {
-            triggerDamp();
-          }
-          padDampHeld = pad.actionB || pad.down;
-        }
-      }
-      prevPadRef.current = {
-        actionA: pad.actionA,
-        actionB: pad.actionB,
-        up: pad.up,
-        pausePressed: pad.pausePressed,
-      };
-
+    const finishStage = () => {
       const s = simRef.current;
-      const stageDef = getStageForScore(s.score);
-      const isDamping =
-        dampHeldRef.current ||
-        dampKeyHeldRef.current ||
-        padDampHeld ||
-        dampTapTimerRef.current > 0;
+      s.phase = 'done';
+      const stars = starsFromCoins(s.coins);
+      const { record, newBest } = mergeBest(bestRef.current, s.score, s.stageIdx + 1, stars);
+      bestRef.current = record;
+      safeSetJson(BEST_KEY, record);
+      s.cardTimer = 0.55;
+      setHud((h) => ({ ...h, phase: 'done' }));
+      s.sparks.length = 0;
+      burst(sizeRef.current.w * 0.3, s.y, '#F6E29C', 28, 160);
+      if (soundRef.current) synthRef.current?.playLevelUp();
+      pendingCardRef.current = {
+        kind: 'stage',
+        stage: s.stageIdx,
+        stars,
+        score: s.score,
+        coins: s.coins,
+        best: record.score,
+        newBest,
+        campaignWin: s.stageIdx === STAGES.length - 1,
+      };
+    };
+
+    const crash = (px: number) => {
+      const s = simRef.current;
+      s.phase = 'clipped';
+      s.redFlash = 0.5;
+      s.cardTimer = 0.8;
+      s.clip = { x: px, y: s.y, t: 0.8 };
+      burst(px, s.y, '#EF4444', 22, 150);
+      burst(px, s.y, '#FCA5A5', 10, 70);
+      const { record, newBest } = mergeBest(bestRef.current, s.score, s.stageIdx + 1, 0);
+      bestRef.current = record;
+      safeSetJson(BEST_KEY, record);
+      if (soundRef.current) fxRef.current?.playClip();
+      pendingCardRef.current = {
+        kind: 'crash',
+        stage: s.stageIdx,
+        stars: 0,
+        score: s.score,
+        coins: s.coins,
+        best: record.score,
+        newBest,
+        campaignWin: false,
+      };
+      syncHud();
+    };
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.035, Math.max(0.001, (now - last) / 1000));
+      last = now;
+      const { w: W, h: H, dpr } = sizeRef.current;
+      const s = simRef.current;
+      const inp = inputRef.current;
+      const px = Math.max(76, Math.min(130, W * 0.3));
+
+      // gamepad
+      const pad = pollPrimaryGamepad();
+      const pp = prevPadRef.current;
+      let padGlide = false;
+      if (pad.connected) {
+        if (pad.pausePressed && !pp.pause) setPaused((p) => !p);
+        if ((pad.actionA && !pp.a) || (pad.up && !pp.up)) pressStart();
+        if (!pad.actionA && pp.a) pressEnd();
+        padGlide = pad.actionB || pad.down;
+      }
+      prevPadRef.current = { a: pad.actionA, b: pad.actionB, up: pad.up, pause: pad.pausePressed };
+
+      const glide =
+        s.phase === 'playing' &&
+        (padGlide || inp.hardGlide || (inp.downAt >= 0 && (now - inp.downAt) / 1000 > GLIDE_HOLD_SEC));
 
       if (!pausedRef.current) {
         s.time += dt;
-        if (s.bannerTimer > 0) s.bannerTimer = Math.max(0, s.bannerTimer - dt);
-        if (s.clipFlash > 0) s.clipFlash = Math.max(0, s.clipFlash - dt);
-        if (dampTapTimerRef.current > 0) {
-          dampTapTimerRef.current = Math.max(0, dampTapTimerRef.current - dt);
+        if (s.redFlash > 0) s.redFlash = Math.max(0, s.redFlash - dt);
+        if (s.clip.t > 0) s.clip.t = Math.max(0, s.clip.t - dt);
+        for (const f of s.flashes) f.t -= dt;
+        s.flashes = s.flashes.filter((f) => f.t > 0);
+        for (const sp of s.sparks) {
+          sp.x += sp.vx * dt;
+          sp.y += sp.vy * dt;
+          sp.life -= dt;
         }
-
-        if (s.sparks.length > 0) {
-          s.sparks = s.sparks
-            .map((sp) => ({
-              ...sp,
-              x: sp.x + sp.vx * dt,
-              y: sp.y + sp.vy * dt,
-              life: sp.life - dt,
-            }))
-            .filter((sp) => sp.life > 0);
-        }
-
-        if (s.phase === 'ready') {
-          s.scrollX = (s.scrollX + 65 * dt) % 38;
-          s.y = CANVAS_H / 2 + Math.sin(s.time * 3.2) * 18;
-          s.trail.push(s.y);
-          if (s.trail.length > TRAIL_LEN) s.trail.shift();
-        } else if (s.phase === 'playing') {
-          s.scrollX = (s.scrollX + stageDef.speed * dt) % 38;
-
-          const effGravity = isDamping ? GRAVITY * 0.46 : GRAVITY;
-          s.vy += effGravity * dt;
-          if (isDamping && s.vy > 0) {
-            s.vy = Math.min(s.vy * Math.exp(-7.5 * dt), 78);
-          } else {
-            s.vy = Math.min(s.vy, 340);
+        s.sparks = s.sparks.filter((sp) => sp.life > 0);
+        if (s.cardTimer > 0) {
+          s.cardTimer -= dt;
+          if (s.cardTimer <= 0 && pendingCardRef.current) {
+            setCard(pendingCardRef.current);
+            pendingCardRef.current = null;
           }
-          s.y += s.vy * dt;
+        }
 
-          s.trail.push(s.y);
-          if (s.trail.length > TRAIL_LEN) s.trail.shift();
+        const st = stageDef(s.stageIdx);
+        if (s.phase === 'ready') {
+          s.scroll += 40 * dt;
+          s.y = H / 2 + Math.sin(s.time * 3) * 14;
+          s.trail.push({ s: s.scroll, y: s.y });
+        } else if (s.phase === 'playing') {
+          s.scroll += st.speed * dt;
+          const p = stepPlayer({ y: s.y, vy: s.vy }, dt, glide);
+          s.y = p.y;
+          s.vy = p.vy;
+          s.trail.push({ s: s.scroll, y: s.y });
 
-          // Forgiving hitbox with -2.5px gentle margin
-          let clipped =
-            s.y - (PLAYER_R - HIT_MARGIN) < 8 || s.y + (PLAYER_R - HIT_MARGIN) > CANVAS_H - 8;
-
-          for (const rail of s.rails) {
-            rail.x -= stageDef.speed * dt;
-
-            const topH = rail.gapCenterY - rail.gapH / 2;
-            const botY = rail.gapCenterY + rail.gapH / 2;
-
-            if (rail.coinY !== null && !rail.coinCollected) {
-              const coinX = rail.x + rail.w / 2;
-              if (Math.hypot(PLAYER_X - coinX, s.y - rail.coinY) <= PLAYER_R + 12) {
-                rail.coinCollected = true;
-                s.score += 2;
-                s.bestScore = Math.max(s.bestScore, s.score);
-                spawnBurst(coinX, rail.coinY, '#FBBF24', 10);
-                if (sfxOnRef.current) fxRef.current?.playCoin();
-
-                const nextSt = getStageForScore(s.score);
-                if (nextSt.stage > s.stage) {
-                  s.stage = nextSt.stage;
-                  s.bannerText = `${nextSt.label} (${nextSt.gainDb})`;
-                  s.bannerTimer = 1.4;
-                  if (sfxOnRef.current) synthRef.current?.playLevelUp();
-                }
-                syncHud();
-              }
+          const r = PLAYER_R - HIT_MARGIN;
+          let clipped = s.y - r < RAIL_H || s.y + r > H - RAIL_H;
+          for (const g of s.gates) {
+            g.x -= st.speed * dt;
+            const topEdge = g.gapCenterY - g.gapH / 2;
+            const botEdge = g.gapCenterY + g.gapH / 2;
+            if (!g.coinTaken && Math.hypot(px - (g.x + g.w / 2), s.y - g.coinY) <= PLAYER_R + 12) {
+              g.coinTaken = true;
+              s.coins += 1;
+              s.score += COIN_POINTS;
+              burst(g.x + g.w / 2, g.coinY, '#FBBF24', 10, 90);
+              if (soundRef.current) fxRef.current?.playCoin();
+              syncHud();
             }
-
-            const inX =
-              PLAYER_X + PLAYER_R - HIT_MARGIN > rail.x &&
-              PLAYER_X - PLAYER_R + HIT_MARGIN < rail.x + rail.w;
-            if (
-              inX &&
-              (s.y - PLAYER_R + HIT_MARGIN < topH || s.y + PLAYER_R - HIT_MARGIN > botY)
-            ) {
-              clipped = true;
-            }
-
-            if (!rail.passed && rail.x + rail.w < PLAYER_X - PLAYER_R) {
-              rail.passed = true;
-              s.score += 1;
-              s.bestScore = Math.max(s.bestScore, s.score);
-              if (sfxOnRef.current) fxRef.current?.playCoin();
-
-              const nextSt = getStageForScore(s.score);
-              if (nextSt.stage > s.stage) {
-                s.stage = nextSt.stage;
-                s.bannerText = `${nextSt.label} (${nextSt.gainDb})`;
-                s.bannerTimer = 1.4;
-                if (sfxOnRef.current) synthRef.current?.playLevelUp();
-              }
+            const inX = px + r > g.x + 3 && px - r < g.x + g.w - 3;
+            if (inX && (s.y - r < topEdge || s.y + r > botEdge)) clipped = true;
+            if (!g.passed && g.x + g.w < px - PLAYER_R) {
+              g.passed = true;
+              s.passed += 1;
+              s.score += GATE_POINTS;
+              s.flashes.push({ x: g.x + g.w / 2, t: 0.3 });
+              if (soundRef.current) fxRef.current?.playCoin();
               syncHud();
             }
           }
+          const lastG = s.gates[s.gates.length - 1];
+          if (s.spawned < GATES_PER_STAGE && lastG && lastG.x + st.spacing < W + 40) spawnGate();
+          while (s.gates.length > 0 && s.gates[0].x + s.gates[0].w < -20) s.gates.shift();
 
-          if (s.rails.length > 0 && s.rails[0].x + s.rails[0].w < -12) {
-            s.rails.shift();
-            const lastX = s.rails[s.rails.length - 1]?.x ?? CANVAS_W;
-            const activeStage = getStageForScore(s.score);
-            s.rails.push(spawnRail(lastX + RAIL_SPACING, activeStage.gap));
-          }
-
-          if (clipped) {
-            s.phase = 'clipped';
-            s.clipFlash = 0.45;
-            s.bestScore = Math.max(s.bestScore, s.score);
-            spawnBurst(PLAYER_X, Math.max(14, Math.min(CANVAS_H - 14, s.y)), '#EF4444', 18);
-            if (sfxOnRef.current) fxRef.current?.playClip();
-            syncHud();
-          }
+          if (clipped) crash(px);
+          else if (s.passed >= GATES_PER_STAGE) finishStage();
         }
+        const cut = s.scroll - (px + 20);
+        while (s.trail.length > 2 && s.trail[1].s < cut) s.trail.shift();
       }
 
-      // Render True Analog CRT Oscilloscope Canvas
+      // ---------- render ----------
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
-      if (ctx) {
-        ctx.save();
-        ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+      if (canvas && ctx) {
+        if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+          canvas.width = Math.round(W * dpr);
+          canvas.height = Math.round(H * dpr);
+        }
+        let layers = layersRef.current;
+        if (!layers || layers.w !== W || layers.h !== H || layers.dpr !== dpr) {
+          layers = buildLayers(W, H, dpr);
+          layersRef.current = layers;
+        }
+        const col = PHOSPHOR[Math.min(PHOSPHOR.length - 1, s.stageIdx)];
+        const st = stageDef(s.stageIdx);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+        ctx.drawImage(layers.bg, 0, 0, W, H);
 
-        // Clip inside curved CRT phosphor screen perimeter
-        ctx.beginPath();
-        ctx.roundRect(0, 0, CANVAS_W, CANVAS_H, 18);
-        ctx.clip();
-
-        // Phosphor Glass Tube Deep Background
-        const tubeGrad = ctx.createRadialGradient(
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          24,
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          CANVAS_W * 0.72,
-        );
-        tubeGrad.addColorStop(0, '#0D2129');
-        tubeGrad.addColorStop(0.6, '#07131B');
-        tubeGrad.addColorStop(1, '#02070B');
-        ctx.fillStyle = tubeGrad;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-        ctx.fillStyle = stageDef.bgTint;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-        // Etched CRT Graticule Grid + Sub-division Crosshairs
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+        // scrolling vertical graticule
+        const div = W / 10;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
         ctx.lineWidth = 1;
-        for (let x = -s.scrollX; x <= CANVAS_W; x += 38) {
-          ctx.beginPath();
-          ctx.moveTo(x, 0);
-          ctx.lineTo(x, CANVAS_H);
-          ctx.stroke();
-        }
-        for (let y = 30; y < CANVAS_H; y += 30) {
-          ctx.beginPath();
-          ctx.moveTo(0, y);
-          ctx.lineTo(CANVAS_W, y);
-          ctx.stroke();
-        }
-
-        // Center 0V Reference Axis with Oscilloscope Sub-tick Marks
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
         ctx.beginPath();
-        ctx.moveTo(0, CANVAS_H / 2);
-        ctx.lineTo(CANVAS_W, CANVAS_H / 2);
-        ctx.stroke();
-        for (let tx = 8; tx < CANVAS_W; tx += 9.5) {
-          ctx.beginPath();
-          ctx.moveTo(tx, CANVAS_H / 2 - 2.5);
-          ctx.lineTo(tx, CANVAS_H / 2 + 2.5);
-          ctx.stroke();
+        for (let x = -(s.scroll % div); x < W; x += div) {
+          const xx = Math.round(x) + 0.5;
+          ctx.moveTo(xx, RAIL_H);
+          ctx.lineTo(xx, H - RAIL_H);
         }
-        for (let ty = 12; ty < CANVAS_H - 12; ty += 7.5) {
-          ctx.beginPath();
-          ctx.moveTo(CANVAS_W / 2 - 2.5, ty);
-          ctx.lineTo(CANVAS_W / 2 + 2.5, ty);
-          ctx.stroke();
-        }
-
-        // Gleaming Metallic +VDD / -VDD Electrode Boundary Rails
-        const topRailGrad = ctx.createLinearGradient(0, 0, 0, 8);
-        topRailGrad.addColorStop(0, '#475569');
-        topRailGrad.addColorStop(0.35, '#CBD5E1');
-        topRailGrad.addColorStop(0.65, '#991B1B');
-        topRailGrad.addColorStop(1, '#EF4444');
-        ctx.fillStyle = topRailGrad;
-        ctx.fillRect(0, 0, CANVAS_W, 8);
-
-        const botRailGrad = ctx.createLinearGradient(0, CANVAS_H - 8, 0, CANVAS_H);
-        botRailGrad.addColorStop(0, '#EF4444');
-        botRailGrad.addColorStop(0.35, '#991B1B');
-        botRailGrad.addColorStop(0.7, '#CBD5E1');
-        botRailGrad.addColorStop(1, '#334155');
-        ctx.fillStyle = botRailGrad;
-        ctx.fillRect(0, CANVAS_H - 8, CANVAS_W, 8);
-
-        // Champagne-gold electrode contact ribs
-        ctx.fillStyle = 'rgba(245, 220, 147, 0.55)';
-        for (let rx = 24; rx < CANVAS_W - 24; rx += 32) {
-          ctx.fillRect(rx, 1.5, 10, 2);
-          ctx.fillRect(rx, CANVAS_H - 3.5, 10, 2);
-        }
-
-        // Specular energized rail rim
-        ctx.strokeStyle = 'rgba(254, 202, 202, 0.82)';
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(0, 8);
-        ctx.lineTo(CANVAS_W, 8);
-        ctx.moveTo(0, CANVAS_H - 8);
-        ctx.lineTo(CANVAS_W, CANVAS_H - 8);
         ctx.stroke();
 
-        // Crisp +VDD / -VDD electrode labels
-        ctx.font = '800 6.5px JetBrains Mono, monospace';
-        ctx.fillStyle = '#FFF5C8';
-        ctx.fillText('+VDD', 14, 6.5);
-        ctx.fillText('-VDD', 14, CANVAS_H - 2);
-        ctx.textAlign = 'right';
-        ctx.fillText('+VDD', CANVAS_W - 14, 6.5);
-        ctx.fillText('-VDD', CANVAS_W - 14, CANVAS_H - 2);
-        ctx.textAlign = 'left';
-
-        // Electronic Component Obstacles (Resistors, Electrolytic Caps, Toroidal Inductors)
-        for (const rail of s.rails) {
-          const topH = rail.gapCenterY - rail.gapH / 2;
-          const botY = rail.gapCenterY + rail.gapH / 2;
-
-          drawElectronicComponent(ctx, rail.x, 8, topH, rail.w, rail.kind, true);
-          drawElectronicComponent(ctx, rail.x, botY, CANVAS_H - 8, rail.w, rail.kind, false);
-
-          if (rail.coinY !== null && !rail.coinCollected) {
-            const cx = rail.x + rail.w / 2;
-            const cy = rail.coinY + Math.sin(s.time * 5 + rail.x * 0.03) * 3;
-            ctx.save();
-            ctx.shadowColor = '#F5DC93';
-            ctx.shadowBlur = 12;
-            const coinGrad = ctx.createRadialGradient(cx - 3, cy - 3, 1, cx, cy, 11);
-            coinGrad.addColorStop(0, 'rgba(255, 248, 210, 0.55)');
-            coinGrad.addColorStop(0.55, 'rgba(212, 175, 55, 0.34)');
-            coinGrad.addColorStop(1, 'rgba(120, 85, 16, 0.55)');
+        // components and coins
+        for (const g of s.gates) {
+          if (g.x > W + 40) continue;
+          const topEdge = g.gapCenterY - g.gapH / 2;
+          const botEdge = g.gapCenterY + g.gapH / 2;
+          drawPartColumn(ctx, g.x, g.w, RAIL_H, topEdge, g.kind, g.variant);
+          drawPartColumn(ctx, g.x, g.w, botEdge, H - RAIL_H, g.kind, g.variant + 2);
+          if (!g.coinTaken) {
+            const cx = g.x + g.w / 2;
+            const cy = g.coinY + Math.sin(s.time * 5 + g.x * 0.03) * 2.5;
+            const cg = ctx.createRadialGradient(cx - 3, cy - 3, 1, cx, cy, 13);
+            cg.addColorStop(0, '#FFF8D2');
+            cg.addColorStop(0.5, '#D4AF37');
+            cg.addColorStop(1, '#7A5510');
+            ctx.fillStyle = 'rgba(245, 220, 147, 0.18)';
             ctx.beginPath();
-            ctx.arc(cx, cy, 10.5, 0, Math.PI * 2);
-            ctx.fillStyle = coinGrad;
+            ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = cg;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 12, 0, Math.PI * 2);
             ctx.fill();
             ctx.strokeStyle = '#FFF2B8';
-            ctx.lineWidth = 1.8;
+            ctx.lineWidth = 1.4;
             ctx.stroke();
-            ctx.shadowBlur = 0;
-            ctx.font = '800 7.5px JetBrains Mono, monospace';
-            ctx.fillStyle = '#FFFBEB';
+            ctx.fillStyle = '#3B2A06';
+            ctx.font = `800 10px ${FONT}`;
             ctx.textAlign = 'center';
-            ctx.fillText('6dB', cx, cy + 2.8);
-            ctx.restore();
+            ctx.fillText('dB', cx, cy + 3.5);
           }
         }
 
-        // Long Phosphor Persistence Signal Trail (multi-pass warm CRT bloom + afterglow)
-        if (s.trail.length > 1) {
-          const stepX = 1.28;
-          // Pass 0: Wide warm golden-phosphor ambient persistence halo
-          ctx.save();
-          ctx.beginPath();
-          for (let i = 0; i < s.trail.length; i += 1) {
-            const idxFromHead = s.trail.length - 1 - i;
-            const tx = PLAYER_X - idxFromHead * stepX;
-            const ty = s.trail[i] + Math.sin(s.time * 10 - i * 0.35) * 1.4;
-            if (i === 0) ctx.moveTo(tx, ty);
-            else ctx.lineTo(tx, ty);
-          }
-          ctx.strokeStyle = 'rgba(245, 220, 147, 0.14)';
-          ctx.lineWidth = 13;
-          ctx.lineCap = 'round';
+        // phosphor trace with persistence (alpha ramps with age)
+        const tr = s.trail;
+        if (tr.length > 1) {
+          const xAt = (p: TrailPt) => px - (s.scroll - p.s);
+          const x0 = Math.max(0, xAt(tr[0]));
+          const grad = ctx.createLinearGradient(x0, 0, px, 0);
+          const rgb = col;
+          grad.addColorStop(0, 'rgba(0,0,0,0)');
+          grad.addColorStop(1, rgb);
           ctx.lineJoin = 'round';
-          ctx.stroke();
-
-          // Pass 1: Lingering phosphor afterglow ghost
-          ctx.strokeStyle = stageDef.phosphor;
-          ctx.globalAlpha = 0.28;
-          ctx.lineWidth = 7.5;
-          ctx.stroke();
-          ctx.restore();
-
-          // Pass 2: Segmented fading phosphor bloom from tail to head
-          ctx.save();
           ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.shadowColor = stageDef.glow;
-          ctx.shadowBlur = 12;
-          for (let i = 1; i < s.trail.length; i += 1) {
-            const frac = i / (s.trail.length - 1);
-            const idx0 = s.trail.length - 1 - (i - 1);
-            const idx1 = s.trail.length - 1 - i;
-            const x0 = PLAYER_X - idx0 * stepX;
-            const x1 = PLAYER_X - idx1 * stepX;
-            const shimmer0 =
-              Math.sin(s.time * 16 - (i - 1) * 0.45) * (s.phase === 'playing' ? 1.3 : 0.6);
-            const shimmer1 =
-              Math.sin(s.time * 16 - i * 0.45) * (s.phase === 'playing' ? 1.3 : 0.6);
+          const path = () => {
             ctx.beginPath();
-            ctx.moveTo(x0, s.trail[i - 1] + shimmer0);
-            ctx.lineTo(x1, s.trail[i] + shimmer1);
-            ctx.strokeStyle = stageDef.phosphor;
-            ctx.globalAlpha = 0.12 + frac * 0.88;
-            ctx.lineWidth = 1.4 + frac * 2.1;
-            ctx.stroke();
-          }
-          ctx.restore();
-
-          // Pass 3: Razor-sharp bright electron core on most recent 32 samples
-          ctx.save();
-          ctx.beginPath();
-          const startCore = Math.max(0, s.trail.length - 32);
-          for (let i = startCore; i < s.trail.length; i += 1) {
-            const idxFromHead = s.trail.length - 1 - i;
-            const tx = PLAYER_X - idxFromHead * stepX;
-            const shimmer = Math.sin(s.time * 16 - i * 0.45) * (s.phase === 'playing' ? 1.3 : 0.6);
-            const ty = s.trail[i] + shimmer;
-            if (i === startCore) ctx.moveTo(tx, ty);
-            else ctx.lineTo(tx, ty);
-          }
-          ctx.strokeStyle = '#F8FAFC';
-          ctx.globalAlpha = 0.85;
-          ctx.lineWidth = 1.4;
+            tr.forEach((p, i) => {
+              const sh = Math.sin(s.time * 14 - i * 0.5) * 0.8;
+              if (i === 0) ctx.moveTo(xAt(p), p.y + sh);
+              else ctx.lineTo(xAt(p), p.y + sh);
+            });
+          };
+          ctx.globalAlpha = 0.16;
+          ctx.strokeStyle = grad;
+          ctx.lineWidth = 11;
+          path();
           ctx.stroke();
-          ctx.restore();
-        }
-
-        // V_sig Electron Beam Spot + Damping Ring
-        if (isDamping && s.phase === 'playing') {
-          ctx.beginPath();
-          ctx.arc(PLAYER_X, s.y, PLAYER_R + 6, 0, Math.PI * 2);
-          ctx.strokeStyle = '#FBBF24';
+          ctx.globalAlpha = 0.4;
+          ctx.lineWidth = 5;
+          path();
+          ctx.stroke();
+          ctx.globalAlpha = 0.95;
           ctx.lineWidth = 1.8;
-          ctx.setLineDash([4, 3]);
+          path();
           ctx.stroke();
-          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
         }
 
-        ctx.save();
-        ctx.shadowColor = s.phase === 'clipped' ? '#EF4444' : stageDef.glow;
-        ctx.shadowBlur = 16;
-        ctx.beginPath();
-        ctx.arc(PLAYER_X, s.y, PLAYER_R, 0, Math.PI * 2);
-        ctx.fillStyle = s.phase === 'clipped' ? '#EF4444' : '#FFFFFF';
-        ctx.fill();
-        ctx.strokeStyle = s.phase === 'clipped' ? '#FCA5A5' : stageDef.phosphor;
-        ctx.lineWidth = 2.4;
-        ctx.stroke();
-        ctx.restore();
+        // gate trigger flash
+        for (const f of s.flashes) {
+          const a = Math.max(0, f.t / 0.3);
+          ctx.fillStyle = `rgba(246, 226, 156, ${0.5 * a})`;
+          ctx.fillRect(f.x - 1, RAIL_H, 2, H - RAIL_H * 2);
+          ctx.fillStyle = `rgba(246, 226, 156, ${0.9 * a})`;
+          ctx.font = `800 10px ${FONT}`;
+          ctx.textAlign = 'center';
+          ctx.fillText('TRIG', f.x, RAIL_H + 30);
+        }
 
-        ctx.font = '800 8px JetBrains Mono, monospace';
-        ctx.fillStyle = stageDef.phosphor;
-        ctx.fillText('V_sig', PLAYER_X - 14, Math.max(20, s.y - 13));
+        // signal dot
+        if (s.phase !== 'clipped') {
+          const hg = ctx.createRadialGradient(px, s.y, 1, px, s.y, 22);
+          hg.addColorStop(0, col);
+          hg.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 0.55;
+          ctx.fillStyle = hg;
+          ctx.beginPath();
+          ctx.arc(px, s.y, 22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.beginPath();
+          ctx.arc(px, s.y, PLAYER_R - 2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          if (glide) {
+            ctx.setLineDash([4, 3]);
+            ctx.strokeStyle = '#FBBF24';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(px, s.y, PLAYER_R + 6, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+        }
 
-        // Sparks
+        // clipping burst: a sine hard-clipped flat on the crash point
+        if (s.clip.t > 0) {
+          const a = s.clip.t / 0.8;
+          ctx.strokeStyle = `rgba(239, 68, 68, ${a})`;
+          ctx.lineWidth = 2.4;
+          ctx.beginPath();
+          const amp = 26;
+          const lim = 15;
+          for (let i = -50; i <= 50; i += 2) {
+            const v = Math.max(-lim, Math.min(lim, amp * Math.sin(i * 0.16)));
+            if (i === -50) ctx.moveTo(s.clip.x + i, s.clip.y + v);
+            else ctx.lineTo(s.clip.x + i, s.clip.y + v);
+          }
+          ctx.stroke();
+        }
         for (const sp of s.sparks) {
-          ctx.globalAlpha = Math.max(0, sp.life / sp.maxLife);
+          ctx.globalAlpha = Math.max(0, sp.life / 0.5);
           ctx.fillStyle = sp.color;
           ctx.fillRect(sp.x - 1.8, sp.y - 1.8, 3.6, 3.6);
         }
         ctx.globalAlpha = 1;
 
-        // Scope HUD Telemetry Overlay
-        ctx.font = '700 8.5px JetBrains Mono, monospace';
-        ctx.fillStyle = stageDef.phosphor;
-        ctx.fillText(`CH1: ${stageDef.gainDb} · 2V/div`, 12, 21);
-        ctx.fillStyle = 'rgba(226, 232, 240, 0.74)';
-        ctx.textAlign = 'right';
-        ctx.fillText(`TRIG: AUTO · BEST ${s.bestScore}`, CANVAS_W - 12, 21);
+        // readouts
+        ctx.font = `700 10px ${FONT}`;
         ctx.textAlign = 'left';
+        ctx.fillStyle = col;
+        ctx.fillText(`CH1 ${st.gainDb} · 2V/div`, 10, RAIL_H + 14);
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.75)';
+        ctx.fillText(`GATE ${Math.min(s.passed + (s.phase === 'done' ? 0 : 1), GATES_PER_STAGE)}/${GATES_PER_STAGE}`, 10, H - RAIL_H - 8);
 
-        // Stage Up Banner
-        if (s.bannerTimer > 0 && s.phase === 'playing' && !pausedRef.current) {
-          ctx.save();
-          ctx.globalAlpha = Math.min(1, s.bannerTimer * 1.4);
-          ctx.fillStyle = 'rgba(4, 10, 14, 0.88)';
-          ctx.fillRect(CANVAS_W / 2 - 100, 32, 200, 22);
-          ctx.strokeStyle = stageDef.phosphor;
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(CANVAS_W / 2 - 100, 32, 200, 22);
-          ctx.font = '800 9.5px JetBrains Mono, monospace';
-          ctx.fillStyle = stageDef.phosphor;
-          ctx.textAlign = 'center';
-          ctx.fillText(s.bannerText, CANVAS_W / 2, 46);
-          ctx.restore();
-        }
-
+        // messages
         if (pausedRef.current) {
-          ctx.fillStyle = 'rgba(4, 10, 14, 0.76)';
-          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+          ctx.fillStyle = 'rgba(4, 10, 14, 0.7)';
+          ctx.fillRect(0, 0, W, H);
           ctx.textAlign = 'center';
-          ctx.font = '800 18px JetBrains Mono, monospace';
+          ctx.font = `800 18px ${FONT}`;
           ctx.fillStyle = '#F6E29C';
-          ctx.fillText('PAUSA', CANVAS_W / 2, CANVAS_H / 2 - 4);
-          ctx.font = '700 10px JetBrains Mono, monospace';
-          ctx.fillStyle = stageDef.phosphor;
-          ctx.fillText('Premi P o Riprendi per continuare', CANVAS_W / 2, CANVAS_H / 2 + 18);
-          ctx.textAlign = 'left';
-        } else if (s.phase === 'ready') {
+          ctx.fillText('PAUSA', W / 2, H / 2);
+        } else if (s.phase === 'ready' && !cardRef.current) {
+          const bw = Math.min(W - 24, 270);
+          const by = H * 0.62;
           ctx.fillStyle = 'rgba(4, 10, 14, 0.78)';
-          ctx.fillRect(CANVAS_W / 2 - 120, CANVAS_H / 2 + 28, 240, 44);
-          ctx.strokeStyle = stageDef.phosphor;
-          ctx.lineWidth = 1.4;
-          ctx.strokeRect(CANVAS_W / 2 - 120, CANVAS_H / 2 + 28, 240, 44);
+          ctx.fillRect(W / 2 - bw / 2, by, bw, 62);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.2;
+          ctx.strokeRect(W / 2 - bw / 2, by, bw, 62);
           ctx.textAlign = 'center';
-          ctx.font = '800 11.5px JetBrains Mono, monospace';
-          ctx.fillStyle = stageDef.phosphor;
-          ctx.fillText('TAP / PULSE PER INIZIARE', CANVAS_W / 2, CANVAS_H / 2 + 47);
-          ctx.font = '600 9.5px JetBrains Mono, monospace';
-          ctx.fillStyle = '#CBD5E1';
-          ctx.fillText('Evita i componenti · DAMP per planare', CANVAS_W / 2, CANVAS_H / 2 + 64);
-          ctx.textAlign = 'left';
-        } else if (s.phase === 'clipped') {
-          if (s.clipFlash > 0) {
-            ctx.fillStyle = `rgba(239, 68, 68, ${s.clipFlash * 0.45})`;
-            ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-          }
-          ctx.fillStyle = 'rgba(14, 6, 10, 0.84)';
-          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-          ctx.textAlign = 'center';
-          ctx.font = '800 18px JetBrains Mono, monospace';
-          ctx.fillStyle = '#EF4444';
-          ctx.fillText('HARD CLIPPING!', CANVAS_W / 2, CANVAS_H / 2 - 16);
-          ctx.font = '700 12px JetBrains Mono, monospace';
-          ctx.fillStyle = '#FDE68A';
-          ctx.fillText(
-            `SCORE ${s.score} · ${stageDef.gainDb} · BEST ${s.bestScore}`,
-            CANVAS_W / 2,
-            CANVAS_H / 2 + 8,
-          );
-          ctx.fillStyle = '#67E8F9';
-          ctx.fillText('Tocca schermo o PULSE per Riprovare', CANVAS_W / 2, CANVAS_H / 2 + 30);
-          ctx.textAlign = 'left';
+          ctx.font = `800 12px ${FONT}`;
+          ctx.fillStyle = col;
+          ctx.fillText(`STADIO ${st.stage} · ${st.gainDb}`, W / 2, by + 20);
+          ctx.font = `700 11px ${FONT}`;
+          ctx.fillStyle = '#E2E8F0';
+          ctx.fillText('Tocca per iniziare', W / 2, by + 38);
+          ctx.font = `600 10px ${FONT}`;
+          ctx.fillStyle = '#94A3B8';
+          ctx.fillText('tocca = impulso · tieni = plana', W / 2, by + 54);
         }
 
-        // Subtle CRT Scanlines
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
-        for (let sy = 0; sy < CANVAS_H; sy += 3) {
-          ctx.fillRect(0, sy, CANVAS_W, 1);
+        ctx.drawImage(layers.overlay, 0, 0, W, H);
+        if (s.redFlash > 0) {
+          ctx.fillStyle = `rgba(239, 68, 68, ${s.redFlash * 0.5})`;
+          ctx.fillRect(0, 0, W, H);
         }
-
-        // Curvilinear CRT Barrel Vignette + Optical Glass Reflection + Gold Rim
-        const vignette = ctx.createRadialGradient(
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          CANVAS_W * 0.3,
-          CANVAS_W * 0.5,
-          CANVAS_H * 0.5,
-          CANVAS_W * 0.68,
-        );
-        vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
-        vignette.addColorStop(0.75, 'rgba(0, 0, 0, 0.16)');
-        vignette.addColorStop(1, 'rgba(0, 0, 0, 0.62)');
-        ctx.fillStyle = vignette;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-        const glassSheen = ctx.createLinearGradient(0, 0, CANVAS_W * 0.8, CANVAS_H);
-        glassSheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-        glassSheen.addColorStop(0.28, 'rgba(255, 255, 255, 0.015)');
-        glassSheen.addColorStop(0.35, 'rgba(255, 255, 255, 0)');
-        glassSheen.addColorStop(1, 'rgba(0, 0, 0, 0.25)');
-        ctx.fillStyle = glassSheen;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
-        // Refined Brushed Dark-Metal CRT Bezel + Champagne-Gold Hardware Screws
-        const outerBezelGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-        outerBezelGrad.addColorStop(0, '#64748B');
-        outerBezelGrad.addColorStop(0.25, '#1E293B');
-        outerBezelGrad.addColorStop(0.5, '#334155');
-        outerBezelGrad.addColorStop(0.78, '#0F172A');
-        outerBezelGrad.addColorStop(1, '#475569');
-        ctx.strokeStyle = outerBezelGrad;
-        ctx.lineWidth = 6.5;
-        ctx.beginPath();
-        ctx.roundRect(1.5, 1.5, CANVAS_W - 3, CANVAS_H - 3, 18);
-        ctx.stroke();
-
-        // Inner champagne-gold & chrome chamfer ring
-        const innerRimGrad = ctx.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-        innerRimGrad.addColorStop(0, '#FFF5C8');
-        innerRimGrad.addColorStop(0.4, '#D4AF37');
-        innerRimGrad.addColorStop(0.75, '#94A3B8');
-        innerRimGrad.addColorStop(1, '#F5DC93');
-        ctx.strokeStyle = innerRimGrad;
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.roundRect(4.5, 4.5, CANVAS_W - 9, CANVAS_H - 9, 15);
-        ctx.stroke();
-
-        // 4 Subtle Champagne-Gold Slotted Corner Screws
-        for (const [scx, scy] of [
-          [11, 11],
-          [CANVAS_W - 11, 11],
-          [11, CANVAS_H - 11],
-          [CANVAS_W - 11, CANVAS_H - 11],
-        ]) {
-          const screwGrad = ctx.createRadialGradient(scx - 1, scy - 1, 0.3, scx, scy, 3.6);
-          screwGrad.addColorStop(0, '#FFF7D6');
-          screwGrad.addColorStop(0.55, '#D4AF37');
-          screwGrad.addColorStop(1, '#5C440C');
-          ctx.beginPath();
-          ctx.arc(scx, scy, 3.2, 0, Math.PI * 2);
-          ctx.fillStyle = screwGrad;
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
-          ctx.lineWidth = 0.9;
-          ctx.beginPath();
-          ctx.moveTo(scx - 1.8, scy - 1.2);
-          ctx.lineTo(scx + 1.8, scy + 1.2);
-          ctx.stroke();
-        }
-
-        ctx.restore();
       }
-
-      rafId = window.requestAnimationFrame(tick);
+      raf = window.requestAnimationFrame(tick);
     };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [pressEnd, pressStart, spawnGate, syncHud]);
 
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      window.cancelAnimationFrame(rafId);
-    };
-  }, [syncHud, triggerDamp, triggerPulse]);
+  const handleRetry = useCallback(() => {
+    const s = simRef.current;
+    startStage(s.stageIdx, s.stageStartScore);
+  }, [startStage]);
 
-  const activeStage = getStageForScore(hud.score);
+  const handleNext = useCallback(() => {
+    const s = simRef.current;
+    if (cardRef.current?.campaignWin) startStage(0, 0);
+    else startStage(s.stageIdx + 1, s.score);
+  }, [startStage]);
 
+  const st = stageDef(hud.stageIdx);
+  const chip = (label: string, value: string, color: string) => (
+    <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.15, minWidth: 0 }}>
+      <span style={{ fontSize: 10, fontWeight: 600, color: '#94A3B8' }}>{label}</span>
+      <span style={{ fontSize: 12, fontWeight: 800, color }}>{value}</span>
+    </span>
+  );
   const hudTop = (
     <div
       className="mono"
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 7,
+        gap: 12,
         height: 40,
-        padding: '0 8px',
+        padding: '0 10px',
         borderRadius: 12,
         whiteSpace: 'nowrap',
         overflow: 'hidden',
-        fontSize: '0.7rem',
-        fontWeight: 800,
-        color: '#E2E8F0',
-        background: activeStage.bgTint,
-        border: `1px solid ${activeStage.phosphor}`,
+        border: `1px solid ${PHOSPHOR[hud.stageIdx]}`,
+        background: 'rgba(4, 10, 14, 0.6)',
       }}
-      title={`${activeStage.gainDb} · SCORE ${hud.score} · BEST ${hud.bestScore}`}
     >
-      <span style={{ color: activeStage.phosphor }}>{hud.score}</span>
-      <span style={{ color: '#F6E29C' }}>B{hud.bestScore}</span>
-      {hud.damping && <span style={{ color: '#FCD34D' }}>DMP</span>}
+      {chip('Punti', String(hud.score), PHOSPHOR[hud.stageIdx])}
+      {chip('Best', String(hud.best), '#F6E29C')}
+      {chip('Stadio', st.gainDb, '#E2E8F0')}
     </div>
   );
 
-  const ctlBtn: CSSProperties = {
-    minHeight: 46,
-    padding: 0,
-    justifyContent: 'center',
-    fontWeight: 800,
-    fontSize: '0.78rem',
-    touchAction: 'none',
-  };
-
-  const overlayControls = (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '1.5fr 1.5fr 0.6fr 0.6fr',
-        gap: 4,
-        padding: '4px 0 0',
-      }}
-    >
-      <button
-        type="button"
-        className="btn btn-secondary mono"
-        style={ctlBtn}
-        onPointerDown={() => triggerPulse()}
-      >
-        PULSE
-      </button>
-      <button
-        type="button"
-        className="btn btn-primary mono"
-        style={ctlBtn}
-        onPointerDown={() => {
-          triggerDamp();
-          handleDampHold(true);
-        }}
-        onPointerUp={() => handleDampHold(false)}
-        onPointerLeave={() => handleDampHold(false)}
-        onPointerCancel={() => handleDampHold(false)}
-      >
-        DAMP
-      </button>
-      <button
-        type="button"
-        className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-        onClick={toggleMusic}
-        aria-pressed={musicOn}
-        aria-label="Attiva o disattiva musica"
-        style={ctlBtn}
-      >
-        <Music size={15} />
-      </button>
-      <button
-        type="button"
-        className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-        onClick={() => setSfxOn((p) => !p)}
-        aria-pressed={sfxOn}
-        aria-label="Attiva o disattiva SFX"
-        style={ctlBtn}
-      >
-        {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
-      </button>
-    </div>
-  );
+  const taglines = [
+    'Cristallino. Il tuo oscilloscopio è commosso.',
+    'Buono. Il rumore di fondo ha ancora qualcosa da dire.',
+    'Passato. Con un po’ di terapia di gruppo.',
+  ];
 
   return (
     <ArcadeStage
       title="Oscilloscope Flappy · Analog CRT"
-      subtitle={`${activeStage.label} · ${activeStage.gainDb}`}
-      tutorialHint="Tap o PULSE per spinta verso l'alto · Tieni DAMP per planare tra resistori e condensatori"
+      subtitle="Tocca = impulso · tieni premuto = plana"
+      tutorialHint="Tocca lo schermo per dare un impulso al segnale, tieni premuto per planare. Passa tra i componenti e raccogli i dB."
       paused={paused}
-      onTogglePause={handleTogglePause}
-      onRestart={resetScope}
-      preferLandscape
+      onTogglePause={() => setPaused((p) => !p)}
+      onRestart={fullRestart}
       hudTop={hudTop}
-      overlayControls={overlayControls}
     >
       <div
+        ref={boxRef}
         style={{
           position: 'relative',
           width: '100%',
@@ -1252,27 +690,134 @@ export function OscilloscopeFlappyGame() {
           overflow: 'hidden',
           background: '#03070C',
           borderRadius: 12,
+          touchAction: 'none',
+          userSelect: 'none',
+          WebkitUserSelect: 'none',
+          cursor: 'pointer',
         }}
+        onPointerDown={(e) => {
+          e.preventDefault();
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            /* ignore */
+          }
+          pressStart();
+        }}
+        onPointerUp={pressEnd}
+        onPointerCancel={pressEnd}
+        onContextMenu={(e) => e.preventDefault()}
+        data-testid="osc-field"
       >
         <canvas
           ref={canvasRef}
-          width={CANVAS_W * DPR}
-          height={CANVAS_H * DPR}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+        />
+        <button
+          type="button"
+          className="btn btn-ghost"
+          aria-label={soundOn ? 'Disattiva audio' : 'Attiva audio'}
+          aria-pressed={soundOn}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => setSoundOn((v) => !v)}
           style={{
             position: 'absolute',
-            inset: 0,
-            width: '100%',
-            height: '100%',
-            objectFit: 'contain',
-            display: 'block',
-            cursor: 'pointer',
-            touchAction: 'none',
+            right: 8,
+            bottom: 16,
+            width: 40,
+            height: 40,
+            minHeight: 40,
+            padding: 0,
+            justifyContent: 'center',
+            borderRadius: 20,
+            background: 'rgba(4, 10, 14, 0.55)',
           }}
-          onPointerDown={(e) => {
-            e.preventDefault();
-            triggerPulse();
-          }}
-        />
+        >
+          {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
+        </button>
+
+        {card && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: 10,
+              background: 'rgba(3, 7, 14, 0.66)',
+              backdropFilter: 'blur(3px)',
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="card-frame-legendary" data-testid="level-card" style={{ width: 'min(100%, 280px)', maxHeight: '100%' }}>
+              <div className="card-frame-inner" style={{ alignItems: 'center', textAlign: 'center', gap: 6, padding: '10px 12px 12px' }}>
+                <span className="mono" style={{ fontSize: '0.66rem', letterSpacing: '0.14em', color: card.kind === 'crash' ? '#FCA5A5' : '#F6E29C' }}>
+                  {card.kind === 'crash'
+                    ? 'CLIPPING'
+                    : card.campaignWin
+                      ? 'CAMPAGNA COMPLETATA'
+                      : `STADIO ${card.stage + 1}/${STAGES.length}`}
+                </span>
+                <h3 className="collector-title" style={{ fontSize: '1rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {card.kind === 'crash' ? null : card.campaignWin ? <Trophy size={18} /> : <Sparkles size={16} />}
+                  {card.kind === 'crash' ? 'Segnale saturato' : `${STAGES[card.stage].gainDb} agganciato`}
+                </h3>
+                <hr className="collector-divider" />
+                {card.kind === 'stage' && (
+                  <div style={{ display: 'flex', gap: 6 }} aria-label={`${card.stars} stelle su 3`}>
+                    {[1, 2, 3].map((n) => (
+                      <Star
+                        key={n}
+                        size={30}
+                        strokeWidth={1.6}
+                        color={n <= card.stars ? '#F6E29C' : '#475569'}
+                        fill={n <= card.stars ? '#D4AF37' : 'transparent'}
+                        style={{ filter: n <= card.stars ? 'drop-shadow(0 0 6px rgba(212,175,55,0.7))' : 'none' }}
+                      />
+                    ))}
+                  </div>
+                )}
+                <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
+                  <div>
+                    PUNTI {card.score} · dB {card.coins}/{GATES_PER_STAGE}
+                  </div>
+                  <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
+                    {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}
+                    {card.best}
+                  </div>
+                </div>
+                <p className="collector-tagline" style={{ fontSize: '0.72rem' }}>
+                  {card.kind === 'crash'
+                    ? 'Il picco è finito sul componente. Ritenta lo stadio.'
+                    : taglines[3 - card.stars]}
+                </p>
+                <div style={{ display: 'flex', gap: 8, marginTop: 2, width: '100%' }}>
+                  <button
+                    type="button"
+                    className={`btn ${card.kind === 'crash' ? 'btn-primary' : 'btn-ghost'}`}
+                    onClick={handleRetry}
+                    style={{ flex: 1, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}
+                  >
+                    <RotateCcw size={15} />
+                    <span>Riprova</span>
+                  </button>
+                  {card.kind === 'stage' && (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleNext}
+                      style={{ flex: 1.2, minHeight: 44, padding: '6px 10px', fontWeight: 700, justifyContent: 'center' }}
+                    >
+                      <span>{card.campaignWin ? 'Da capo' : 'Avanti'}</span>
+                      <ChevronRight size={16} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </ArcadeStage>
   );
