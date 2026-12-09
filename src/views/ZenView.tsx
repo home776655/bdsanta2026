@@ -708,14 +708,10 @@ export function ZenView({ initialSessionId, onSessionChange }: ZenViewProps) {
   const triggerAbortEasterEgg = useCallback((): string | null => {
     if (
       !activeSession ||
-      elapsedSec < 4 ||
-      elapsedSec >= activeSession.durationSec - 4 ||
+      elapsedSec < 1.5 ||
+      elapsedSec >= activeSession.durationSec - 3 ||
       ZEN_ABORT_PHRASES.length === 0
     ) {
-      return null;
-    }
-    // Occasional Easter egg (~65% on early interruption)
-    if (Math.random() > 0.65) {
       return null;
     }
     const picked = pickWithoutRecentRepeat(ZEN_ABORT_PHRASES, 'zen-abort', 0.5);
