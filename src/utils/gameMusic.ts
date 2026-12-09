@@ -6,6 +6,7 @@
  */
 import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from './audioSettings';
 import { logger } from './logger';
+import { trackGain } from './musicLoudness';
 
 export const GAME_MUSIC_VOL = 0.6; // same base level as the Zen music (musicPlayer BASE_VOL)
 export const GAME_MUSIC_FADE_IN_MS = 800;
@@ -38,11 +39,21 @@ let gameId: string | null = null;
 let generation = 0;
 let exists = false;
 let gestured = false;
+/** Sticky: the page already had a user gesture (the click that opened this view counts). */
+let everGestured = false;
+
+function pageHasUserActivation(): boolean {
+  if (everGestured) return true;
+  const ua = typeof navigator !== 'undefined' ? (navigator as Navigator & { userActivation?: { hasBeenActive?: boolean } }).userActivation : undefined;
+  return ua?.hasBeenActive === true;
+}
 let paused = false;
 let hidden = false;
 let muted = isGlobalAudioMuted();
 let audio: HTMLAudioElement | null = null;
 let volume = 0;
+/** Target volume of the open track: base level times its loudness-matching gain. */
+let targetVol = GAME_MUSIC_VOL;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
 let cleanups: Array<() => void> = [];
 
@@ -171,7 +182,7 @@ function sync(): void {
         const p = a.play();
         void Promise.resolve(p).then(
           () => {
-            if (gen === generation && shouldPlay()) fadeTo(GAME_MUSIC_VOL, GAME_MUSIC_FADE_IN_MS);
+            if (gen === generation && shouldPlay()) fadeTo(targetVol, GAME_MUSIC_FADE_IN_MS);
           },
           (err: unknown) => {
             if (gen !== generation) return;
@@ -183,7 +194,7 @@ function sync(): void {
         gestured = false;
       }
     } else {
-      fadeTo(GAME_MUSIC_VOL, GAME_MUSIC_FADE_IN_MS);
+      fadeTo(targetVol, GAME_MUSIC_FADE_IN_MS);
     }
   } else if (!a.paused) {
     const gen = generation;
@@ -224,8 +235,11 @@ export function startGameMusic(id: string, opts: GameMusicOptions = {}): void {
   hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
   muted = isGlobalAudioMuted();
   const gen = generation;
+  // A gesture before this view opened (Back, logo, card tap) already unlocked autoplay.
+  gestured = pageHasUserActivation();
 
   const onGesture = () => {
+    everGestured = true;
     if (gestured) return;
     gestured = true;
     sync();
@@ -282,6 +296,7 @@ export function startGameMusic(id: string, opts: GameMusicOptions = {}): void {
       }
     }
     audio = a;
+    targetVol = Math.min(1, GAME_MUSIC_VOL * trackGain(url));
     setVolume(0);
     exists = true;
     sync();

@@ -1,3 +1,4 @@
+import { trackGain } from './musicLoudness';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class FakeAudio {
@@ -77,7 +78,7 @@ describe('gameMusic', () => {
     await flush();
     expect(FakeAudio.last?.paused).toBe(false);
     vi.advanceTimersByTime(900);
-    expect(FakeAudio.last?.volume).toBeCloseTo(gm.GAME_MUSIC_VOL, 2);
+    expect(FakeAudio.last?.volume).toBeCloseTo(Math.min(1, gm.GAME_MUSIC_VOL * trackGain(gm.getGameMusicUrl('phase-lock'))), 2);
   });
 
   it('stays silent and inactive when the file is missing (SPA html fallback)', async () => {

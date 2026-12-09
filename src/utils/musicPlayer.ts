@@ -1,5 +1,6 @@
 import type { MusicTrack } from '../types';
 import { logger } from './logger';
+import { trackGain } from './musicLoudness';
 
 export type MusicState = {
   playing: boolean;
@@ -30,6 +31,7 @@ let currentState: MusicState = {
 
 let currentAudio: HTMLAudioElement | null = null;
 let currentVolume = 0;
+let currentGain = 1;
 let isDucked = false;
 let musicGeneration = 0;
 let fadeTimer: ReturnType<typeof setInterval> | null = null;
@@ -137,7 +139,7 @@ function getTargetVolume(): number {
   if (currentState.muted) {
     return 0;
   }
-  return isDucked ? DUCK_VOL : BASE_VOL;
+  return (isDucked ? DUCK_VOL : BASE_VOL) * currentGain;
 }
 
 function applyAudioVolume(volume: number): void {
@@ -200,6 +202,7 @@ function cleanupAudioElement(): void {
     currentAudio = null;
   }
   currentVolume = 0;
+  currentGain = 1;
 }
 
 function buildRandomCandidateOrder(
@@ -263,6 +266,7 @@ async function playRandomFromPool(
       audio.preload = 'auto';
       audio.muted = currentState.muted;
       currentAudio = audio;
+      currentGain = trackGain(url);
       applyAudioVolume(0);
 
       audio.onended = () => {
