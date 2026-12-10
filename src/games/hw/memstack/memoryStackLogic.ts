@@ -5,7 +5,23 @@ export type Grid = Array<Array<BlockId | null>>;
 export const COLS = 10;
 export const ROWS = 20;
 export const MAX_LEVEL = 8;
+/** Lines to clear inside each level (index = level - 1). Taller targets keep a level alive for 60-120 s. */
+export const LEVEL_LINES: readonly number[] = [7, 9, 10, 12, 13, 15, 17, 18];
+/** Kept for the legacy 5 lines baseline (star thresholds are normalised against it). */
 export const LINES_PER_LEVEL = 5;
+export function linesForLevel(level: number): number {
+  return LEVEL_LINES[Math.max(0, Math.min(MAX_LEVEL, level) - 1)];
+}
+/** Total lines cleared at the end of `level`. */
+export function cumulativeLines(level: number): number {
+  let t = 0;
+  for (let l = 1; l <= Math.min(MAX_LEVEL, level); l += 1) t += linesForLevel(l);
+  return t;
+}
+/** Lines already cleared inside `level` (clamped to the level target) given total `lines`. */
+export function linesInLevel(level: number, lines: number): number {
+  return Math.max(0, Math.min(linesForLevel(level), lines - cumulativeLines(level - 1)));
+}
 
 export const BLOCK_MATRIX: Record<BlockId, number[][]> = {
   INT8: [[0, 0, 0, 0], [1, 1, 1, 1], [0, 0, 0, 0], [0, 0, 0, 0]],
@@ -69,6 +85,20 @@ export function landingY(grid: Grid, p: ActivePiece): number {
   return y;
 }
 
+/** Number of empty cells left directly under the piece when it rests at (x, y): 0 means a perfect, flush placement. */
+export function holesUnder(grid: Grid, p: ActivePiece): number {
+  let holes = 0;
+  for (let c = 0; c < p.matrix[0].length; c += 1) {
+    let low = -1;
+    for (let r = 0; r < p.matrix.length; r += 1) if (p.matrix[r][c]) low = r;
+    if (low < 0) continue;
+    const gy = p.y + low + 1;
+    const gx = p.x + c;
+    if (gy >= 0 && gy < ROWS && grid[gy][gx] === null) holes += 1;
+  }
+  return holes;
+}
+
 export function findFullRows(grid: Grid): number[] {
   const rows: number[] = [];
   for (let r = 0; r < ROWS; r += 1) if (grid[r].every((c) => c !== null)) rows.push(r);
@@ -88,7 +118,7 @@ export function lineScore(cleared: number, level: number): number {
 }
 
 /** Seconds per gravity step, 8 levels from relaxed to frantic. */
-export const FALL_INTERVALS: readonly number[] = [0.8, 0.66, 0.54, 0.44, 0.35, 0.27, 0.2, 0.14];
+export const FALL_INTERVALS: readonly number[] = [0.8, 0.72, 0.64, 0.57, 0.5, 0.44, 0.38, 0.33];
 export function fallInterval(level: number): number {
   return FALL_INTERVALS[Math.max(0, Math.min(MAX_LEVEL, level) - 1)];
 }
@@ -96,7 +126,7 @@ export function fallInterval(level: number): number {
 /** Stars from the score earned inside one level (normalised by the level multiplier). */
 export const STAR_NORM: readonly [number, number] = [650, 950];
 export function starsFromLevelScore(level: number, gained: number): 1 | 2 | 3 {
-  const norm = gained / Math.max(1, level);
+  const norm = (gained / Math.max(1, level)) * (LINES_PER_LEVEL / linesForLevel(level));
   if (norm >= STAR_NORM[1]) return 3;
   if (norm >= STAR_NORM[0]) return 2;
   return 1;
@@ -119,7 +149,20 @@ export function mergeBest(
 
 /** Level reached after `lines` cleared (1..8). */
 export function levelForLines(lines: number): number {
-  return Math.min(MAX_LEVEL, 1 + Math.floor(lines / LINES_PER_LEVEL));
+  let l = 1;
+  while (l < MAX_LEVEL && lines >= cumulativeLines(l)) l += 1;
+  return l;
+}
+
+/**
+ * Estimated seconds a good touch player needs to clear a level: pieces = lines * 10 cells / 4 (+10% for
+ * leftovers), each piece costs aiming time plus part of the natural fall, each line clear costs the eject animation.
+ */
+export function estimateLevelSeconds(level: number): number {
+  const lines = linesForLevel(level);
+  const pieces = lines * (COLS / 4) * 1.1;
+  const perPiece = 1.1 + 13 * fallInterval(level) * 0.2;
+  return pieces * perPiece + lines * 0.55;
 }
 
 /** Detects a flick: samples [{t ms, y px}] -> true when fast and long enough downward. */

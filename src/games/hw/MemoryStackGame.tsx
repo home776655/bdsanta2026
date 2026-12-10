@@ -7,7 +7,10 @@ import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audio
 import { safeGetJson, safeSetJson } from '../../utils/storage';
 import {
   COLS,
-  LINES_PER_LEVEL,
+  cumulativeLines,
+  holesUnder,
+  linesForLevel,
+  linesInLevel,
   MAX_LEVEL,
   ROWS,
   collides,
@@ -57,6 +60,10 @@ interface Particle {
   maxLife: number;
   size: number;
   color: string;
+  shape?: 'chip' | 'star';
+  rot?: number;
+  vr?: number;
+  g?: number;
 }
 interface Eject {
   row: number;
@@ -93,7 +100,7 @@ function shade(hex: string, amt: number): string {
 
 const spriteCache = new Map<string, HTMLCanvasElement>();
 
-/** Glossy DDR module cell: PCB body, coloured heat spreader, two chips, gold contacts. */
+/** One cell of a DDR stick: green PCB, anodised heat spreader with bevel, two black chips with legs, gold fingers. */
 function getSprite(id: BlockId, size: number): HTMLCanvasElement {
   const key = `${id}:${size}`;
   const hit = spriteCache.get(key);
@@ -104,82 +111,106 @@ function getSprite(id: BlockId, size: number): HTMLCanvasElement {
   const c = cv.getContext('2d');
   if (!c) return cv;
   const col = COLORS[id];
-  const p = Math.max(1, size * 0.04);
+  const p = Math.max(1, size * 0.05);
   const x = p;
   const y = p;
   const s = size - p * 2;
-  const rr = s * 0.13;
-  // PCB body
+  const rr = s * 0.14;
+  const lw = Math.max(0.6, size * 0.014);
+  // PCB body (soft green, darker at the bottom)
   const pcb = c.createLinearGradient(0, y, 0, y + s);
-  pcb.addColorStop(0, '#17493c');
-  pcb.addColorStop(1, '#06201a');
+  pcb.addColorStop(0, '#1e6b52');
+  pcb.addColorStop(1, '#0a3226');
   c.fillStyle = pcb;
   c.beginPath();
   c.roundRect(x, y, s, s, rr);
   c.fill();
-  // heat spreader plate in the accent colour
-  const px = x + s * 0.09;
-  const py = y + s * 0.08;
-  const pw = s * 0.82;
-  const ph = s * 0.5;
+  // heat spreader: rounded plate with bevel, highlight and brushed texture
+  const px = x + s * 0.07;
+  const py = y + s * 0.07;
+  const pw = s * 0.86;
+  const ph = s * 0.52;
   const plate = c.createLinearGradient(0, py, 0, py + ph);
-  plate.addColorStop(0, shade(col, 0.5));
-  plate.addColorStop(0.45, col);
-  plate.addColorStop(1, shade(col, -0.45));
+  plate.addColorStop(0, shade(col, 0.55));
+  plate.addColorStop(0.3, shade(col, 0.1));
+  plate.addColorStop(0.7, col);
+  plate.addColorStop(1, shade(col, -0.5));
   c.fillStyle = plate;
   c.beginPath();
-  c.roundRect(px, py, pw, ph, s * 0.07);
+  c.roundRect(px, py, pw, ph, s * 0.09);
   c.fill();
-  // brushed lines
-  c.strokeStyle = 'rgba(255,255,255,0.16)';
-  c.lineWidth = Math.max(0.5, size * 0.012);
-  for (let i = 1; i < 4; i += 1) {
+  c.strokeStyle = 'rgba(255,255,255,0.14)';
+  c.lineWidth = lw;
+  for (let i = 1; i < 5; i += 1) {
     c.beginPath();
-    c.moveTo(px + pw * 0.08, py + (ph * i) / 4);
-    c.lineTo(px + pw * 0.92, py + (ph * i) / 4);
+    c.moveTo(px + pw * 0.07, py + (ph * i) / 5);
+    c.lineTo(px + pw * 0.93, py + (ph * i) / 5);
     c.stroke();
   }
-  // two memory chips
+  c.strokeStyle = 'rgba(255,255,255,0.55)';
+  c.beginPath();
+  c.moveTo(px + s * 0.08, py + lw);
+  c.lineTo(px + pw - s * 0.08, py + lw);
+  c.stroke();
+  c.strokeStyle = 'rgba(0,0,0,0.4)';
+  c.beginPath();
+  c.moveTo(px + s * 0.06, py + ph - lw);
+  c.lineTo(px + pw - s * 0.06, py + ph - lw);
+  c.stroke();
+  // status LED
+  c.fillStyle = 'rgba(255,255,255,0.85)';
+  c.beginPath();
+  c.arc(px + pw - s * 0.1, py + ph * 0.5, Math.max(0.8, s * 0.035), 0, Math.PI * 2);
+  c.fill();
+  // two black memory chips with legs and specular edge
   for (let i = 0; i < 2; i += 1) {
-    const cx = x + s * (0.13 + i * 0.44);
-    const cy = y + s * 0.62;
+    const cx = x + s * (0.12 + i * 0.45);
+    const cy = y + s * 0.64;
     const cw = s * 0.34;
     const ch = s * 0.17;
+    c.fillStyle = 'rgba(0,0,0,0.5)';
+    c.fillRect(cx + 0.5, cy + 1, cw, ch);
     const g = c.createLinearGradient(0, cy, 0, cy + ch);
-    g.addColorStop(0, '#2a3140');
-    g.addColorStop(1, '#05070b');
+    g.addColorStop(0, '#323a4a');
+    g.addColorStop(0.4, '#10141c');
+    g.addColorStop(1, '#030507');
     c.fillStyle = g;
-    c.fillRect(cx, cy, cw, ch);
-    c.fillStyle = 'rgba(255,255,255,0.28)';
-    c.fillRect(cx, cy, cw, Math.max(0.6, size * 0.014));
-    c.fillStyle = 'rgba(255,255,255,0.5)';
-    c.fillRect(cx + cw * 0.08, cy + ch * 0.2, cw * 0.1, cw * 0.1);
+    c.beginPath();
+    c.roundRect(cx, cy, cw, ch, s * 0.025);
+    c.fill();
+    c.fillStyle = 'rgba(255,255,255,0.4)';
+    c.fillRect(cx + cw * 0.06, cy, cw * 0.88, Math.max(0.6, size * 0.014));
+    c.fillStyle = 'rgba(255,255,255,0.45)';
+    c.fillRect(cx + cw * 0.1, cy + ch * 0.25, cw * 0.09, cw * 0.09);
+    c.fillStyle = '#b8bcc6';
+    for (let k = 0; k < 4; k += 1) c.fillRect(cx + cw * (0.1 + k * 0.24), cy + ch, cw * 0.1, Math.max(0.7, s * 0.03));
   }
-  // gold contacts
-  const gold = c.createLinearGradient(0, y + s * 0.86, 0, y + s * 0.97);
-  gold.addColorStop(0, '#FFF1B0');
-  gold.addColorStop(0.5, '#D4AF37');
-  gold.addColorStop(1, '#8a6a14');
+  // gold fingers with specular
+  const fy = y + s * 0.87;
+  const gold = c.createLinearGradient(0, fy, 0, fy + s * 0.11);
+  gold.addColorStop(0, '#FFF6C4');
+  gold.addColorStop(0.45, '#E2B93B');
+  gold.addColorStop(1, '#7d5c10');
   c.fillStyle = gold;
-  for (let i = 0; i < 5; i += 1) c.fillRect(x + s * (0.1 + i * 0.17), y + s * 0.86, s * 0.11, s * 0.11);
-  // gloss and edge
+  for (let i = 0; i < 5; i += 1) c.fillRect(x + s * (0.09 + i * 0.172), fy, s * 0.12, s * 0.1);
+  // gloss and outline
   c.save();
   c.beginPath();
   c.roundRect(x, y, s, s, rr);
   c.clip();
   const gl = c.createLinearGradient(x, y, x + s * 0.8, y + s * 0.9);
-  gl.addColorStop(0, 'rgba(255,255,255,0.42)');
-  gl.addColorStop(0.45, 'rgba(255,255,255,0.05)');
-  gl.addColorStop(1, 'rgba(255,255,255,0)');
+  gl.addColorStop(0, 'rgba(255,255,255,0.38)');
+  gl.addColorStop(0.4, 'rgba(255,255,255,0.04)');
+  gl.addColorStop(1, 'rgba(0,0,0,0.18)');
   c.fillStyle = gl;
-  c.fillRect(x, y, s, s * 0.62);
+  c.fillRect(x, y, s, s);
   c.restore();
-  c.strokeStyle = 'rgba(255,255,255,0.38)';
+  c.strokeStyle = 'rgba(255,255,255,0.32)';
   c.lineWidth = Math.max(0.7, size * 0.02);
   c.beginPath();
   c.roundRect(x + 0.5, y + 0.5, s - 1, s - 1, rr);
   c.stroke();
-  c.strokeStyle = 'rgba(0,0,0,0.55)';
+  c.strokeStyle = 'rgba(0,0,0,0.6)';
   c.beginPath();
   c.roundRect(x, y, s, s, rr);
   c.stroke();
@@ -196,65 +227,153 @@ function computeLayout(w: number, h: number, dpr: number): Layout {
   return { w, h, dpr, cell, wx: Math.round((w - ww) / 2), wy: Math.round((h - wh) / 2), ww, wh, rail };
 }
 
-/** Motherboard backdrop (static), cached per size. */
+/** Motherboard backdrop (static, cached per size): green PCB, VRM, capacitors, heatsink, DIMM socket housing. */
 function buildBackdrop(L: Layout): HTMLCanvasElement {
   const cv = document.createElement('canvas');
-  cv.width = Math.round(L.w * L.dpr);
-  cv.height = Math.round(L.h * L.dpr);
+  cv.width = Math.round((L.w + 8) * L.dpr);
+  cv.height = Math.round((L.h + 8) * L.dpr);
   const c = cv.getContext('2d');
   if (!c) return cv;
   c.scale(L.dpr, L.dpr);
+  c.translate(4, 4); // 4 px bleed on each side for the parallax sway
   const bg = c.createLinearGradient(0, 0, L.w, L.h);
-  bg.addColorStop(0, '#0b1730');
-  bg.addColorStop(0.55, '#07101f');
-  bg.addColorStop(1, '#040a15');
+  bg.addColorStop(0, '#12402f');
+  bg.addColorStop(0.5, '#0b2e23');
+  bg.addColorStop(1, '#061a14');
   c.fillStyle = bg;
-  c.fillRect(0, 0, L.w, L.h);
-  // PCB traces (deterministic pseudo random)
-  let seed = 7;
+  c.fillRect(-4, -4, L.w + 8, L.h + 8);
+  // soft warm key light from the top left
+  const key = c.createRadialGradient(L.w * 0.2, L.h * 0.05, 4, L.w * 0.2, L.h * 0.05, L.h * 0.9);
+  key.addColorStop(0, 'rgba(255,236,190,0.20)');
+  key.addColorStop(1, 'rgba(255,236,190,0)');
+  c.fillStyle = key;
+  c.fillRect(-4, -4, L.w + 8, L.h + 8);
+  let seed = 11;
   const rnd = () => {
     seed = (seed * 16807) % 2147483647;
     return seed / 2147483647;
   };
-  c.lineWidth = 1.2;
+  // fine PCB traces in pairs, with a thin highlight under each
+  c.lineWidth = 1.3;
   for (let i = 0; i < 26; i += 1) {
-    const side = i % 2 === 0 ? 0 : 1;
+    const side = i % 2;
     const y = rnd() * L.h;
-    const len = 14 + rnd() * (L.wx - 18);
+    const len = 14 + rnd() * Math.max(6, L.wx - 18);
     const x0 = side === 0 ? 2 : L.w - 2;
     const dir = side === 0 ? 1 : -1;
-    c.strokeStyle = i % 5 === 0 ? 'rgba(0,230,255,0.16)' : 'rgba(212,175,55,0.16)';
+    const jog = rnd() > 0.5 ? 6 : -6;
+    for (const o of [0, 3.2]) {
+      c.strokeStyle = i % 5 === 0 ? 'rgba(120,235,225,0.20)' : 'rgba(230,190,90,0.22)';
+      c.beginPath();
+      c.moveTo(x0, y + o);
+      c.lineTo(x0 + dir * len * 0.6, y + o);
+      c.lineTo(x0 + dir * len * 0.6 + dir * 6, y + o + jog);
+      c.lineTo(x0 + dir * len, y + o + jog);
+      c.stroke();
+    }
+    const pg = c.createRadialGradient(x0 + dir * len - 0.5, y + jog - 0.5, 0.2, x0 + dir * len, y + jog, 2.4);
+    pg.addColorStop(0, '#FFF1B0');
+    pg.addColorStop(1, '#8a6a14');
+    c.fillStyle = pg;
     c.beginPath();
-    c.moveTo(x0, y);
-    c.lineTo(x0 + dir * len * 0.6, y);
-    c.lineTo(x0 + dir * len * 0.6 + dir * 6, y + (rnd() > 0.5 ? 6 : -6));
-    c.lineTo(x0 + dir * len, y + (rnd() > 0.5 ? 6 : -6));
-    c.stroke();
-    c.fillStyle = 'rgba(212,175,55,0.35)';
-    c.beginPath();
-    c.arc(x0 + dir * len, y + 0, 1.6, 0, Math.PI * 2);
+    c.arc(x0 + dir * len, y + jog, 2.2, 0, Math.PI * 2);
     c.fill();
   }
-  // capacitors
-  for (let i = 0; i < 6; i += 1) {
+  // side components: electrolytic capacitors (cylinders), chokes, heatsink fins
+  const colW = Math.max(0, L.wx - L.rail - 6);
+  for (let i = 0; i < 9; i += 1) {
     const side = i % 2;
-    const cx = side === 0 ? 4 + rnd() * Math.max(4, L.wx - 24) : L.wx + L.ww + 14 + rnd() * Math.max(4, L.wx - 24);
-    const cy = 20 + rnd() * (L.h - 40);
-    const g = c.createLinearGradient(cx, cy, cx + 8, cy);
-    g.addColorStop(0, '#0c1a2e');
-    g.addColorStop(0.4, '#5d6f8d');
-    g.addColorStop(1, '#101c30');
+    const cx = side === 0 ? 3 + rnd() * Math.max(2, colW - 16) : L.wx + L.ww + L.rail + 6 + rnd() * Math.max(2, colW - 16);
+    const cy = 24 + rnd() * (L.h - 60);
+    const kind = i % 3;
+    if (kind === 0) {
+      const g = c.createLinearGradient(cx, 0, cx + 11, 0);
+      g.addColorStop(0, '#0d1520');
+      g.addColorStop(0.35, '#8696b0');
+      g.addColorStop(1, '#0f1824');
+      c.fillStyle = 'rgba(0,0,0,0.4)';
+      c.beginPath();
+      c.ellipse(cx + 6.5, cy + 15, 7, 2.6, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = g;
+      c.beginPath();
+      c.roundRect(cx, cy, 11, 14, 2);
+      c.fill();
+      c.fillStyle = '#c9d3e4';
+      c.beginPath();
+      c.ellipse(cx + 5.5, cy, 5.5, 2, 0, 0, Math.PI * 2);
+      c.fill();
+      c.fillStyle = '#e8c35a';
+      c.fillRect(cx + 1, cy + 5, 9, 1.4);
+    } else if (kind === 1) {
+      c.fillStyle = 'rgba(0,0,0,0.4)';
+      c.fillRect(cx + 1.5, cy + 2.5, 13, 11);
+      const g = c.createLinearGradient(cx, cy, cx + 13, cy + 11);
+      g.addColorStop(0, '#3a4252');
+      g.addColorStop(1, '#0c1018');
+      c.fillStyle = g;
+      c.beginPath();
+      c.roundRect(cx, cy, 13, 11, 2);
+      c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.3)';
+      c.fillRect(cx + 1, cy + 0.5, 11, 1);
+    } else {
+      for (let f = 0; f < 4; f += 1) {
+        const g = c.createLinearGradient(cx, 0, cx + 4, 0);
+        g.addColorStop(0, '#dfe7f2');
+        g.addColorStop(1, '#5c6b82');
+        c.fillStyle = g;
+        c.fillRect(cx + f * 5, cy, 3.4, 14);
+      }
+    }
+  }
+  // mounting holes with gold ring
+  for (const [mx, my] of [[10, 10], [L.w - 10, 10], [10, L.h - 10], [L.w - 10, L.h - 10]]) {
+    const g = c.createRadialGradient(mx, my, 1, mx, my, 6);
+    g.addColorStop(0, '#02080a');
+    g.addColorStop(0.55, '#02080a');
+    g.addColorStop(0.62, '#E2B93B');
+    g.addColorStop(1, '#6a4f10');
     c.fillStyle = g;
     c.beginPath();
-    c.roundRect(cx, cy, 7, 11, 2);
+    c.arc(mx, my, 6, 0, Math.PI * 2);
     c.fill();
   }
+  // silkscreen
+  c.fillStyle = 'rgba(255,255,255,0.22)';
+  c.font = '700 8px ui-monospace, monospace';
+  c.textAlign = 'center';
+  c.fillText('DDR5  CH-A', L.w / 2, 11);
+  c.fillText('BDSOUND  REV.A', L.w / 2, L.h - 4);
+  // DIMM socket housing around the well: black plastic with bevel and a soft cast shadow
+  const hx = L.wx - L.rail - 7;
+  const hy = L.wy - 17;
+  const hw = L.ww + L.rail * 2 + 14;
+  const hh = L.wh + 34;
+  c.save();
+  c.shadowColor = 'rgba(0,0,0,0.75)';
+  c.shadowBlur = 18;
+  c.shadowOffsetY = 7;
+  const hg = c.createLinearGradient(0, hy, 0, hy + hh);
+  hg.addColorStop(0, '#2b3342');
+  hg.addColorStop(0.15, '#161b25');
+  hg.addColorStop(1, '#090c12');
+  c.fillStyle = hg;
+  c.beginPath();
+  c.roundRect(hx, hy, hw, hh, 9);
+  c.fill();
+  c.restore();
+  c.strokeStyle = 'rgba(255,255,255,0.16)';
+  c.lineWidth = 1;
+  c.beginPath();
+  c.roundRect(hx + 0.5, hy + 0.5, hw - 1, hh - 1, 9);
+  c.stroke();
   // vignette
-  const vg = c.createRadialGradient(L.w / 2, L.h / 2, L.h * 0.25, L.w / 2, L.h / 2, L.h * 0.8);
+  const vg = c.createRadialGradient(L.w / 2, L.h / 2, L.h * 0.3, L.w / 2, L.h / 2, L.h * 0.85);
   vg.addColorStop(0, 'rgba(0,0,0,0)');
   vg.addColorStop(1, 'rgba(0,0,0,0.5)');
   c.fillStyle = vg;
-  c.fillRect(0, 0, L.w, L.h);
+  c.fillRect(-4, -4, L.w + 8, L.h + 8);
   return cv;
 }
 
@@ -314,6 +433,8 @@ export function MemoryStackGame() {
     levelFlashText: '',
     particles: [] as Particle[],
     time: 0,
+    shake: 0,
+    stackH: 0,
     bestScore: 0,
   });
 
@@ -352,6 +473,8 @@ export function MemoryStackGame() {
     s.bannerTimer = 0;
     s.levelFlash = 0;
     s.particles = [];
+    s.shake = 0;
+    s.stackH = 0;
     s.bestScore = safeGetJson<number>(BEST_SCORE_KEY, 0);
     gestureRef.current = null;
     setCard(null);
@@ -424,6 +547,7 @@ export function MemoryStackGame() {
     const { matrix, x, y, id } = s.current;
     const L = layoutRef.current;
     let overflowed = false;
+    const holes = holesUnder(s.grid, s.current);
     for (let r = 0; r < matrix.length; r += 1) {
       for (let c = 0; c < matrix[r].length; c += 1) {
         if (!matrix[r][c]) continue;
@@ -440,6 +564,55 @@ export function MemoryStackGame() {
       endRun('over');
       syncHud();
       return;
+    }
+
+    // lock feedback: flush placement sparkles and clicks, a placement with gaps sheds chip debris
+    const cells: Array<[number, number]> = [];
+    for (let r = 0; r < matrix.length; r += 1) for (let c = 0; c < matrix[r].length; c += 1) if (matrix[r][c]) cells.push([x + c, y + r]);
+    const lockCol = COLORS[id];
+    const px0 = (gx: number) => L.wx + gx * L.cell + L.cell / 2;
+    const py0 = (gy: number) => L.wy + gy * L.cell + L.cell / 2;
+    const room = Math.max(0, 150 - s.particles.length);
+    if (holes === 0) {
+      for (let k = 0; k < Math.min(room, 14); k += 1) {
+        const [gx, gy] = cells[k % cells.length];
+        const a = Math.random() * Math.PI * 2;
+        s.particles.push({
+          x: px0(gx) + (Math.random() - 0.5) * L.cell,
+          y: py0(gy) + (Math.random() - 0.5) * L.cell,
+          vx: Math.cos(a) * 40,
+          vy: Math.sin(a) * 40 - 30,
+          life: 0.55 + Math.random() * 0.3,
+          maxLife: 0.85,
+          size: L.cell * (0.22 + Math.random() * 0.22),
+          color: k % 3 === 0 ? '#FFFFFF' : '#FFE9A0',
+          shape: 'star',
+          rot: Math.random() * 3,
+          vr: 3,
+          g: -20,
+        });
+      }
+      s.shake = Math.max(s.shake, 0.35);
+      if (sfxOnRef.current) synthRef.current?.playBlip(true);
+    } else {
+      for (let k = 0; k < Math.min(room, 5 + holes * 3); k += 1) {
+        const [gx, gy] = cells[(k * 3) % cells.length];
+        s.particles.push({
+          x: px0(gx),
+          y: py0(gy),
+          vx: (Math.random() - 0.5) * 120,
+          vy: -30 - Math.random() * 70,
+          life: 1.4,
+          maxLife: 1.4,
+          size: L.cell * (0.3 + Math.random() * 0.2),
+          color: k % 2 ? '#10141c' : lockCol,
+          shape: 'chip',
+          rot: Math.random() * 6,
+          vr: (Math.random() - 0.5) * 12,
+          g: 620,
+        });
+      }
+      s.shake = Math.max(s.shake, 0.8);
     }
 
     const full = findFullRows(s.grid);
@@ -473,7 +646,7 @@ export function MemoryStackGame() {
         if (full.length === 4) synthRef.current?.playLevelUp();
         else synthRef.current?.playPoint();
       }
-      if (s.lines >= s.level * LINES_PER_LEVEL) {
+      if (s.lines >= cumulativeLines(s.level)) {
         const gained = s.score - s.levelStartScore;
         const stars = starsFromLevelScore(s.level, gained);
         if (s.level >= MAX_LEVEL) {
@@ -490,7 +663,7 @@ export function MemoryStackGame() {
       }
     } else {
       s.score += 10;
-      if (sfxOnRef.current) synthRef.current?.playBlip(false);
+      if (sfxOnRef.current && holes > 0) synthRef.current?.playBlip(false);
     }
     s.bestScore = Math.max(s.bestScore, s.score);
 
@@ -640,9 +813,27 @@ export function MemoryStackGame() {
         if (s.bannerTimer > 0) s.bannerTimer = Math.max(0, s.bannerTimer - dt);
         if (s.levelFlash > 0) s.levelFlash = Math.max(0, s.levelFlash - dt);
         s.ejects = s.ejects.map((e) => ({ ...e, t: e.t - dt })).filter((e) => e.t > 0);
-        s.particles = s.particles
-          .map((p) => ({ ...p, x: p.x + p.vx * dt, y: p.y + p.vy * dt, vy: p.vy + 260 * dt, life: p.life - dt }))
-          .filter((p) => p.life > 0);
+        if (s.shake > 0) s.shake = Math.max(0, s.shake - dt * 3.2);
+        {
+          const ps = s.particles;
+          let n = 0;
+          for (let i = 0; i < ps.length; i += 1) {
+            const p = ps[i];
+            p.life -= dt;
+            if (p.life <= 0) continue;
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            p.vy += (p.g ?? 260) * dt;
+            if (p.rot !== undefined) p.rot += (p.vr ?? 0) * dt;
+            ps[n] = p;
+            n += 1;
+          }
+          ps.length = n;
+        }
+        // heap gauge follows the real stack height smoothly
+        let top = ROWS;
+        for (let r = 0; r < ROWS && top === ROWS; r += 1) if (s.grid[r].some((v) => v !== null)) top = r;
+        s.stackH += ((ROWS - top) / ROWS - s.stackH) * Math.min(1, dt * 6);
 
         if (s.cardTimer > 0) {
           s.cardTimer -= dt;
@@ -667,8 +858,23 @@ export function MemoryStackGame() {
       if (ctx && canvas && canvas.width > 0) {
         ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
         if (!backdropRef.current) backdropRef.current = buildBackdrop(L);
-        ctx.drawImage(backdropRef.current, 0, 0, L.w, L.h);
+        const swayX = Math.sin(s.time * 0.7) * 0.9 + (s.shake > 0 ? Math.sin(s.time * 70) * s.shake * 1.6 : 0);
+        const swayY = Math.sin(s.time * 0.5 + 1) * 0.7 + (s.shake > 0 ? Math.cos(s.time * 83) * s.shake * 1.6 : 0);
+        ctx.drawImage(backdropRef.current, -4 - swayX * 0.5, -4 - swayY * 0.5, L.w + 8, L.h + 8);
         const { cell, wx, wy, ww, wh, rail } = L;
+        ctx.save();
+        ctx.translate(swayX, swayY);
+        ctx.translate(L.w / 2, L.h / 2);
+        ctx.rotate(Math.sin(s.time * 0.4) * 0.0025);
+        ctx.translate(-L.w / 2, -L.h / 2);
+        // ambient dust motes in the light
+        ctx.fillStyle = '#FFF3CF';
+        for (let i = 0; i < 12; i += 1) {
+          const f = (s.time * (0.012 + (i % 4) * 0.004) + i * 0.173) % 1;
+          ctx.globalAlpha = 0.18 * Math.sin(f * Math.PI);
+          ctx.fillRect(((i * 97.3) % 100) / 100 * L.w + Math.sin(s.time * 0.6 + i) * 6, L.h * (1 - f), 1.6, 1.6);
+        }
+        ctx.globalAlpha = 1;
         const lvFlash = s.levelFlash > 0 ? Math.min(1, s.levelFlash / 0.5) : 0;
 
         // DIMM bay: rails
@@ -730,6 +936,11 @@ export function MemoryStackGame() {
         ctx.fillStyle = '#1c2a42';
         ctx.fillRect(wx, wy - 4, ww, 4);
 
+        // contact shadows of the placed modules
+        ctx.fillStyle = 'rgba(0,0,0,0.38)';
+        for (let r = 0; r < ROWS; r += 1) {
+          for (let c = 0; c < COLS; c += 1) if (s.grid[r][c]) ctx.fillRect(wx + c * cell + 1.5, wy + r * cell + 2.5, cell, cell);
+        }
         // placed modules
         for (let r = 0; r < ROWS; r += 1) {
           for (let c = 0; c < COLS; c += 1) {
@@ -821,9 +1032,40 @@ export function MemoryStackGame() {
 
         // sparks
         for (const p of s.particles) {
-          ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-          ctx.fillStyle = p.color;
-          ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          ctx.globalAlpha = Math.max(0, Math.min(1, p.life / p.maxLife * (p.shape === 'chip' ? 2 : 1)));
+          if (p.shape === 'star') {
+            const r = p.size * (0.6 + 0.4 * Math.sin((p.rot ?? 0) * 3));
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot ?? 0);
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.moveTo(0, -r);
+            ctx.lineTo(r * 0.22, -r * 0.22);
+            ctx.lineTo(r, 0);
+            ctx.lineTo(r * 0.22, r * 0.22);
+            ctx.lineTo(0, r);
+            ctx.lineTo(-r * 0.22, r * 0.22);
+            ctx.lineTo(-r, 0);
+            ctx.lineTo(-r * 0.22, -r * 0.22);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          } else if (p.shape === 'chip') {
+            ctx.save();
+            ctx.translate(p.x, p.y);
+            ctx.rotate(p.rot ?? 0);
+            ctx.fillStyle = p.color;
+            ctx.fillRect(-p.size / 2, -p.size * 0.3, p.size, p.size * 0.6);
+            ctx.fillStyle = '#d9b84a';
+            ctx.fillRect(-p.size / 2, p.size * 0.3, p.size, Math.max(1, p.size * 0.12));
+            ctx.fillStyle = 'rgba(255,255,255,0.4)';
+            ctx.fillRect(-p.size / 2, -p.size * 0.3, p.size, 1);
+            ctx.restore();
+          } else {
+            ctx.fillStyle = p.color;
+            ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          }
         }
         ctx.globalAlpha = 1;
 
@@ -913,7 +1155,8 @@ export function MemoryStackGame() {
         const leftW = Math.min(64, wx - rail - 8 - 4);
         if (leftW >= 36) {
           const lx = wx - rail - 8 - leftW;
-          const inLevel = Math.min(LINES_PER_LEVEL, Math.max(0, s.lines - (s.level - 1) * LINES_PER_LEVEL));
+          const need = linesForLevel(s.level);
+          const inLevel = linesInLevel(s.level, s.lines);
           ctx.fillStyle = 'rgba(8,16,30,0.85)';
           ctx.strokeStyle = 'rgba(212,175,55,0.45)';
           ctx.beginPath();
@@ -924,19 +1167,56 @@ export function MemoryStackGame() {
           ctx.textAlign = 'center';
           ctx.fillStyle = '#9FB4CC';
           ctx.fillText(`LV ${s.level}/${MAX_LEVEL}`, lx + leftW / 2, wy + 15);
-          for (let i = 0; i < LINES_PER_LEVEL; i += 1) {
-            const bw = (leftW - 16) / LINES_PER_LEVEL;
+          const bw = (leftW - 16) / need;
+          for (let i = 0; i < need; i += 1) {
             ctx.fillStyle = i < inLevel ? '#6EE7B7' : 'rgba(148,163,184,0.25)';
             if (i < inLevel) {
               ctx.shadowColor = '#6EE7B7';
               ctx.shadowBlur = 5;
             }
-            ctx.fillRect(lx + 8 + i * bw, wy + 24, bw - 2, 8);
+            ctx.fillRect(lx + 8 + i * bw, wy + 24, Math.max(1, bw - 1.2), 8);
             ctx.shadowBlur = 0;
           }
           ctx.font = `700 10px ${FONT}`;
           ctx.fillStyle = '#E2E8F0';
-          ctx.fillText(`${inLevel}/${LINES_PER_LEVEL}`, lx + leftW / 2, wy + 50);
+          ctx.fillText(`${inLevel}/${need}`, lx + leftW / 2, wy + 50);
+          // MEM gauge: height of the stack, green to amber to red
+          const gy0 = wy + 70;
+          const gh = wh - 70;
+          if (gh > 40) {
+            const tw = Math.min(14, leftW - 14);
+            const tx = lx + (leftW - tw) / 2;
+            ctx.fillStyle = 'rgba(8,16,30,0.85)';
+            ctx.beginPath();
+            ctx.roundRect(lx, gy0, leftW, gh, 8);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(148,163,184,0.18)';
+            ctx.beginPath();
+            ctx.roundRect(tx, gy0 + 16, tw, gh - 24, tw / 2);
+            ctx.fill();
+            const fh = (gh - 24) * Math.min(1, s.stackH);
+            const hot = s.stackH > 0.75 ? '#FB7185' : s.stackH > 0.5 ? '#F59E0B' : '#6EE7B7';
+            ctx.save();
+            ctx.beginPath();
+            ctx.roundRect(tx, gy0 + 16, tw, gh - 24, tw / 2);
+            ctx.clip();
+            const fg = ctx.createLinearGradient(tx, 0, tx + tw, 0);
+            fg.addColorStop(0, hot);
+            fg.addColorStop(0.5, '#ffffff');
+            fg.addColorStop(1, hot);
+            ctx.globalAlpha = 0.9;
+            ctx.fillStyle = hot;
+            ctx.fillRect(tx, gy0 + 16 + (gh - 24) - fh, tw, fh);
+            ctx.globalAlpha = 0.35;
+            ctx.fillStyle = fg;
+            ctx.fillRect(tx, gy0 + 16 + (gh - 24) - fh, tw, fh);
+            ctx.restore();
+            ctx.globalAlpha = 1;
+            ctx.font = `700 9px ${FONT}`;
+            ctx.fillStyle = '#9FB4CC';
+            ctx.fillText('MEM', lx + leftW / 2, gy0 + 11);
+          }
         }
 
         if (pausedRef.current) {
@@ -948,6 +1228,7 @@ export function MemoryStackGame() {
           ctx.fillText('PAUSA', wx + ww / 2, wy + wh / 2);
         }
         ctx.textAlign = 'left';
+        ctx.restore();
       }
       raf = requestAnimationFrame(tick);
     };
