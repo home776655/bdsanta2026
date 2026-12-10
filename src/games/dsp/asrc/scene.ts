@@ -323,7 +323,7 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
   scene.add(surfer);
   const tilt = new Group();
   surfer.add(tilt);
-  const wet = new MeshStandardMaterial({ color: 0x102a52, roughness: 0.45, metalness: 0.05, emissive: 0x050e20 });
+  const wet = new MeshStandardMaterial({ color: 0x16407a, roughness: 0.42, metalness: 0.05, emissive: 0x071428 });
   const wetDark = new MeshStandardMaterial({ color: 0x0b1a36, roughness: 0.5, metalness: 0.05, emissive: 0x060f22 });
   const skin = new MeshStandardMaterial({ color: 0xd69a74, roughness: 0.65, metalness: 0, emissive: 0x2a140a });
   const hairMat = new MeshStandardMaterial({ color: 0x2a1a10, roughness: 0.55, metalness: 0.1, emissive: 0x120a05 });
@@ -415,12 +415,12 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
   rider.add(torso);
   const neck = limb(0.055, skin);
   const headJ = joint(1, skin);
-  headJ.scale.set(0.105, 0.125, 0.115);
+  headJ.scale.set(0.125, 0.145, 0.135);
   const hair = new Mesh(new SphereGeometry(1, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.62), hairMat);
-  hair.scale.set(0.118, 0.135, 0.126);
+  hair.scale.set(0.14, 0.158, 0.148);
   rider.add(hair);
   const hairTail = joint(0.06, hairMat);
-  hairTail.scale.set(0.05, 0.06, 0.08);
+  hairTail.scale.set(0.07, 0.08, 0.11);
   // shoulders, arms (upper arm + forearm), hands
   const shA = joint(0.085), shB = joint(0.085);
   const upA = limb(0.062), foreA = limb(0.05), upB = limb(0.062), foreB = limb(0.05);
@@ -587,6 +587,8 @@ export function createScene(canvas: HTMLCanvasElement, quality: QualityProfile):
       }
       const g = new Group();
       g.add(core);
+      const badge = new Mesh(new TorusGeometry(0.88, 0.05, 8, 40), new MeshStandardMaterial({ color: 0xf3d36b, emissive: 0x8a6a10, roughness: 0.25, metalness: 0.85 }));
+      g.add(badge);
       const glow = new Sprite(new SpriteMaterial({ map: powerTex[kind], blending: AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.95 }));
       glow.scale.setScalar(3.4);
       g.add(glow);

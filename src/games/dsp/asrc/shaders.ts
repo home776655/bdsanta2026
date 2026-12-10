@@ -63,6 +63,13 @@ vec3 skyCol(vec3 d){
   c += vec3(1.0, 0.62, 0.22) * pow(max(sd, 0.0), 18.0) * 0.55;
   c += vec3(1.0, 0.80, 0.40) * pow(max(sd, 0.0), 220.0) * 1.1;
   c = mix(c, vec3(1.0, 0.86, 0.50), smoothstep(0.99935, 0.99975, sd));
+  // god rays: sun streaks fanning out through the haze
+  {
+    vec3 tq = d - SUN * sd;
+    float ang = atan(tq.y, tq.x);
+    float ray = vnoise(vec2(ang * 9.0, uTime * 0.04)) * 0.65 + vnoise(vec2(ang * 23.0 + 4.0, -uTime * 0.03)) * 0.35;
+    c += vec3(1.0, 0.72, 0.38) * smoothstep(0.2, 1.0, ray) * pow(max(sd, 0.0), 9.0) * 0.14 * (0.5 + 0.5 * smoothstep(-0.05, 0.25, d.y));
+  }
   if (uOct > 1.5 && d.y > 0.01) {
     vec2 q = vec2(d.x / (d.y + 0.16) * 1.6, d.y * 7.0 + uTime * 0.012);
     float cl = fbm(q * vec2(1.0, 2.4));
@@ -95,8 +102,24 @@ void main(){
 export const SKY_FRAG = /* glsl */ `
 ${COMMON}
 varying vec3 vDir;
+float ridge(float a, float seed, float amp){
+  float h = vnoise(vec2(a * 3.0 + seed, seed)) * 0.6 + vnoise(vec2(a * 9.0 + seed * 2.0, 1.0)) * 0.3 + vnoise(vec2(a * 27.0, seed)) * 0.1;
+  return smoothstep(0.50, 0.78, h) * amp;
+}
 void main(){
-  gl_FragColor = vec4(skyCol(normalize(vDir)), 1.0);
+  vec3 d = normalize(vDir);
+  vec3 c = skyCol(d);
+  // distant coastline and islands (two hazy layers, slow parallax with the scroll), seen against the sun
+  if (d.y > -0.002 && d.y < 0.20) {
+    float az = atan(d.x, d.z);
+    float far = ridge(az * 1.7 + uScroll * 0.00006, 3.0, 0.050);
+    float near = ridge(az * 1.2 + 2.0 + uScroll * 0.00012, 8.0, 0.034);
+    vec3 hz = skyCol(normalize(vec3(d.x, 0.02, d.z)));
+    float mf = smoothstep(0.0, 0.5, d.x + 0.9); // keep the sun gap clear
+    if (d.y < far * mf) c = mix(c, mix(vec3(0.30, 0.24, 0.36), hz, 0.55), 0.9);
+    if (d.y < near * mf) c = mix(c, mix(vec3(0.10, 0.12, 0.20), hz, 0.35), 0.95);
+  }
+  gl_FragColor = vec4(c, 1.0);
 }
 `;
 
@@ -123,8 +146,9 @@ vec3 shade(vec3 N, vec3 wp, float k, vec2 P, float lip, bool front){
   vec3 R = reflect(-V, N);
   R.y = abs(R.y);
   vec3 refl = skyCol(normalize(R));
-  vec3 deep = vec3(0.015, 0.07, 0.15);
-  vec3 teal = vec3(0.02, 0.42, 0.52);
+  vec3 deep = vec3(0.012, 0.055, 0.12);
+  vec3 teal = vec3(0.04, 0.36, 0.44);
+  deep = mix(deep, vec3(0.03, 0.12, 0.17), smoothstep(0.0, 0.5, k) * 0.6); // colour depth: greener where the face thins
   float thin = smoothstep(0.30, 1.0, k);
   float back = pow(max(dot(-V, SUN), 0.0), 2.0);
   vec3 body = mix(deep, teal, clamp(thin * 0.75 + 0.06 + lip * 0.55, 0.0, 1.0));
@@ -161,7 +185,7 @@ vec3 shade(vec3 N, vec3 wp, float k, vec2 P, float lip, bool front){
   }
   // subsurface-like turquoise glow of the thin curl when the sun is behind it
   float sss = lip * pow(max(dot(-V, SUN), 0.0), 1.5) * (1.0 - foam) * (0.55 + 0.7 * uLock);
-  col += vec3(0.05, 0.95, 0.78) * sss * (0.55 + 0.4 * (1.0 - smoothstep(0.0, 0.7, lip)));
+  col += vec3(0.10, 0.72, 0.62) * sss * (0.55 + 0.4 * (1.0 - smoothstep(0.0, 0.7, lip)));
   col += vec3(0.02, 0.35, 0.32) * lip * (1.0 - foam) * 0.3;
   vec3 foamCol = vec3(0.94, 0.97, 1.0) * (0.62 + 0.38 * nh) + vec3(0.12, 0.07, 0.0) * back;
   col = mix(col, foamCol, clamp(foam, 0.0, 1.0));
@@ -180,7 +204,7 @@ vec3 shade(vec3 N, vec3 wp, float k, vec2 P, float lip, bool front){
     float pulse = 0.75 + 0.25 * sin(uTime * 4.0 - wp.z * 0.25);
     col += (vec3(1.0, 0.78, 0.22) * lane * 0.30 + vec3(1.0, 0.92, 0.5) * edgeL * 0.35) * uPocket.z * zf * pulse;
   }
-  float fog = 1.0 - exp(-pow(dist * 0.0125, 1.5));
+  float fog = 1.0 - exp(-pow(dist * 0.0150, 1.45)); // soft cinematic haze
   vec3 hz = skyCol(normalize(vec3(-V.x, 0.03, -V.z)));
   col = mix(col, hz, clamp(fog, 0.0, 1.0));
   return col;

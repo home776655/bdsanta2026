@@ -58,9 +58,9 @@ describe('asrcSurferLogic', () => {
   });
 
   it('computes stars from the time', () => {
-    expect(starsFromTime(1, 10)).toBe(3);
-    expect(starsFromTime(1, 30)).toBe(2);
-    expect(starsFromTime(1, 90)).toBe(1);
+    expect(starsFromTime(1, 50)).toBe(3);
+    expect(starsFromTime(1, 80)).toBe(2);
+    expect(starsFromTime(1, 150)).toBe(1);
   });
 
   it('crouch accelerates and standing slows, within limits', () => {
@@ -280,6 +280,18 @@ describe('power-ups', () => {
         s.score = 0;
       }
       expect(count).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it('level durations: a perfect bot takes ~50-90 s, ramping up (a normal player is ~1.3x slower)', () => {
+    const times: number[] = [];
+    for (let lv = 1; lv <= LEVELS.length; lv += 1) times.push(totalTime(runBot(lv, 300)));
+    expect(times[0]).toBeGreaterThanOrEqual(45);
+    expect(times[0]).toBeLessThanOrEqual(58);
+    for (let i = 1; i < times.length; i += 1) {
+      expect(times[i] * 1.3, `level ${i + 1}`).toBeGreaterThanOrEqual(75);
+      expect(times[i] * 1.3, `level ${i + 1}`).toBeLessThanOrEqual(130);
+      expect(times[i], `level ${i + 1} ramps`).toBeGreaterThanOrEqual(times[i - 1] - 3);
     }
   });
 });

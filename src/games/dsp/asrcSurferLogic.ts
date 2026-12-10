@@ -29,11 +29,11 @@ export interface LevelDef {
 }
 
 export const LEVELS: readonly LevelDef[] = [
-  { title: 'Onda calma', rate: '44,1 → 48 kHz', tag: 'calma', waveSpeed: 1.0, drift: 0, jitter: 0, height: 4.2, target: 10, lockTol: 0.15, spikeRate: 0.18, stars: [24, 40], powerRate: 0.07 },
-  { title: 'Onda veloce', rate: '96 kHz', tag: 'veloce', waveSpeed: 1.25, drift: 0, jitter: 0.1, height: 4.8, target: 12, lockTol: 0.13, spikeRate: 0.25, stars: [24, 40], powerRate: 0.07 },
-  { title: 'Clock drift', rate: '48 kHz ±ppm', tag: 'drift', waveSpeed: 1.1, drift: 0.2, jitter: 0.15, height: 5, target: 12, lockTol: 0.12, spikeRate: 0.3, stars: [28, 46], powerRate: 0.08 },
-  { title: 'Mare mosso', rate: '48 kHz + jitter', tag: 'jitter', waveSpeed: 1.15, drift: 0.08, jitter: 1, height: 5.2, target: 13, lockTol: 0.11, spikeRate: 0.4, stars: [30, 50], powerRate: 0.09 },
-  { title: 'Onda gigante', rate: '192 kHz', tag: 'gigante', waveSpeed: 1.45, drift: 0.12, jitter: 0.5, height: 7, target: 14, lockTol: 0.1, spikeRate: 0.45, stars: [32, 55], powerRate: 0.1 },
+  { title: 'Onda calma', rate: '44,1 → 48 kHz', tag: 'calma', waveSpeed: 1.0, drift: 0, jitter: 0, height: 4.2, target: 112, lockTol: 0.15, spikeRate: 0.18, stars: [56, 85], powerRate: 0.07 },
+  { title: 'Onda veloce', rate: '96 kHz', tag: 'veloce', waveSpeed: 1.25, drift: 0, jitter: 0.1, height: 4.8, target: 180, lockTol: 0.13, spikeRate: 0.25, stars: [68, 100], powerRate: 0.07 },
+  { title: 'Clock drift', rate: '48 kHz ±ppm', tag: 'drift', waveSpeed: 1.1, drift: 0.2, jitter: 0.15, height: 5, target: 160, lockTol: 0.12, spikeRate: 0.3, stars: [78, 115], powerRate: 0.08 },
+  { title: 'Mare mosso', rate: '48 kHz + jitter', tag: 'jitter', waveSpeed: 1.15, drift: 0.08, jitter: 1, height: 5.2, target: 216, lockTol: 0.11, spikeRate: 0.4, stars: [88, 130], powerRate: 0.09 },
+  { title: 'Onda gigante', rate: '192 kHz', tag: 'gigante', waveSpeed: 1.45, drift: 0.12, jitter: 0.5, height: 7, target: 290, lockTol: 0.1, spikeRate: 0.45, stars: [102, 150], powerRate: 0.1 },
 ];
 
 export const LOCK_HOLD_SEC = 2;

@@ -430,6 +430,13 @@ export function AsrcSurferGame() {
       <span style={{ color: '#A5F3FC' }}>LV{level}/{LEVELS.length}</span>
       <span style={{ color: '#FCD34D' }}>◈{Math.min(hud.score, def.target)}/{def.target}</span>
       <span style={{ color: '#E2E8F0' }}>{hud.time.toFixed(1)}s</span>
+      <span
+        aria-hidden
+        data-testid="asrc-goal-bar"
+        style={{ flex: 1, minWidth: 18, height: 6, borderRadius: 3, background: 'rgba(148, 163, 184, 0.28)', overflow: 'hidden' }}
+      >
+        <span style={{ display: 'block', height: '100%', width: `${Math.min(100, (hud.score / def.target) * 100)}%`, background: 'linear-gradient(90deg, #FCD34D, #F59E0B)' }} />
+      </span>
     </div>
   );
 
