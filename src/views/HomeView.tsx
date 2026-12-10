@@ -240,15 +240,16 @@ function HomeMain({ onNavigate }: HomeViewProps) {
 
           <HomeWave />
 
-          {trailerAvailable && (
-            <button type="button" className="trailer-btn home-trailer-btn" onClick={openTrailer}>
-              ▶ Trailer
-            </button>
-          )}
           <Karaoke />
           <SongProgress />
         </div>
       </section>
+
+      {trailerAvailable && (
+        <button type="button" className="trailer-btn home-trailer-btn home-trailer-wide" onClick={openTrailer}>
+          ▶ Trailer
+        </button>
+      )}
 
       {/* Uniform 6-Tile Navigation Grid */}
       <section className="home-tiles-grid" aria-label="Moduli ANDREA DSP">
