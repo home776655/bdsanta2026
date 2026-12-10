@@ -83,7 +83,9 @@ export function SevenSegDisplay({ label, value, matched }: { label: string; valu
             inset: 0,
             borderRadius: 4,
             pointerEvents: 'none',
-            background: 'linear-gradient(160deg, rgba(255,255,255,0.13) 0%, rgba(255,255,255,0) 38%)',
+            background:
+              'linear-gradient(165deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.05) 34%, rgba(255,255,255,0) 36%), radial-gradient(ellipse at 50% 120%, rgba(255,90,60,0.18), transparent 60%)',
+            boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.08), inset 0 -6px 10px rgba(0,0,0,0.35)',
           }}
         />
       </div>
@@ -107,6 +109,15 @@ export function Led5mm({ size, color, on, flash }: { size: number; color: string
   };
   return (
     <span style={wrap}>
+      <span
+        aria-hidden="true"
+        style={{
+          position: 'absolute', left: '50%', top: '50%', width: size * 2.6, height: size * 2.6, marginLeft: -size * 1.3, marginTop: -size * 1.3,
+          borderRadius: '50%', pointerEvents: 'none', zIndex: 0, mixBlendMode: 'screen',
+          background: `radial-gradient(circle, ${c}aa 0%, ${c}44 32%, transparent 68%)`,
+          opacity: lit ? 1 : 0, transition: 'opacity 140ms',
+        }}
+      />
       <span
         style={{
           position: 'relative',
@@ -172,13 +183,20 @@ export function ToggleSwitch({
 }) {
   const pad = Math.min(w, h * 0.78);
   const nut = pad * 0.68;
-  const lw = Math.max(5, pad * 0.2);
+  const lw = Math.max(6, pad * 0.26);
   const len = Math.min(h * 0.46, pad * 0.95);
   const lever = locked
     ? 'linear-gradient(90deg, #5a3a10, #f2b441 40%, #b97a1c 60%, #4a2c08)'
     : 'linear-gradient(90deg, #4a5465 0%, #f6f9ff 34%, #c3cddb 58%, #3d4656 100%)';
   return (
     <span aria-hidden="true" style={{ position: 'relative', width: w, height: h, display: 'block' }}>
+      {/* soft contact shadow on the PCB */}
+      <span
+        style={{
+          position: 'absolute', left: '50%', top: '50%', width: pad * 1.25, height: pad * 1.25, marginLeft: -pad * 0.625, marginTop: -pad * 0.5,
+          borderRadius: '50%', background: 'radial-gradient(circle, rgba(0,0,0,0.6), transparent 70%)',
+        }}
+      />
       {/* ENIG gold pad */}
       <span
         style={{
@@ -235,7 +253,7 @@ export function ToggleSwitch({
           transition: 'transform 150ms cubic-bezier(0.3, 1.5, 0.5, 1)',
           borderRadius: `${lw}px ${lw}px 2px 2px`,
           background: lever,
-          boxShadow: '3px 0 3px rgba(0,0,0,0.5)',
+          boxShadow: `${on ? 4 : 3}px ${on ? 3 : 4}px 4px rgba(0,0,0,0.55), inset -1px 0 0 rgba(0,0,0,0.25)`,
         }}
       >
         <span

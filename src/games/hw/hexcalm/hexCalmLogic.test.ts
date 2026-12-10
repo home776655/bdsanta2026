@@ -3,6 +3,10 @@ import {
   BIT_OPS,
   HEX_LEVELS,
   bitDiff,
+  computeLevelStars,
+  buildRounds,
+  estimateLevelSeconds,
+  estimateRoundSeconds,
   computeStars,
   mergeBestMoves,
   opsForWorld,
@@ -72,5 +76,39 @@ describe('hexcalm helpers', () => {
     const b = mergeBestMoves({ moves: 3, stars: 3 }, 6, 1);
     expect(b.newBest).toBe(false);
     expect(b.record).toEqual({ moves: 3, stars: 3 });
+  });
+});
+
+describe('hexcalm durations', () => {
+  it('rounds are deterministic, chained and solvable', () => {
+    for (const l of HEX_LEVELS) {
+      const r = buildRounds(l);
+      expect(r).toHaveLength(l.rounds);
+      expect(buildRounds(l)).toEqual(r);
+      r.forEach((x, i) => {
+        if (i > 0) expect(x.start).toBe(r[i - 1].target);
+        expect(solve(x.start, x.target, l.world, l.lockedBit)?.length, l.id).toBe(x.par);
+      });
+    }
+  });
+
+  it('a good player needs 60-75 s in L1 and 75-120 s later, ramping up', () => {
+    const d = HEX_LEVELS.map((l) => estimateLevelSeconds(l));
+    expect(d[0]).toBeGreaterThanOrEqual(60);
+    expect(d[0]).toBeLessThanOrEqual(75);
+    d.slice(1).forEach((v, i) => {
+      expect(v, `L${i + 2}`).toBeGreaterThanOrEqual(75);
+      expect(v, `L${i + 2}`).toBeLessThanOrEqual(120);
+    });
+    expect(d[11]).toBeGreaterThan(d[1]);
+    expect(estimateRoundSeconds(2)).toBeGreaterThan(5);
+  });
+});
+
+describe('level stars', () => {
+  it('scales with the total par', () => {
+    expect(computeLevelStars(30, 30)).toBe(3);
+    expect(computeLevelStars(40, 30)).toBe(2);
+    expect(computeLevelStars(60, 30)).toBe(1);
   });
 });

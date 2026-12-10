@@ -7,10 +7,12 @@ import { safeGetJson, safeSetJson } from '../../utils/storage';
 import {
   HEX_LEVELS,
   bitDiff,
-  computeStars,
+  buildRounds,
+  computeLevelStars,
+  roundLimitSeconds,
+  solve,
   mergeBestMoves,
   opsForWorld,
-  solveLevel,
 } from './hexcalm/hexCalmLogic';
 import type { BestMoves, BitOp, ShiftDir, WorldId } from './hexcalm/hexCalmLogic';
 import { Led5mm, SevenSegDisplay, TargetPip, ToggleSwitch } from './hexcalm/HexCalmParts';
@@ -43,8 +45,12 @@ const CSS = `
  display:flex;align-items:center;justify-content:center;gap:4px;white-space:nowrap;transition:transform 60ms,box-shadow 60ms}
 .hxk:active:not(:disabled){transform:translateY(3px);box-shadow:0 0 0 #05080f,0 1px 2px rgba(0,0,0,.6),inset 0 1px 3px rgba(0,0,0,.5)}
 .hxk:disabled{opacity:.45;cursor:default}
-.hxcol{appearance:none;border:0;background:transparent;padding:0;margin:0;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;min-width:0;min-height:0;height:100%;-webkit-tap-highlight-color:transparent}
+.hxcol{position:relative;isolation:isolate;appearance:none;border:0;background:transparent;padding:0;margin:0;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:space-evenly;min-width:0;min-height:0;height:100%;-webkit-tap-highlight-color:transparent}
 .hxcol:active .hxtg{transform:translateY(1px) scale(.97)}
+@keyframes hxdrain{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@keyframes hxspark{0%{transform:translate(-50%,-50%) scale(.4);opacity:1}100%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1);opacity:0}}
+@keyframes hxflash{0%{opacity:.75}100%{opacity:0}}
+@keyframes hxtrace{0%,100%{opacity:.85}50%{opacity:1}}
 @keyframes hxpop{0%{transform:scale(.8);opacity:0}100%{transform:scale(1);opacity:1}}
 `;
 
@@ -59,6 +65,7 @@ function vibrate(p: number | number[]): void {
 interface EndCard {
   levelIdx: number;
   moves: number;
+  par: number;
   stars: number;
   best: BestMoves;
   newBest: boolean;
@@ -75,6 +82,13 @@ export function HexCalmGame() {
   const world = WORLDS[level.world];
   const ops = useMemo(() => opsForWorld(level.world), [level.world]);
 
+  const plan = useMemo(() => buildRounds(level), [level]);
+  const [round, setRound] = useState(0);
+  const [runKey, setRunKey] = useState(0);
+  const [burst, setBurst] = useState(0);
+  const [accMoves, setAccMoves] = useState(0);
+  const slowRef = useRef(0);
+  const slowMarked = useRef(-1);
   const [history, setHistory] = useState<number[]>(() => [HEX_LEVELS[levelIdx].initial]);
   const [hintStage, setHintStage] = useState(0);
   const [paused, setPaused] = useState(true); // held until the intro START
@@ -131,21 +145,31 @@ export function HexCalmGame() {
     return () => ro.disconnect();
   }, []);
 
+  const cur = plan[Math.min(round, plan.length - 1)];
+  const target = cur.target;
+  const totalPar = plan.reduce((a, r) => a + r.par, 0);
+  const parDone = plan.slice(0, round + 1).reduce((a, r) => a + r.par, 0);
   const current = history[history.length - 1] ?? level.initial;
   const moves = history.length - 1;
-  const isMatched = current === level.target;
-  const diff = bitDiff(current, level.target);
-  const previewStars = computeStars(moves, level.parMoves);
+  const isMatched = current === target;
+  const diff = bitDiff(current, target);
+  const previewStars = computeLevelStars(accMoves + moves, parDone);
+  const limitS = roundLimitSeconds(level, cur.par);
 
   const totalStars = useMemo(() => Object.values(bestMap).reduce((a, b) => a + b.stars, 0), [bestMap]);
   const solvedInWorld = (w: WorldId) => HEX_LEVELS.filter((l) => l.world === w && bestMap[l.id]).length;
 
-  const hintPath = useMemo(() => (hintStage > 0 && !isMatched ? solveLevel(level, current) : null), [hintStage, isMatched, level, current]);
+  const hintPath = useMemo(() => (hintStage > 0 && !isMatched ? solve(current, target, level.world, level.lockedBit) : null), [hintStage, isMatched, level, current, target]);
 
   const startLevel = useCallback((idx: number) => {
     clearTimers();
     setLevelIdx(idx);
     setHistory([HEX_LEVELS[idx].initial]);
+    setRound(0);
+    setAccMoves(0);
+    slowRef.current = 0;
+    slowMarked.current = -1;
+    setRunKey((k) => k + 1);
     setHintStage(0);
     setLockNotice(false);
     setShiftDir(null);
@@ -154,8 +178,25 @@ export function HexCalmGame() {
     setPaused(false);
   }, []);
 
+  const nextRound = (roundMoves: number) => {
+    const total = accMoves + roundMoves;
+    setBurst((b) => b + 1);
+    vibrate(18);
+    synthRef.current?.playLevelUp();
+    addTimer(() => {
+      setAccMoves(total);
+      setRound((r) => r + 1);
+      setHistory([target]);
+      setHintStage(0);
+      setRunKey((k) => k + 1);
+    }, 780);
+  };
+
   const celebrate = (finalMoves: number) => {
-    const stars = computeStars(finalMoves, level.parMoves);
+    setBurst((b) => b + 1);
+    const slowPenalty = slowRef.current > plan.length / 2 ? 1 : 0;
+    finalMoves += accMoves;
+    const stars = Math.max(1, computeLevelStars(finalMoves, totalPar) - slowPenalty) as 1 | 2 | 3;
     const { record, newBest } = mergeBestMoves(bestMap[level.id], finalMoves, stars);
     const next = { ...bestMap, [level.id]: record };
     setBestMap(next);
@@ -177,7 +218,7 @@ export function HexCalmGame() {
       addTimer(tick, 60);
     };
     addTimer(tick, 60);
-    addTimer(() => setCard({ levelIdx, moves: finalMoves, stars, best: record, newBest }), 1100);
+    addTimer(() => setCard({ levelIdx, moves: finalMoves, par: totalPar, stars, best: record, newBest }), 1100);
   };
 
   const applyValue = (value: number, high: boolean, dir?: ShiftDir) => {
@@ -190,8 +231,9 @@ export function HexCalmGame() {
       window.requestAnimationFrame(() => window.requestAnimationFrame(() => setShiftDir({ dir, phase: 'end' })));
       addTimer(() => setShiftDir(null), 260);
     }
-    if (masked === level.target) {
-      celebrate(history.length);
+    if (masked === target) {
+      if (round >= plan.length - 1) celebrate(history.length);
+      else nextRound(history.length);
     } else {
       synthRef.current?.playBlip(high);
       vibrate(8);
@@ -242,8 +284,8 @@ export function HexCalmGame() {
     >
       <span style={{ color: '#FCD34D' }}>★{totalStars}</span>
       <span style={{ color: world.badge }}>L{level.lvNum}</span>
-      <span style={{ color: isMatched ? '#6EE7B7' : moves > level.parMoves ? '#FCA5A5' : '#A5F3FC' }}>
-        {moves}/{level.parMoves}
+      <span style={{ color: isMatched ? '#6EE7B7' : moves > cur.par ? '#FCA5A5' : '#A5F3FC' }}>
+        R{round + 1}/{plan.length}
       </span>
     </div>
   );
@@ -344,12 +386,12 @@ export function HexCalmGame() {
             boxShadow: 'inset 0 2px 8px rgba(0,0,0,0.8)',
           }}
         >
-          <SevenSegDisplay label="TARGET" value={level.target} />
+          <SevenSegDisplay label="TARGET" value={target} />
           <SevenSegDisplay label="CURRENT" value={current} matched={isMatched} />
           <div className="mono" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
-            <span style={{ fontSize: '0.64rem', letterSpacing: '0.1em', color: '#94A3B8' }}>MOSSE / PAR</span>
-            <span style={{ fontSize: '1.05rem', fontWeight: 900, color: moves > level.parMoves ? '#FCA5A5' : '#F8FAFC' }}>
-              {moves}<span style={{ color: '#64748B' }}> / </span><span style={{ color: '#F6E29C' }}>{level.parMoves}</span>
+            <span style={{ fontSize: '0.64rem', letterSpacing: '0.1em', color: '#94A3B8' }}>ROUND {round + 1}/{plan.length}</span>
+            <span style={{ fontSize: '1.05rem', fontWeight: 900, color: moves > cur.par ? '#FCA5A5' : '#F8FAFC' }}>
+              {moves}<span style={{ color: '#64748B' }}> / </span><span style={{ color: '#F6E29C' }}>{cur.par}</span>
             </span>
             <span aria-label={`${previewStars} stelle`} style={{ display: 'flex', gap: 2 }}>
               {[1, 2, 3].map((n) => (
@@ -384,6 +426,23 @@ export function HexCalmGame() {
             <span key={i} aria-hidden="true" style={{ position: 'absolute', width: 9, height: 9, borderRadius: '50%', ...p,
               background: 'radial-gradient(circle, #02080a 40%, #d9ae3a 45%, #8a6212 70%, #0b2a1d 75%)' }} />
           ))}
+          {/* round timer: drains in the round time limit (slow rounds cost a star) */}
+          <span aria-hidden="true" style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 3, background: 'rgba(0,0,0,0.45)' }}>
+            <span
+              key={runKey}
+              onAnimationEnd={() => {
+                if (slowMarked.current !== runKey) {
+                  slowMarked.current = runKey;
+                  slowRef.current += 1;
+                }
+              }}
+              style={{
+                display: 'block', height: '100%', transformOrigin: '0 50%', background: 'linear-gradient(90deg, #f59e0b, #fde68a)',
+                boxShadow: '0 0 6px rgba(253,224,71,0.7)', animation: `hxdrain ${limitS}s linear forwards`,
+                animationPlayState: paused || card || isMatched ? 'paused' : 'running',
+              }}
+            />
+          </span>
           <div className="mono" style={{ display: 'flex', justifyContent: 'space-between', padding: '0 14px', fontSize: '0.62rem', letterSpacing: '0.08em', color: 'rgba(240,240,225,0.78)', height: 14, lineHeight: '14px' }}>
             <span>BD-HEX8 REV.C</span>
             <span>◉ = TARGET</span>
@@ -395,7 +454,7 @@ export function HexCalmGame() {
             <span aria-hidden="true" style={{ position: 'absolute', left: '50%', top: 2, bottom: 2, borderLeft: '1.5px dashed rgba(240,240,225,0.3)' }} />
             {BIT_INDICES.map((bit, order) => {
               const on = ((current >> bit) & 1) === 1;
-              const tOn = ((level.target >> bit) & 1) === 1;
+              const tOn = ((target >> bit) & 1) === 1;
               const locked = level.lockedBit === bit;
               const lit = chase !== null && order === chase % 8;
               return (
@@ -406,6 +465,16 @@ export function HexCalmGame() {
                   onClick={() => toggleBit(bit)}
                   aria-label={`Bit ${bit}, valore ${on ? 1 : 0}${locked ? ', bloccato' : ''}`}
                 >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      position: 'absolute', left: '50%', top: 0, bottom: 0, width: 3, marginLeft: -1.5, zIndex: -1, borderRadius: 2,
+                      background: on === tOn ? '#5dffb0' : 'rgba(217,174,58,0.32)',
+                      boxShadow: on === tOn ? '0 0 8px #3dff94, 0 0 16px rgba(61,255,148,0.45)' : 'none',
+                      transition: 'background 160ms, box-shadow 160ms',
+                      animation: on === tOn ? 'hxtrace 1.4s ease-in-out infinite' : 'none',
+                    }}
+                  />
                   <TargetPip size={pipD} targetOn={tOn} match={on === tOn} />
                   <span
                     style={{
@@ -427,6 +496,27 @@ export function HexCalmGame() {
               );
             })}
           </div>
+          {/* success: flash + spark burst on each solved round */}
+          {burst > 0 && (
+            <div key={burst} aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 4 }}>
+              <span style={{ position: 'absolute', inset: 0, background: 'radial-gradient(circle at 50% 55%, rgba(120,255,190,0.55), transparent 65%)', animation: 'hxflash 700ms ease-out forwards' }} />
+              {Array.from({ length: 14 }, (_, i) => {
+                const a = (i / 14) * Math.PI * 2 + (i % 2) * 0.2;
+                const r = 50 + (i % 3) * 22;
+                return (
+                  <span
+                    key={i}
+                    style={{
+                      position: 'absolute', left: '50%', top: '55%', width: 5, height: 5, borderRadius: '50%',
+                      background: i % 3 === 0 ? '#fde68a' : '#7dffc0', boxShadow: '0 0 6px #7dffc0',
+                      ['--dx' as string]: `${Math.cos(a) * r * 1.6}px`, ['--dy' as string]: `${Math.sin(a) * r}px`,
+                      animation: `hxspark ${620 + (i % 4) * 90}ms ease-out forwards`,
+                    }}
+                  />
+                );
+              })}
+            </div>
+          )}
           {lockNotice && (
             <div className="mono" style={{ position: 'absolute', left: 8, right: 8, top: 22, padding: '4px 8px', borderRadius: 7, background: 'rgba(60,40,8,0.95)', border: '1px solid rgba(245,158,11,0.55)', color: '#FDE68A', fontSize: '0.68rem', textAlign: 'center', animation: 'hxpop 120ms' }}>
               Bit b{level.lockedBit} protetto: usa XOR / shift / ROL
@@ -496,7 +586,7 @@ export function HexCalmGame() {
                   ))}
                 </div>
                 <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
-                  <div>MOSSE {card.moves} · PAR {HEX_LEVELS[card.levelIdx].parMoves}</div>
+                  <div>MOSSE {card.moves} · PAR {card.par}</div>
                   <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
                     {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}
                     {card.best.moves} mosse
