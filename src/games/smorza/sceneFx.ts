@@ -29,6 +29,8 @@ export interface SceneFx {
   update(f: FxFrame): void;
   ring(x: number, y: number, z: number, hex: number, size?: number): void;
   setTier(t: FxTier): void;
+  /** District sky: 5 gradient stops (top -> horizon), horizon glow colour, sun colour/height/size. */
+  setSky(stops: THREE.Color[], horizon: THREE.Color, sun: THREE.Color, sunY: number, sunScale: number): void;
   dispose(): void;
 }
 
@@ -81,6 +83,8 @@ export function createSceneFx(scene: THREE.Scene, initialTier: FxTier): SceneFx 
   const goldHot = new THREE.Color(0xfff2b0);
   const goldDrop = new THREE.Color(0xffd84a);
   let tier: FxTier = initialTier;
+  let skyOverride = false;
+  const skyCanvas = skyTex.image as HTMLCanvasElement;
 
   /* ---- sky + horizon glow ---- */
   const sky = new THREE.Mesh(
@@ -135,6 +139,8 @@ export function createSceneFx(scene: THREE.Scene, initialTier: FxTier): SceneFx 
   };
   makeLayer(16, 30, 0.82, 16, 0x0c1424);
   makeLayer(34, 62, 0.5, 34, 0x0a101d);
+  // the themed districts (districts.ts) replace the generic skyline
+  layers.forEach((L) => { L.mesh.visible = false; L.strips.visible = false; });
 
   /* ---- sweeping light beams ---- */
   const beamGeo = new THREE.CylinderGeometry(0.1, 2.6, 34, 14, 1, true);
@@ -293,8 +299,6 @@ export function createSceneFx(scene: THREE.Scene, initialTier: FxTier): SceneFx 
     const hi = tier === 'high';
     const med = tier !== 'low';
     beams.forEach((b) => { b.visible = med; });
-    layers[1].mesh.visible = hi;
-    layers[1].strips.visible = hi;
     embers.visible = med;
     lines.visible = true;
     const n = hi ? LINES : tier === 'med' ? 26 : 14;
@@ -313,6 +317,22 @@ export function createSceneFx(scene: THREE.Scene, initialTier: FxTier): SceneFx 
       r.mesh.position.set(x, y, z);
       (r.mesh.material as THREE.MeshBasicMaterial).color.setHex(hex);
     },
+    setSky(stops, horizon, sunC, sunY, sunScale) {
+      skyOverride = true;
+      const g = skyCanvas.getContext('2d');
+      if (g) {
+        const grad = g.createLinearGradient(0, 0, 0, 256);
+        const at = [0, 0.45, 0.78, 0.93, 1];
+        stops.forEach((c, i) => grad.addColorStop(at[i], `#${c.getHexString()}`));
+        g.fillStyle = grad;
+        g.fillRect(0, 0, 8, 256);
+        skyTex.needsUpdate = true;
+      }
+      horizonMat.color.copy(horizon);
+      sunMat.color.copy(sunC);
+      sun.position.y = sunY;
+      sun.scale.set(sunScale, sunScale, 1);
+    },
     setTier(t) {
       if (t === tier) return;
       tier = t;
@@ -322,9 +342,11 @@ export function createSceneFx(scene: THREE.Scene, initialTier: FxTier): SceneFx 
       const { dt, time, speed, beat } = f;
 
       // sky tint follows the level accent
-      horizonMat.color.lerp(f.secondary, Math.min(1, dt * 2));
+      if (!skyOverride) {
+        horizonMat.color.lerp(f.secondary, Math.min(1, dt * 2));
+        sunMat.color.lerp(f.accent, Math.min(1, dt * 2));
+      }
       horizonMat.opacity = 0.42 + beat * 0.18;
-      sunMat.color.lerp(f.accent, Math.min(1, dt * 2));
       sunMat.opacity = 0.34 + beat * 0.14 + f.powers.drop * 0.3;
       stripColor.copy(f.accent).multiplyScalar(0.55);
 

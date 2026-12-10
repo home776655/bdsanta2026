@@ -25,7 +25,6 @@ import {
   SMORZA_GAMEOVER_QUOTES,
   SMORZA_LEVELS,
   SMORZA_OBSTACLE_BLUEPRINTS,
-  getLevelForDistance,
 } from '../data/smorzaData';
 import type {
   CollectibleKind,
@@ -68,6 +67,17 @@ import type { PickupKind, PowerKind } from '../games/smorza/powerups';
 import { createSceneFx } from '../games/smorza/sceneFx';
 import type { SceneFx } from '../games/smorza/sceneFx';
 import { createPowerMesh } from '../games/smorza/powerMeshes';
+import { createObstacleMesh } from '../games/smorza/obstacles';
+import { GemBurst, animateGem, createGem } from '../games/smorza/gems';
+import { createDistricts } from '../games/smorza/districts';
+import {
+  districtAt,
+  LEVEL_LENGTH_SCALE,
+  createWaveHistory,
+  levelAt,
+  planWave,
+} from '../games/smorza/world';
+import type { WaveHistory } from '../games/smorza/world';
 import { BigToast, PowerChips, SmorzaIntro } from '../games/smorza/SmorzaOverlays';
 import type { ActivePower, BigToastState } from '../games/smorza/SmorzaOverlays';
 
@@ -345,6 +355,20 @@ class SmorzaRunnerSfx {
     });
   }
 
+  /** Gem pickup: glassy bell chime (inharmonic partials), pitch climbs with the combo, richer for rarer gems. */
+  public playGem(muted: boolean, tier: 0 | 1 | 2, combo = 1): void {
+    if (muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const base = [880, 1046.5, 1318.5][tier] * 2 ** (Math.min(12, Math.max(0, combo - 1)) / 12);
+    const partials: Array<[number, number, number]> = [[1, 0.09, 0.34], [2.76, 0.045, 0.2], [5.4, 0.022, 0.12]];
+    partials.forEach(([m, v, d]) => this.tone(ctx, 'sine', base * m, base * m, t, d, v));
+    // second sparkle note a fifth above
+    this.tone(ctx, 'triangle', base * 1.5, base * 1.5, t + 0.055, 0.26, 0.06);
+    if (tier > 0) this.tone(ctx, 'sine', base * 2, base * 2, t + 0.11, 0.3, 0.05);
+  }
+
   public playLevelUp(muted: boolean): void {
     if (muted) return;
     const ctx = this.ensureContext();
@@ -579,100 +603,6 @@ function createTrackTexture(): THREE.CanvasTexture {
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(1, 18);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-function createHazardStripeTexture(accentHex: string, darkHex = '#111827'): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = darkHex;
-    ctx.fillRect(0, 0, 256, 128);
-
-    ctx.fillStyle = accentHex;
-    const stripeW = 28;
-    for (let x = -128; x < 384; x += stripeW * 2) {
-      ctx.beginPath();
-      ctx.moveTo(x, 128);
-      ctx.lineTo(x + stripeW, 128);
-      ctx.lineTo(x + stripeW + 72, 0);
-      ctx.lineTo(x + 72, 0);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Top/bottom rim highlights
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-    ctx.fillRect(0, 0, 256, 6);
-    ctx.fillRect(0, 122, 256, 6);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.colorSpace = THREE.SRGBColorSpace;
-  return texture;
-}
-
-function createObstacleSignTexture(blueprint: ObstacleBlueprint): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 192;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.clearRect(0, 0, 512, 192);
-
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, 192);
-    bgGrad.addColorStop(0, 'rgba(11, 18, 32, 0.96)');
-    bgGrad.addColorStop(1, 'rgba(7, 13, 23, 0.98)');
-
-    // Rounded sign plate
-    const r = 24;
-    ctx.beginPath();
-    ctx.moveTo(r + 8, 8);
-    ctx.lineTo(504 - r, 8);
-    ctx.quadraticCurveTo(504, 8, 504, 8 + r);
-    ctx.lineTo(504, 184 - r);
-    ctx.quadraticCurveTo(504, 184, 504 - r, 184);
-    ctx.lineTo(r + 8, 184);
-    ctx.quadraticCurveTo(8, 184, 8, 184 - r);
-    ctx.lineTo(8, 8 + r);
-    ctx.quadraticCurveTo(8, 8, r + 8, 8);
-    ctx.closePath();
-
-    ctx.fillStyle = bgGrad;
-    ctx.fill();
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = blueprint.accentColor;
-    ctx.stroke();
-
-    // Top accent bar
-    ctx.fillStyle = blueprint.accentColor;
-    ctx.fillRect(28, 20, 456, 6);
-
-    // Main label
-    ctx.fillStyle = '#F8FAFC';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const fontSize = blueprint.label.length > 13 ? 42 : 52;
-    ctx.font = `900 ${fontSize}px 'JetBrains Mono', system-ui, sans-serif`;
-    ctx.fillText(blueprint.label, 256, 86);
-
-    // Action cue sublabel
-    const cuePrefix =
-      blueprint.category === 'low'
-        ? '▲ '
-        : blueprint.category === 'high'
-          ? '▼ '
-          : '◀ ▶ ';
-    ctx.fillStyle = blueprint.secondaryColor;
-    ctx.font = `800 28px 'JetBrains Mono', system-ui, sans-serif`;
-    ctx.fillText(`${cuePrefix}${blueprint.sublabel}`, 256, 146);
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   return texture;
 }
@@ -949,239 +879,6 @@ function createBirdRig(): BirdRig {
    3D Obstacle & Collectible Builders
    ============================================================================ */
 
-function createObstacleMesh(
-  blueprint: ObstacleBlueprint,
-  signCache: Map<string, THREE.CanvasTexture>,
-  hazardCache: Map<string, THREE.CanvasTexture>,
-): THREE.Group {
-  const group = new THREE.Group();
-  const accentColor = new THREE.Color(blueprint.accentColor);
-
-  let signTex = signCache.get(blueprint.kind);
-  if (!signTex) {
-    signTex = createObstacleSignTexture(blueprint);
-    signCache.set(blueprint.kind, signTex);
-  }
-
-  let hazardTex = hazardCache.get(blueprint.accentColor);
-  if (!hazardTex) {
-    hazardTex = createHazardStripeTexture(blueprint.accentColor);
-    hazardCache.set(blueprint.accentColor, hazardTex);
-  }
-
-  const signMat = new THREE.MeshBasicMaterial({
-    map: signTex,
-    transparent: true,
-  });
-
-  if (blueprint.category === 'low') {
-    // Low Jumpable Barrier (amber/orange roadblock)
-    const barMat = new THREE.MeshStandardMaterial({
-      map: hazardTex,
-      roughness: 0.42,
-      metalness: 0.25,
-      emissive: accentColor,
-      emissiveIntensity: 0.22,
-    });
-    const baseBlock = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.88, 0.68), barMat);
-    baseBlock.position.y = 0.44;
-    baseBlock.castShadow = true;
-    baseBlock.receiveShadow = true;
-    group.add(baseBlock);
-
-    // Glowing top hazard rail
-    const railMat = new THREE.MeshStandardMaterial({
-      color: accentColor,
-      emissive: accentColor,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
-    });
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.1, 0.72), railMat);
-    topRail.position.y = 0.93;
-    group.add(topRail);
-
-    // Readable floating sign right above the barrier
-    const signPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 0.82), signMat);
-    signPlane.position.set(0, 1.46, 0.24);
-    group.add(signPlane);
-  } else if (blueprint.category === 'high') {
-    // High Overhead Arch / Laser Beam (clear gap underneath to SLIDE UNDER!)
-    const postMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.35,
-      metalness: 0.72,
-    });
-    [-1.08, 1.08].forEach((px) => {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 2.85, 0.45), postMat);
-      post.position.set(px, 1.425, 0);
-      post.castShadow = true;
-      group.add(post);
-    });
-
-    // Thick overhead holographic beam (y = 1.32 .. 2.75 -> clear 1.32m slide gap underneath!)
-    const beamMat = new THREE.MeshStandardMaterial({
-      color: 0x111827,
-      emissive: accentColor,
-      emissiveIntensity: 0.45,
-      roughness: 0.28,
-      metalness: 0.5,
-    });
-    const header = new THREE.Mesh(new THREE.BoxGeometry(2.38, 1.24, 0.56), beamMat);
-    header.position.y = 2.1;
-    header.castShadow = true;
-    group.add(header);
-
-    // Bright laser underside bar so clearance is unmistakable
-    const laserMat = new THREE.MeshStandardMaterial({
-      color: accentColor,
-      emissive: accentColor,
-      emissiveIntensity: 2.1,
-      roughness: 0.15,
-    });
-    const laserBar = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.14, 0.34), laserMat);
-    laserBar.position.y = 1.42;
-    group.add(laserBar);
-
-    const signPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.32, 0.9), signMat);
-    signPlane.position.set(0, 2.1, 0.31);
-    group.add(signPlane);
-  } else {
-    // Tall Full-Lane Wall / Monolith (MUST CHANGE LANE!)
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x141b2d,
-      roughness: 0.4,
-      metalness: 0.55,
-      emissive: accentColor,
-      emissiveIntensity: 0.18,
-    });
-    const monolith = new THREE.Mesh(new THREE.BoxGeometry(2.26, 3.35, 1.05), wallMat);
-    monolith.position.y = 1.675;
-    monolith.castShadow = true;
-    monolith.receiveShadow = true;
-    group.add(monolith);
-
-    // Hazard stripe base & crown bands
-    const bandMat = new THREE.MeshStandardMaterial({
-      map: hazardTex,
-      emissive: accentColor,
-      emissiveIntensity: 0.35,
-      roughness: 0.35,
-    });
-    const baseBand = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.42, 1.09), bandMat);
-    baseBand.position.y = 0.24;
-    group.add(baseBand);
-
-    const topBand = new THREE.Mesh(new THREE.BoxGeometry(2.32, 0.34, 1.09), bandMat);
-    topBand.position.y = 3.2;
-    group.add(topBand);
-
-    // Glowing vertical edge beacons
-    const edgeMat = new THREE.MeshStandardMaterial({
-      color: accentColor,
-      emissive: accentColor,
-      emissiveIntensity: 1.7,
-    });
-    [-1.13, 1.13].forEach((ex) => {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 3.3, 0.14), edgeMat);
-      strip.position.set(ex, 1.68, 0.5);
-      group.add(strip);
-    });
-
-    const signPlane = new THREE.Mesh(new THREE.PlaneGeometry(2.24, 0.92), signMat);
-    signPlane.position.set(0, 1.92, 0.56);
-    group.add(signPlane);
-  }
-
-  return group;
-}
-
-function createCollectibleMesh(kind: CollectibleKind): THREE.Group {
-  const group = new THREE.Group();
-
-  if (kind === 'poc') {
-    const crystal = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.42, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0x00e6ff,
-        emissive: 0x00e6ff,
-        emissiveIntensity: 1.3,
-        roughness: 0.15,
-        metalness: 0.35,
-      }),
-    );
-    group.add(crystal);
-
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.56, 0.032, 8, 22),
-      new THREE.MeshBasicMaterial({
-        color: 0x7dd3fc,
-        transparent: true,
-        opacity: 0.65,
-      }),
-    );
-    ring.rotation.x = Math.PI / 3;
-    group.add(ring);
-  } else if (kind === 'un_passo') {
-    const coin = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.42, 0.42, 0.12, 22),
-      new THREE.MeshStandardMaterial({
-        color: 0xf5c451,
-        emissive: 0xd97706,
-        emissiveIntensity: 0.65,
-        roughness: 0.2,
-        metalness: 0.85,
-      }),
-    );
-    coin.rotation.x = Math.PI / 2;
-    group.add(coin);
-
-    const innerStar = new THREE.Mesh(
-      new THREE.OctahedronGeometry(0.22, 0),
-      new THREE.MeshBasicMaterial({ color: 0xfef9c3 }),
-    );
-    group.add(innerStar);
-  } else {
-    // Rare glowing gold star "CEO BYPASS"
-    const core = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(0.48, 0),
-      new THREE.MeshStandardMaterial({
-        color: 0xfef08a,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 1.85,
-        roughness: 0.12,
-        metalness: 0.9,
-      }),
-    );
-    group.add(core);
-
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xf6e29c,
-      transparent: true,
-      opacity: 0.88,
-    });
-    const ringA = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 10, 28), haloMat);
-    const ringB = new THREE.Mesh(new THREE.TorusGeometry(0.72, 0.045, 10, 28), haloMat);
-    ringB.rotation.x = Math.PI / 2;
-    group.add(ringA, ringB);
-
-    // Subtle vertical golden beacon beam so players spot CEO Bypass early
-    const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.14, 0.36, 4.6, 12, 1, true),
-      new THREE.MeshBasicMaterial({
-        color: 0xf6e29c,
-        transparent: true,
-        opacity: 0.18,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    );
-    beam.position.y = 1.6;
-    group.add(beam);
-  }
-
-  return group;
-}
-
 function disposeObject3D(root: THREE.Object3D, preserveTextures?: Set<THREE.Texture>): void {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh || obj instanceof THREE.Points) {
@@ -1333,6 +1030,8 @@ export function SmorzaUseiView() {
     // Spawners & entities
     nextEntityId: 1,
     spawnTimer: 1.0,
+    waveHist: createWaveHistory() as WaveHistory,
+    districtIdx: 0,
     obstacles: [] as ObstacleEntity[],
     collectibles: [] as CollectibleEntity[],
 
@@ -1452,7 +1151,7 @@ export function SmorzaUseiView() {
 
   const syncHudNow = useCallback(() => {
     const s = simRef.current;
-    const lvl = getLevelForDistance(s.distance);
+    const lvl = levelAt(s.distance);
     const levelProgress =
       lvl.nextDistance === null
         ? 1
@@ -1512,6 +1211,8 @@ export function SmorzaUseiView() {
     resetBoss(s.boss);
     s.bossRows = [];
     s.bossPending = false;
+    s.waveHist = createWaveHistory();
+    s.districtIdx = 0;
     s.powerNextAt = nextPowerDistance(0, Math.random) - 60;
     s.invuln = 0;
     s.hitstop = 0;
@@ -1944,6 +1645,9 @@ export function SmorzaUseiView() {
     const preservedTextures = new Set<THREE.Texture>([trackTexture]);
 
     const fx = createSceneFx(scene, initialProfile.tier);
+    const districts = createDistricts(scene, initialProfile.tier);
+    const gemBurst = new GemBurst(scene);
+    const groundMat = abyssFloor.material as THREE.MeshBasicMaterial;
 
     // Test hook (only with localStorage smorzadebug=1): grant power-ups, god mode, force the boss.
     let debugOn = false;
@@ -1958,6 +1662,16 @@ export function SmorzaUseiView() {
         god: (on: boolean) => { simRef.current.invuln = on ? 1e9 : 0; },
         boss: () => { simRef.current.boss.nextAt = 0; },
         jump: (m: number) => { simRef.current.distance += m; },
+        district: () => districtAt(simRef.current.distance),
+        obstacle: (kind: string, lane: LaneIndex, z: number) => {
+          const bp = SMORZA_OBSTACLE_BLUEPRINTS.find((b) => b.kind === kind);
+          if (bp) addObstacle(bp, lane, z);
+        },
+        gems: (z: number) => {
+          addPickup('poc', -1, 1.0, z, 0);
+          addPickup('un_passo', 0, 1.0, z, 1);
+          addPickup('ceo_bypass', 1, 1.15, z, 2);
+        },
       };
     }
 
@@ -1988,7 +1702,7 @@ export function SmorzaUseiView() {
       const s = simRef.current;
       const mesh =
         kind === 'poc' || kind === 'un_passo' || kind === 'ceo_bypass'
-          ? createCollectibleMesh(kind)
+          ? createGem(kind)
           : createPowerMesh(kind);
       mesh.position.set(LANE_XS[lane], y, z);
       scene.add(mesh);
@@ -2011,16 +1725,7 @@ export function SmorzaUseiView() {
             addPickup(row.zOffset % 2 === 0 ? 'poc' : 'un_passo', lane, 1.0, z, row.zOffset * 0.1);
             return;
           }
-          const mesh = createObstacleMesh(bp, signCache, hazardCache);
-          const signTex = signCache.get(bp.kind);
-          if (signTex) preservedTextures.add(signTex);
-          const hazTex = hazardCache.get(bp.accentColor);
-          if (hazTex) preservedTextures.add(hazTex);
-          mesh.position.set(LANE_XS[lane], 0, z);
-          scene.add(mesh);
-          s.obstacles.push({
-            id: s.nextEntityId++, blueprint: bp, lane, laneX: LANE_XS[lane], z, mesh, smashed: false,
-          });
+          addObstacle(bp, lane, z);
         });
         s.bossRows.push({ z, done: false });
       });
@@ -2044,120 +1749,53 @@ export function SmorzaUseiView() {
       }
     };
 
-    // Helper: Spawn Wave (always fair — guarantees at least 1 valid path!)
-    const spawnWave = (lvl: SmorzaLevelConfig) => {
+    const addObstacle = (bp: ObstacleBlueprint, lane: LaneIndex, z: number) => {
       const s = simRef.current;
-      const eligible = SMORZA_OBSTACLE_BLUEPRINTS.filter((b) => b.minLevel <= lvl.level);
-      const pickBlueprint = (allowedCategories?: ObstacleCategory[]): ObstacleBlueprint => {
-        const pool = allowedCategories
-          ? eligible.filter((b) => allowedCategories.includes(b.category))
-          : eligible;
-        const source = pool.length > 0 ? pool : eligible;
-        const totalWeight = source.reduce((acc, b) => acc + b.weight, 0);
-        let r = Math.random() * totalWeight;
-        for (const item of source) {
-          r -= item.weight;
-          if (r <= 0) return item;
-        }
-        return source[0];
-      };
+      const mesh = createObstacleMesh(bp, signCache, hazardCache);
+      (mesh.userData.sharedTextures as THREE.Texture[] | undefined)?.forEach((t) => preservedTextures.add(t));
+      mesh.position.set(LANE_XS[lane], 0, z);
+      scene.add(mesh);
+      s.obstacles.push({
+        id: s.nextEntityId++, blueprint: bp, lane, laneX: LANE_XS[lane], z, mesh, smashed: false,
+      });
+    };
 
-      const lanes: LaneIndex[] = [-1, 0, 1];
-      // Shuffle lanes
-      for (let i = lanes.length - 1; i > 0; i -= 1) {
-        const j = Math.floor(Math.random() * (i + 1));
-        const tmp = lanes[i];
-        lanes[i] = lanes[j];
-        lanes[j] = tmp;
+    const blueprintFor = (cat: ObstacleCategory, level: number): ObstacleBlueprint => {
+      const pool = SMORZA_OBSTACLE_BLUEPRINTS.filter((b) => b.category === cat && b.minLevel <= Math.max(level, 2));
+      const source = pool.length > 0 ? pool : SMORZA_OBSTACLE_BLUEPRINTS.filter((b) => b.category === cat);
+      const total = source.reduce((a, b) => a + b.weight, 0);
+      let r = Math.random() * total;
+      for (const b of source) {
+        r -= b.weight;
+        if (r <= 0) return b;
       }
+      return source[0];
+    };
 
-      const spawnTwo = Math.random() < lvl.doubleLaneChance;
-      const obstacleCount = spawnTwo ? 2 : 1;
-      const usedLanes = new Set<LaneIndex>();
-
-      for (let i = 0; i < obstacleCount; i += 1) {
-        const lane = lanes[i];
-        usedLanes.add(lane);
-        const bp = pickBlueprint();
-        const mesh = createObstacleMesh(bp, signCache, hazardCache);
-        const signTex = signCache.get(bp.kind);
-        if (signTex) preservedTextures.add(signTex);
-        const hazTex = hazardCache.get(bp.accentColor);
-        if (hazTex) preservedTextures.add(hazTex);
-
-        mesh.position.set(LANE_XS[lane], 0, SPAWN_Z);
-        scene.add(mesh);
-
-        s.obstacles.push({
-          id: s.nextEntityId++,
-          blueprint: bp,
-          lane,
-          laneX: LANE_XS[lane],
-          z: SPAWN_Z,
-          mesh,
-          smashed: false,
-        });
-
-        // Occasionally place bonus collectibles OVER a low barrier or UNDER a high beam!
-        if (bp.category === 'low' && Math.random() < 0.42) {
-          const cKind: CollectibleKind = Math.random() < 0.55 ? 'poc' : 'un_passo';
-          const cMesh = createCollectibleMesh(cKind);
-          cMesh.position.set(LANE_XS[lane], 2.25, SPAWN_Z);
-          scene.add(cMesh);
-          s.collectibles.push({
-            id: s.nextEntityId++,
-            kind: cKind,
-            lane,
-            laneX: LANE_XS[lane],
-            baseY: 2.25,
-            z: SPAWN_Z,
-            phase: Math.random() * Math.PI * 2,
-            mesh: cMesh,
-            collected: false,
-          });
-        } else if (bp.category === 'high' && Math.random() < 0.45) {
-          const cKind: CollectibleKind = 'un_passo';
-          const cMesh = createCollectibleMesh(cKind);
-          cMesh.position.set(LANE_XS[lane], 0.58, SPAWN_Z);
-          scene.add(cMesh);
-          s.collectibles.push({
-            id: s.nextEntityId++,
-            kind: cKind,
-            lane,
-            laneX: LANE_XS[lane],
-            baseY: 0.58,
-            z: SPAWN_Z,
-            phase: Math.random() * Math.PI * 2,
-            mesh: cMesh,
-            collected: false,
-          });
+    // Spawn a wave: planned by the pure `planWave` (always fair: one open lane, under-bars capped, reachable).
+    const spawnWave = (lvl: SmorzaLevelConfig): number => {
+      const s = simRef.current;
+      const plan = planWave(Math.random, lvl.level, lvl.doubleLaneChance, s.waveHist);
+      plan.slots.forEach((slot) => {
+        addObstacle(blueprintFor(slot.cat, lvl.level), slot.lane, SPAWN_Z);
+        // bonus gems OVER a low barrier or UNDER a slide bar
+        if (slot.cat === 'low' && Math.random() < 0.42) {
+          addPickup(Math.random() < 0.55 ? 'poc' : 'un_passo', slot.lane, 2.25, SPAWN_Z, Math.random() * Math.PI * 2);
+        } else if (slot.cat === 'high' && Math.random() < 0.6) {
+          addPickup(Math.random() < 0.5 ? 'poc' : 'un_passo', slot.lane, 0.58, SPAWN_Z, Math.random() * Math.PI * 2);
         }
-      }
+      });
 
-      // Open lane collectibles (or rare CEO Bypass!)
-      const openLane = lanes.find((l) => !usedLanes.has(l)) ?? 0;
+      // Open lane: gems, a power-up or the rare CEO Bypass
+      const openLane = plan.openLane as LaneIndex;
       const shouldSpawnBypass =
         s.powers.bypass <= 0 && s.bypassCooldown <= 0 && Math.random() < lvl.bypassChance * 2.2;
-
       const pickupKind =
         !shouldSpawnBypass && s.distance >= s.powerNextAt ? rollPickup(s.powers, Math.random) : null;
 
       if (shouldSpawnBypass) {
         s.bypassCooldown = 18 + Math.random() * 6;
-        const cMesh = createCollectibleMesh('ceo_bypass');
-        cMesh.position.set(LANE_XS[openLane], 1.15, SPAWN_Z - 4);
-        scene.add(cMesh);
-        s.collectibles.push({
-          id: s.nextEntityId++,
-          kind: 'ceo_bypass',
-          lane: openLane,
-          laneX: LANE_XS[openLane],
-          baseY: 1.15,
-          z: SPAWN_Z - 4,
-          phase: 0,
-          mesh: cMesh,
-          collected: false,
-        });
+        addPickup('ceo_bypass', openLane, 1.15, SPAWN_Z - 4, 0);
       } else if (pickupKind) {
         s.powerNextAt = nextPowerDistance(s.distance, Math.random);
         addPickup(pickupKind, openLane, 1.15, SPAWN_Z - 4, 0);
@@ -2165,23 +1803,10 @@ export function SmorzaUseiView() {
         const trailCount = Math.random() < 0.5 ? 3 : 2;
         const cKind: CollectibleKind = Math.random() < 0.62 ? 'poc' : 'un_passo';
         for (let k = 0; k < trailCount; k += 1) {
-          const cz = SPAWN_Z - k * 4.2;
-          const cMesh = createCollectibleMesh(cKind);
-          cMesh.position.set(LANE_XS[openLane], 1.0, cz);
-          scene.add(cMesh);
-          s.collectibles.push({
-            id: s.nextEntityId++,
-            kind: cKind,
-            lane: openLane,
-            laneX: LANE_XS[openLane],
-            baseY: 1.0,
-            z: cz,
-            phase: k * 0.7,
-            mesh: cMesh,
-            collected: false,
-          });
+          addPickup(cKind, openLane, 1.0, SPAWN_Z - k * 4.2, k * 0.7);
         }
       }
+      return plan.gapMul;
     };
 
     // ResizeObserver for crisp responsive viewport
@@ -2208,6 +1833,8 @@ export function SmorzaUseiView() {
     let lastTime = performance.now();
     let rafId = 0;
     let lastQualityTier = initialProfile.tier;
+    let skyDrawn = -1;
+    const bypassFog = new THREE.Color(0x16120a);
 
     const animate = (now: number) => {
       rafId = window.requestAnimationFrame(animate);
@@ -2223,6 +1850,7 @@ export function SmorzaUseiView() {
         renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, prof.dprCap));
         renderer.shadowMap.enabled = prof.tier !== 'low';
         fx.setTier(prof.tier);
+        districts.setTier(prof.tier);
       }
 
       const s = simRef.current;
@@ -2236,14 +1864,14 @@ export function SmorzaUseiView() {
         s.time += dt;
       }
 
-      const activeLevel = getLevelForDistance(s.distance);
+      const activeLevel = levelAt(s.distance);
 
       // Update gameplay simulation
       if (isPlaying) {
         // Speed scales smoothly within current level
         const lvlProgress =
           activeLevel.nextDistance === null
-            ? Math.min(1, (s.distance - activeLevel.startDistance) / 2500)
+            ? Math.min(1, (s.distance - activeLevel.startDistance) / (2500 * LEVEL_LENGTH_SCALE))
             : Math.min(
                 1,
                 (s.distance - activeLevel.startDistance) /
@@ -2265,7 +1893,7 @@ export function SmorzaUseiView() {
         }
 
         // Level-up check!
-        const nextLevel = getLevelForDistance(s.distance);
+        const nextLevel = levelAt(s.distance);
         if (nextLevel.level > s.level) {
           s.level = nextLevel.level;
           showLevelBanner(nextLevel);
@@ -2362,9 +1990,9 @@ export function SmorzaUseiView() {
             s.bossPending = false;
             spawnBossWave(nextLevel);
           } else {
-            spawnWave(nextLevel);
+            const gapMul = spawnWave(nextLevel);
             const jitter = 0.88 + Math.random() * 0.24;
-            s.spawnTimer = nextLevel.spawnIntervalSec * jitter;
+            s.spawnTimer = nextLevel.spawnIntervalSec * jitter * gapMul;
           }
         }
 
@@ -2476,7 +2104,8 @@ export function SmorzaUseiView() {
           c.phase += dt * 4.2;
           c.mesh.position.z = c.z;
           c.mesh.position.y = c.baseY + Math.sin(c.phase) * 0.18;
-          c.mesh.rotation.y += dt * (c.kind === 'ceo_bypass' ? 3.4 : 2.5);
+          if (c.mesh.userData.gemKind) animateGem(c.mesh, s.time, c.phase, dt);
+          else c.mesh.rotation.y += dt * 2.5;
 
           if (!c.collected && c.z > -1.05 && c.z < 1.05) {
             const dx = Math.abs(s.birdX - c.laneX);
@@ -2519,19 +2148,14 @@ export function SmorzaUseiView() {
                 screenFlash('rgba(246,226,156,0.95)', 0.45, 500);
                 sfxRef.current?.playCeoBypassChord(mutedRef.current);
                 spawnParticles3D(c.laneX, c.mesh.position.y, 0, 22, 0xf6e29c, 1.4, 0.18);
+                gemBurst.burst(c.laneX, c.mesh.position.y, 0.3, 0xffc83a, 22);
                 pushToast(`★ CEO BYPASS +${pts}!`, '#FEF08A');
               } else {
-                const isGold = c.kind === 'un_passo';
-                sfxRef.current?.playCollect(mutedRef.current, isGold, s.combo);
-                spawnParticles3D(
-                  c.laneX,
-                  c.mesh.position.y,
-                  0,
-                  10,
-                  isGold ? 0xf5c451 : 0x00e6ff,
-                  1.0,
-                  0.14,
-                );
+                const gemHex = c.kind === 'un_passo' ? 0xff4f9a : 0x3d8bff;
+                sfxRef.current?.playGem(mutedRef.current, c.kind === 'un_passo' ? 1 : 0, s.combo);
+                spawnParticles3D(c.laneX, c.mesh.position.y, 0, 12, gemHex, 1.1, 0.13);
+                gemBurst.burst(c.laneX, c.mesh.position.y, 0.3, gemHex, 12);
+                fx.ring(c.laneX, c.mesh.position.y, 0.3, gemHex, 1.2);
                 pushToast(`+${pts} ${bp.label}`, bp.accentColor);
               }
             }
@@ -2597,7 +2221,27 @@ export function SmorzaUseiView() {
       const overdriveGold = activeLevel.isOverdrive || s.bypassBlend > 0.25;
       targetAccentColor.set(overdriveGold ? '#F6E29C' : activeLevel.accentHex);
       targetSecondaryColor.set(overdriveGold ? '#F59E0B' : activeLevel.secondaryHex);
-      targetFogColor.setHex(s.bypassBlend > 0.25 ? 0x16120a : activeLevel.fogHex);
+      const beat0 = Math.exp(-((s.time * 2) % 1) * 5.5) * motionScale;
+      const dState = districts.update({
+        dt: isPaused ? 0 : dt,
+        time: s.time,
+        speed: isPaused ? 0 : s.phase === 'gameover' ? 0 : isPlaying ? s.speed : 9.5,
+        distance: s.distance,
+        beat: beat0,
+        motion: motionScale,
+      });
+      if (dState.a !== s.districtIdx && isPlaying) {
+        s.districtIdx = dState.a;
+        pushToast(`ZONA · ${dState.name.toUpperCase()}`, '#E2E8F0');
+      }
+      if (dState.t > 0 || dState.a !== skyDrawn) {
+        skyDrawn = dState.a;
+        fx.setSky(dState.sky, dState.horizon, dState.sun, dState.sunY, dState.sunScale);
+      }
+      hemiLight.color.lerp(dState.hemiSky, dt * 3);
+      hemiLight.groundColor.lerp(dState.hemiGround, dt * 3);
+      groundMat.color.lerp(dState.ground, dt * 3);
+      targetFogColor.copy(s.bypassBlend > 0.25 ? bypassFog : dState.fog);
 
       dividerMat.color.lerp(targetAccentColor, dt * 3.5);
       dividerMat.emissive.lerp(targetAccentColor, dt * 3.5);
@@ -2635,6 +2279,8 @@ export function SmorzaUseiView() {
         powers: fxPowers,
         motion: motionScale,
       });
+
+      gemBurst.update(isPaused ? 0 : dt);
 
       // Animate 3D Bird Hero
       if (!isPaused) {
@@ -2764,6 +2410,8 @@ export function SmorzaUseiView() {
       resizeObserver.disconnect();
       clearDynamicEntities();
       fx.dispose();
+      districts.dispose();
+      gemBurst.dispose(scene);
       if (debugOn) delete (window as unknown as { __smorza?: unknown }).__smorza;
       disposeObject3D(scene);
       signCache.forEach((t) => t.dispose());
@@ -2975,6 +2623,7 @@ export function SmorzaUseiView() {
             pointerEvents: 'none',
           }}
         >
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
           {/* Left: Level Badge + Progress Bar */}
           <div
             style={{
@@ -3043,6 +2692,10 @@ export function SmorzaUseiView() {
                 {hud.scoreMultiplier.toFixed(1)}×
               </span>
             </div>
+          </div>
+          {phase === 'playing' && (
+            <PowerChips powers={hud.powers} bossRow={hud.bossRow} bossTotal={hud.bossTotal} />
+          )}
           </div>
 
           {/* Right: Score, Best & Combo */}
@@ -3131,9 +2784,6 @@ export function SmorzaUseiView() {
         </div>
 
         {/* Power-up chips (seconds left), boss progress, centre toast, colour flash */}
-        {phase === 'playing' && (
-          <PowerChips powers={hud.powers} bossRow={hud.bossRow} bossTotal={hud.bossTotal} />
-        )}
         {phase === 'playing' && <BigToast toast={bigToast} />}
         {auraColor && phase === 'playing' && (
           <div
@@ -3151,7 +2801,7 @@ export function SmorzaUseiView() {
           <div
             style={{
               position: 'absolute',
-              top: 152,
+              top: '40%',
               left: '50%',
               transform: 'translateX(-50%)',
               width: 'min(90%, 420px)',
