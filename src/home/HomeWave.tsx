@@ -2,7 +2,12 @@ import { useEffect, useRef } from 'react';
 import { getHomeMusicElement, getHomeMusicTime } from '../utils/gameMusic';
 import { attachAnalyser, primeAnalyserContext, resumeAnalyserContext } from './audioAnalyser';
 
-const BARS = 32;
+const BARS = 33;
+const HALF = (BARS - 1) / 2;
+/** Distance of bar i from the centre, 0 (centre) .. 1 (edge). */
+const dist = (i: number) => Math.abs(i - HALF) / HALF;
+/** Bell envelope: full height in the centre, low at the edges. */
+const env = (d: number) => 0.18 + 0.82 * Math.pow(Math.cos((d * Math.PI) / 2), 1.6);
 
 function isLowEnd(): boolean {
   const n = navigator as Navigator & { deviceMemory?: number };
@@ -70,18 +75,21 @@ export function HomeWave() {
         analyser.getByteFrequencyData(data);
         let sum = 0;
         const useBins = Math.floor(data.length * 0.75);
+        // Mirror the spectrum: bass in the centre, highs towards both edges.
         for (let i = 0; i < BARS; i += 1) {
-          const bin = Math.floor(Math.pow(i / BARS, 1.4) * useBins);
+          const d = dist(i);
+          const bin = Math.floor(Math.pow(d, 1.4) * useBins);
           const v = data[bin] / 255;
           sum += v;
-          const target = Math.min(1, v * 1.15);
+          const target = Math.min(1, v * 1.25 * env(d));
           vals[i] += (target - vals[i]) * 0.45;
         }
         live = sum > 0.05;
       }
       if (!live) {
         for (let i = 0; i < BARS; i += 1) {
-          const amp = reduced ? 0.2 : 0.2 + 0.14 * Math.sin(t * 1.6 + i * 0.5) + 0.07 * Math.sin(t * 2.7 - i * 0.9);
+          const d = dist(i);
+          const amp = env(d) * (reduced ? 0.35 : 0.35 + 0.22 * Math.sin(t * 1.6 - d * 3) + 0.1 * Math.sin(t * 2.7 - d * 5.5));
           vals[i] += (amp - vals[i]) * 0.12;
         }
       }
