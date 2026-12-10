@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import type { AppRoute } from '../types';
-import { startHomeMusic, stopGameMusic } from '../utils/gameMusic';
+import { startHomeMusic, stopGameMusic, setGameMusicPaused } from '../utils/gameMusic';
+import { TrailerOverlay, useTrailerExists } from '../components/TrailerOverlay';
 
 export interface HomeViewProps {
   onNavigate: (route: AppRoute) => void;
@@ -72,7 +73,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badge: 'SYSTEM',
     badgeClass: 'cat-system',
     frameClass: 'card-frame-system',
-    subtitle: '11 giochi DSP, HW & AI',
+    subtitle: '10 giochi DSP, HW & AI',
     route: { view: 'reset' },
     accentHex: '#A78BFA',
     borderRgba: 'rgba(167, 139, 250, 0.38)',
@@ -133,6 +134,16 @@ const WAVE_BARS = [16, 28, 42, 62, 46, 84, 58, 96, 68, 86, 48, 66, 36, 24, 16];
 export function HomeView({ onNavigate }: HomeViewProps) {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const baseUrl = import.meta.env.BASE_URL;
+  const trailerAvailable = useTrailerExists();
+  const [trailerOpen, setTrailerOpen] = useState(false);
+  const openTrailer = () => {
+    setGameMusicPaused(true);
+    setTrailerOpen(true);
+  };
+  const closeTrailer = () => {
+    setTrailerOpen(false);
+    setGameMusicPaused(false);
+  };
 
   useEffect(() => {
     startHomeMusic();
@@ -145,6 +156,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
 
   return (
     <div className="stack home-stack" style={{ gap: 12 }}>
+      {trailerOpen && <TrailerOverlay onClose={closeTrailer} />}
       {/* Compact Hero Header (No top CTA buttons) */}
       <section className="home-hero home-hero-compact">
         <div className="home-hero-bg" aria-hidden="true">
@@ -168,6 +180,11 @@ export function HomeView({ onNavigate }: HomeViewProps) {
               <h1 className="home-hero-title home-hero-title-compact">
                 Bentornato, Andrea
               </h1>
+              {trailerAvailable && (
+                <button type="button" className="trailer-btn" onClick={openTrailer}>
+                  ▶ Trailer
+                </button>
+              )}
             </div>
           </div>
 

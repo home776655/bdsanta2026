@@ -52,6 +52,9 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,svg,png,jpg,json,woff2}'],
+          // Videos are never precached nor cached at runtime: iOS Safari needs real HTTP Range requests.
+          globIgnores: ['video/**'],
+          navigateFallbackDenylist: [/\/video\//],
           runtimeCaching: [
             {
               urlPattern: /\/audio\/.*\.(mp3|wav|ogg|m4a)$/i,

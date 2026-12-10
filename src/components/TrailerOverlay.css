@@ -1,0 +1,50 @@
+.trailer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: #000;
+  opacity: 0;
+  animation: trailer-in 0.3s ease forwards;
+}
+.trailer-overlay.is-leaving { animation: trailer-out 0.35s ease forwards; }
+@keyframes trailer-in { to { opacity: 1; } }
+@keyframes trailer-out { from { opacity: 1; } to { opacity: 0; } }
+.trailer-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.trailer-vignette {
+  position: absolute; inset: 0; pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, 0.55) 100%);
+}
+.trailer-tap { position: absolute; inset: 0; cursor: pointer; }
+.trailer-close {
+  position: absolute; top: calc(env(safe-area-inset-top, 0px) + 12px); right: 12px;
+  width: 42px; height: 42px; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  color: var(--gold-light, #F6E29C); background: rgba(11, 18, 32, 0.7);
+  border: 1px solid var(--gold-border, rgba(212, 175, 55, 0.4));
+  backdrop-filter: blur(6px);
+}
+.trailer-hint, .trailer-paused {
+  position: absolute; left: 50%; pointer-events: none; transform: translateX(-50%);
+  font-family: var(--font-display, 'Cinzel', serif); color: var(--gold-light, #F6E29C);
+}
+.trailer-hint {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 36px);
+  padding: 8px 16px; border-radius: 99px; font-size: 13px; letter-spacing: 0.08em;
+  background: rgba(11, 18, 32, 0.75); border: 1px solid var(--gold-border, rgba(212, 175, 55, 0.4));
+}
+.trailer-paused { top: 50%; transform: translate(-50%, -50%); font-size: 40px; opacity: 0.85; text-shadow: 0 2px 12px #000; }
+.trailer-progress {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(255, 255, 255, 0.14);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.trailer-progress span { display: block; height: 3px; background: linear-gradient(90deg, #D4AF37, #F6E29C); }
+
+.trailer-btn {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; cursor: pointer;
+  padding: 6px 14px; border-radius: 99px;
+  font-family: var(--font-display, 'Cinzel', serif); font-size: 12px; font-weight: 700; letter-spacing: 0.12em;
+  color: #0B1220; background: linear-gradient(135deg, #F6E29C 0%, #D4AF37 100%);
+  border: 1px solid rgba(246, 226, 156, 0.7);
+  box-shadow: 0 0 14px rgba(212, 175, 55, 0.35);
+}
+.trailer-btn:active { transform: scale(0.97); }
