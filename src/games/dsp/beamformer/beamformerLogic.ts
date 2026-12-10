@@ -144,3 +144,50 @@ export function mergeBestScore(
   }
   return { record: { score: prev.score, stars: Math.max(stars, prev.stars) }, newBest: false };
 }
+
+/* ---------- Level pacing (duration of a level for a good player) ---------- */
+
+/** Radar radius in game units and the distance at which a source reaches the array. */
+export const MAX_DIST = 158;
+export const ARRAY_ARRIVE = 31;
+export const BOSS_HP = 34;
+/** Boss approach speed (units/s) and push-back after a hit (units). */
+export const BOSS_SPEED = 8.5;
+export const BOSS_PUSH = 26;
+export const ENGINE_INTERVAL_SEC = 2.6;
+export const PAIR_CHANCE = 0.6;
+export const FIRST_SPAWN_SEC = 0.65;
+
+export interface LevelPacing {
+  targetResolved: number;
+  spawnIntervalSec: number;
+  baseSpeed: number;
+  oppositePairs: boolean;
+  carCabinNoise: boolean;
+  isBoss: boolean;
+}
+
+export const LEVEL_PACING: readonly LevelPacing[] = [
+  { targetResolved: 40, spawnIntervalSec: 1.6, baseSpeed: 34, oppositePairs: false, carCabinNoise: false, isBoss: false },
+  { targetResolved: 68, spawnIntervalSec: 1.85, baseSpeed: 36, oppositePairs: true, carCabinNoise: false, isBoss: false },
+  { targetResolved: 60, spawnIntervalSec: 1.45, baseSpeed: 34, oppositePairs: false, carCabinNoise: false, isBoss: false },
+  { targetResolved: 108, spawnIntervalSec: 1.4, baseSpeed: 40, oppositePairs: false, carCabinNoise: true, isBoss: false },
+  { targetResolved: 1, spawnIntervalSec: 2.2, baseSpeed: 38, oppositePairs: false, carCabinNoise: false, isBoss: true },
+];
+
+/**
+ * Expected duration (s) of a level for a good player who resolves every source: first spawn, travel of the
+ * first source, then the resolve rate (spawns, pairs, engine hum). Boss: one hit per max(null cooldown,
+ * time the boss needs to come back in null range after the push-back).
+ */
+export function estimateLevelSeconds(p: LevelPacing): number {
+  if (p.isBoss) {
+    const approach = Math.max(0, (MAX_DIST - 8 - NULL_RANGE) / BOSS_SPEED);
+    const cycle = Math.max(NULL_COOLDOWN_SEC, (BOSS_PUSH + 0) / BOSS_SPEED);
+    return 1.4 + approach + BOSS_HP * cycle;
+  }
+  const travel = (MAX_DIST - ARRAY_ARRIVE) / (p.baseSpeed + 6);
+  const perSpawn = 1 + (p.oppositePairs ? PAIR_CHANCE : 0);
+  const rate = perSpawn / p.spawnIntervalSec + (p.carCabinNoise ? 1 / ENGINE_INTERVAL_SEC : 0);
+  return FIRST_SPAWN_SEC + travel + (p.targetResolved - 1) / rate;
+}

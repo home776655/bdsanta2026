@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  LEVEL_PACING,
   captureHalfAngle,
+  estimateLevelSeconds,
   dragAngleDelta,
   isCaptured,
   mergeBestScore,
@@ -71,5 +73,20 @@ describe('smoothAngle / stars / best', () => {
     const m = mergeBestScore({ score: 900, stars: 1 }, 700, 3);
     expect(m.newBest).toBe(false);
     expect(m.record).toEqual({ score: 900, stars: 3 });
+  });
+});
+
+describe('level pacing', () => {
+  const d = LEVEL_PACING.map(estimateLevelSeconds);
+  it('level 1 lasts about 60-75 s', () => {
+    expect(d[0]).toBeGreaterThanOrEqual(60);
+    expect(d[0]).toBeLessThanOrEqual(75);
+  });
+  it('later levels last 75-120 s and never get shorter', () => {
+    for (let i = 1; i < d.length; i += 1) {
+      expect(d[i]).toBeGreaterThanOrEqual(75);
+      expect(d[i]).toBeLessThanOrEqual(120);
+      expect(d[i]).toBeGreaterThanOrEqual(d[i - 1] - 3);
+    }
   });
 });

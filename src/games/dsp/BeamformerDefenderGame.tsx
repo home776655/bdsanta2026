@@ -8,6 +8,15 @@ import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audio
 import { AdaptiveQualityMonitor, QUALITY_PROFILES } from '../../utils/adaptiveQuality';
 import { safeGetJson, safeSetJson } from '../../utils/storage';
 import {
+  BOSS_HP,
+  BOSS_PUSH,
+  BOSS_SPEED,
+  ENGINE_INTERVAL_SEC,
+  FIRST_SPAWN_SEC,
+  LEVEL_PACING,
+  MAX_DIST,
+  NULL_RANGE,
+  PAIR_CHANCE,
   TWO_PI,
   captureHalfAngle,
   dragAngleDelta,
@@ -28,13 +37,20 @@ import {
   buildBaseLayer,
   buildGlow,
   buildSprite,
+  drawArrayHub,
+  drawArrayPulse,
+  drawBeamLobe,
+  drawNullZone,
+  drawSourceExtras,
   radarGeom,
+  sourceWobble,
+  type BeamDrawOpts,
   type SourceIcon,
 } from './beamformer/beamformerRender';
 
 type WaveKind = 'voice' | 'noise' | 'engine' | 'boss';
-type NoiseIcon = 'phone' | 'siren' | 'keyboard' | 'coffee';
-const NOISE_ICONS: readonly NoiseIcon[] = ['phone', 'siren', 'keyboard', 'coffee'];
+type NoiseIcon = 'phone' | 'siren' | 'keyboard' | 'coffee' | 'drill';
+const NOISE_ICONS: readonly NoiseIcon[] = ['phone', 'coffee', 'drill', 'siren', 'keyboard'];
 
 interface LevelDef {
   level: number;
@@ -94,20 +110,20 @@ interface FloatingTag {
   life: number;
 }
 
-const LEVELS: readonly LevelDef[] = [
-  { level: 1, title: 'Studio', subtitle: 'VOX dentro il lobo, EMI annullate da sole.', targetResolved: 6, spawnIntervalSec: 1.6, baseSpeed: 34, oppositePairs: false, orbiting: false, carCabinNoise: false, isBoss: false },
-  { level: 2, title: 'Disturbi Opposti', subtitle: 'Coppie EMI a 180°: ruota in fretta.', targetResolved: 8, spawnIntervalSec: 1.85, baseSpeed: 36, oppositePairs: true, orbiting: false, carCabinNoise: false, isBoss: false },
-  { level: 3, title: 'Sorgenti Orbitanti', subtitle: 'Le onde orbitano: anticipa la traiettoria.', targetResolved: 9, spawnIntervalSec: 1.45, baseSpeed: 34, oppositePairs: false, orbiting: true, carCabinNoise: false, isBoss: false },
-  { level: 4, title: 'Abitacolo Auto', subtitle: 'Motore costante (ENG) più disturbi stradali.', targetResolved: 10, spawnIntervalSec: 1.4, baseSpeed: 40, oppositePairs: false, orbiting: true, carCabinNoise: true, isBoss: false },
-  { level: 5, title: 'Siren Boss', subtitle: 'Sirena gigante: tienila nel lobo per colpirla.', targetResolved: 1, spawnIntervalSec: 2.2, baseSpeed: 38, oppositePairs: false, orbiting: true, carCabinNoise: false, isBoss: true },
+const LEVEL_TEXT: readonly { title: string; subtitle: string; orbiting: boolean }[] = [
+  { title: 'Studio', subtitle: 'VOX dentro il lobo, EMI annullate da sole.', orbiting: false },
+  { title: 'Disturbi Opposti', subtitle: 'Coppie EMI a 180°: ruota in fretta.', orbiting: false },
+  { title: 'Sorgenti Orbitanti', subtitle: 'Le onde orbitano: anticipa la traiettoria.', orbiting: true },
+  { title: 'Abitacolo Auto', subtitle: 'Motore costante (ENG) più disturbi stradali.', orbiting: true },
+  { title: 'Siren Boss', subtitle: 'Sirena gigante: tienila nel lobo per colpirla.', orbiting: true },
 ];
+const LEVELS: readonly LevelDef[] = LEVEL_PACING.map((p, i) => ({ level: i + 1, ...LEVEL_TEXT[i], ...p }));
 
 const ARRAY_RADIUS = 23;
-const MAX_DIST = 158;
-const BOSS_MAX_HP = 7;
+const BOSS_MAX_HP = BOSS_HP;
 const BEST_KEY = 'beamformer:best';
-const SPRITE_R = 15;
-const BOSS_R = 26;
+const SPRITE_R = 17;
+const BOSS_R = 28;
 const BEAM_FOLLOW_RATE = 22;
 const KEY_TURN_SPEED = 2.8;
 const GAMEPAD_TURN_SPEED = 3.2;
@@ -129,9 +145,10 @@ interface Layers {
   glowCyan: HTMLCanvasElement;
   glowRed: HTMLCanvasElement;
   glowGold: HTMLCanvasElement;
+  glowShadow: HTMLCanvasElement;
 }
 
-const ALL_ICONS: readonly SourceIcon[] = ['voice', 'phone', 'siren', 'keyboard', 'coffee', 'engine', 'boss'];
+const ALL_ICONS: readonly SourceIcon[] = ['voice', 'phone', 'siren', 'keyboard', 'coffee', 'drill', 'engine', 'boss'];
 
 function buildLayers(w: number, h: number, dpr: number): Layers {
   const g = radarGeom(w, h);
@@ -145,6 +162,7 @@ function buildLayers(w: number, h: number, dpr: number): Layers {
     glowCyan: buildGlow('rgba(34,211,238,0.55)', 30, dpr),
     glowRed: buildGlow('rgba(239,68,68,0.55)', 30, dpr),
     glowGold: buildGlow('rgba(250,204,21,0.5)', 30, dpr),
+    glowShadow: buildGlow('rgba(0,0,0,0.55)', 30, dpr),
   };
 }
 
@@ -311,7 +329,7 @@ export function BeamformerDefenderGame() {
     s.levelProgress = 0;
     s.gameOver = false;
     s.pausedForModal = false;
-    s.spawnTimer = 0.65;
+    s.spawnTimer = FIRST_SPAWN_SEC;
     s.engineTimer = 1.6;
     s.nullCd = 0.4;
     s.waves = [];
@@ -329,7 +347,7 @@ export function BeamformerDefenderGame() {
         angle: -Math.PI / 2,
         angVel: 0.48,
         dist: 132,
-        speed: 8.5,
+        speed: BOSS_SPEED,
         hp: BOSS_MAX_HP,
         resolved: false,
         phase: 0,
@@ -410,7 +428,7 @@ export function BeamformerDefenderGame() {
     if (w.kind === 'boss') {
       w.hp -= 1;
       s.bossHp = Math.max(0, w.hp);
-      w.dist = Math.min(MAX_DIST - 16, w.dist + 18);
+      w.dist = Math.min(MAX_DIST - 8, w.dist + BOSS_PUSH);
       w.angVel = (Math.random() < 0.5 ? -1 : 1) * (0.45 + Math.random() * 0.35);
       s.score += 180;
       s.noisesNulled += 1;
@@ -448,7 +466,7 @@ export function BeamformerDefenderGame() {
       const s = simRef.current;
       const base = { dist: MAX_DIST, hp: 1, resolved: false, phase: Math.random() * 6 };
       const noiseIcon = () => NOISE_ICONS[Math.floor(Math.random() * NOISE_ICONS.length)];
-      if (lvl.oppositePairs && Math.random() < 0.6) {
+      if (lvl.oppositePairs && Math.random() < PAIR_CHANCE) {
         const ang = Math.random() * TWO_PI;
         for (let i = 0; i < 2; i += 1) {
           s.waves.push({
@@ -517,7 +535,7 @@ export function BeamformerDefenderGame() {
           if (lvl.carCabinNoise) {
             s.engineTimer -= dt;
             if (s.engineTimer <= 0) {
-              s.engineTimer = 2.6;
+              s.engineTimer = ENGINE_INTERVAL_SEC;
               s.waves.push({
                 id: s.nextId,
                 kind: 'engine',
@@ -663,7 +681,7 @@ export function BeamformerDefenderGame() {
       title={`LV ${currentLvl.level}/${LEVELS.length}`}
     >
       <span style={{ color: '#A5F3FC' }}>
-        LV{currentLvl.level}/{LEVELS.length} {currentLvl.isBoss ? `HP${hud.bossHp}` : `${hud.levelProgress}/${currentLvl.targetResolved}`}
+        LV{currentLvl.level}/{LEVELS.length} {currentLvl.isBoss ? `HP${hud.bossHp}` : `${Math.min(100, Math.floor((hud.levelProgress / currentLvl.targetResolved) * 100))}%`}
       </span>
       <span style={{ color: '#FCD34D' }}>{hud.score}</span>
       <span style={{ color: hud.integrity > 2 ? '#6EE7B7' : '#FCA5A5', letterSpacing: '-0.05em' }}>
@@ -921,133 +939,51 @@ function drawFrame(
   const { cx, cy, inner } = geom;
   const wide = s.wideMode;
   const hubR = ARRAY_RADIUS * unit;
-  const patR = inner * 0.8;
-  const beam = s.beamAngle;
-  const capHalf = captureHalfAngle(wide);
-  const nullHalf = nullHalfAngle(wide);
+  const beamOpts: BeamDrawOpts = {
+    cx,
+    cy,
+    inner,
+    hubR,
+    patR: inner * 0.8,
+    beam: s.beamAngle,
+    wide,
+    glow,
+    time: s.totalTime,
+    unit,
+    capHalf: captureHalfAngle(wide),
+    nullHalf: nullHalfAngle(wide),
+    nullRange: NULL_RANGE,
+    patternGain,
+  };
 
+  // light on the table: clipped to the playfield
   ctx.save();
   ctx.beginPath();
   ctx.arc(cx, cy, inner - 1, 0, TWO_PI);
   ctx.clip();
-
-  // sweep trail
-  if (glow) {
-    for (let i = 0; i < 8; i += 1) {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.arc(cx, cy, inner, s.sweepAngle - (i + 1) * 0.07, s.sweepAngle - i * 0.07);
-      ctx.closePath();
-      ctx.fillStyle = `rgba(34,211,238,${0.075 - i * 0.009})`;
-      ctx.fill();
-    }
-  }
-
-  // null zone: faint amber wedge
-  const nz = ctx.createRadialGradient(cx, cy, hubR, cx, cy, 124 * unit);
-  nz.addColorStop(0, 'rgba(251,191,36,0.0)');
-  nz.addColorStop(1, 'rgba(251,191,36,0.13)');
-  ctx.beginPath();
-  ctx.moveTo(cx, cy);
-  ctx.arc(cx, cy, 124 * unit, beam - nullHalf, beam + nullHalf);
-  ctx.closePath();
-  ctx.fillStyle = nz;
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(251,191,36,0.35)';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([3, 4]);
-  for (const sgn of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(beam + sgn * nullHalf) * hubR, cy + Math.sin(beam + sgn * nullHalf) * hubR);
-    ctx.lineTo(cx + Math.cos(beam + sgn * nullHalf) * 124 * unit, cy + Math.sin(beam + sgn * nullHalf) * 124 * unit);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // polar beam pattern: array factor with main lobe and side lobes
-  const steps = 200;
-  ctx.beginPath();
-  for (let i = 0; i <= steps; i += 1) {
-    const th = (i / steps) * TWO_PI - Math.PI;
-    const r = hubR + patternGain(th, wide) * (patR - hubR);
-    const a = beam + th;
-    const px = cx + Math.cos(a) * r;
-    const py = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
-  const pg = ctx.createRadialGradient(cx, cy, hubR, cx, cy, patR);
-  pg.addColorStop(0, 'rgba(34,211,238,0.06)');
-  pg.addColorStop(1, wide ? 'rgba(125,249,255,0.42)' : 'rgba(34,211,238,0.36)');
-  ctx.fillStyle = pg;
-  ctx.fill();
-  if (glow) {
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = 'rgba(34,211,238,0.16)';
-    ctx.stroke();
-  }
-  ctx.lineWidth = 1.8;
-  ctx.strokeStyle = '#8CF6FF';
-  ctx.lineJoin = 'round';
-  ctx.stroke();
-  // -6 dB capture edges
-  ctx.strokeStyle = 'rgba(224,250,255,0.5)';
-  ctx.lineWidth = 1;
-  ctx.setLineDash([2, 3]);
-  for (const sgn of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + Math.cos(beam + sgn * capHalf) * hubR, cy + Math.sin(beam + sgn * capHalf) * hubR);
-    ctx.lineTo(cx + Math.cos(beam + sgn * capHalf) * patR, cy + Math.sin(beam + sgn * capHalf) * patR);
-    ctx.stroke();
-  }
-  ctx.setLineDash([]);
-
-  // null zaps (hub to target)
+  drawNullZone(ctx, beamOpts);
+  if (glow) drawArrayPulse(ctx, beamOpts);
+  drawBeamLobe(ctx, beamOpts);
+  // null zaps (hub to target): hot filament with additive bloom
+  ctx.globalCompositeOperation = 'lighter';
   for (const z of s.zaps) {
     const a = z.life / 0.28;
-    ctx.strokeStyle = `rgba(253,230,138,${a})`;
-    ctx.lineWidth = 2.5 * a + 0.5;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = `rgba(255,190,70,${(a * 0.4).toFixed(3)})`;
+    ctx.lineWidth = 7 * a + 1;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(z.angle) * hubR, cy + Math.sin(z.angle) * hubR);
     ctx.lineTo(cx + Math.cos(z.angle) * z.dist * unit, cy + Math.sin(z.angle) * z.dist * unit);
     ctx.stroke();
+    ctx.strokeStyle = `rgba(255,240,190,${a})`;
+    ctx.lineWidth = 2 * a + 0.5;
+    ctx.stroke();
   }
   ctx.restore();
 
-  // array hub: mics (WIDE lights only half of them) and null recharge ring
-  const mics = 8;
-  for (let i = 0; i < mics; i += 1) {
-    const a = beam + (i / mics) * TWO_PI;
-    const active = !wide || i % 2 === 0;
-    ctx.beginPath();
-    ctx.arc(cx + Math.cos(a) * hubR, cy + Math.sin(a) * hubR, 2.6, 0, TWO_PI);
-    ctx.fillStyle = active ? '#F6E29C' : '#4B5563';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
-  const cdFrac = s.nullCdMax > 0 ? 1 - Math.min(1, s.nullCd / s.nullCdMax) : 1;
-  ctx.lineWidth = 2.6;
-  ctx.strokeStyle = 'rgba(251,191,36,0.22)';
-  ctx.beginPath();
-  ctx.arc(cx, cy, hubR * 0.78, 0, TWO_PI);
-  ctx.stroke();
-  ctx.strokeStyle = cdFrac >= 1 ? '#FDE68A' : '#F59E0B';
-  ctx.beginPath();
-  ctx.arc(cx, cy, hubR * 0.78, -Math.PI / 2, -Math.PI / 2 + cdFrac * TWO_PI);
-  ctx.stroke();
-  // beam direction pointer on the hub
-  ctx.beginPath();
-  ctx.moveTo(cx + Math.cos(beam) * (hubR + 4), cy + Math.sin(beam) * (hubR + 4));
-  ctx.lineTo(cx + Math.cos(beam + 0.35) * (hubR - 1), cy + Math.sin(beam + 0.35) * (hubR - 1));
-  ctx.lineTo(cx + Math.cos(beam - 0.35) * (hubR - 1), cy + Math.sin(beam - 0.35) * (hubR - 1));
-  ctx.closePath();
-  ctx.fillStyle = '#7DF9FF';
-  ctx.fill();
+  drawArrayHub(ctx, { cx, cy, hubR, beam: s.beamAngle, wide, cdFrac: s.nullCdMax > 0 ? 1 - Math.min(1, s.nullCd / s.nullCdMax) : 1, time: s.totalTime });
 
-  // sources
+  // sources: contact shadow, ambient glow on the wood, sound-wave rings, object
   ctx.font = '800 10px ui-monospace, Menlo, Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -1057,26 +993,34 @@ function drawFrame(
     const isBoss = w.kind === 'boss';
     const r = isBoss ? BOSS_R : SPRITE_R;
     const col = ICON_RIM[w.icon];
-    const g = w.kind === 'voice' ? L.glowCyan : L.glowRed;
-    const gs = r * 2.4;
-    ctx.globalAlpha = 0.7 + 0.3 * Math.sin(w.phase * 6);
-    ctx.drawImage(g, x - gs / 2, y - gs / 2, gs, gs);
-    ctx.globalAlpha = 1;
-    // radiating wave rings
-    for (let k = 0; k < 2; k += 1) {
-      const ph = (w.phase * 0.9 + k * 0.5) % 1;
-      ctx.globalAlpha = (1 - ph) * 0.5;
+    const wob = sourceWobble(w.icon, w.phase);
+    const gs = r * 2.6;
+    ctx.drawImage(L.glowShadow, x - gs * 0.45, y - gs * 0.28, gs * 0.9, gs * 0.9);
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 0.65 + 0.3 * Math.sin(w.phase * 6);
+    ctx.drawImage(w.kind === 'voice' ? L.glowCyan : L.glowRed, x - gs / 2, y - gs / 2, gs, gs);
+    ctx.restore();
+    // sound-wave rings travelling outward
+    for (let k = 0; k < 3; k += 1) {
+      const ph = (w.phase * 0.8 + k / 3) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.55;
       ctx.strokeStyle = col;
-      ctx.lineWidth = 1.2;
+      ctx.lineWidth = 1.8 * (1 - ph) + 0.5;
       ctx.beginPath();
-      ctx.arc(x, y, r + 2 + ph * 12, 0, TWO_PI);
+      ctx.arc(x, y, r * 0.8 + ph * 18, 0, TWO_PI);
       ctx.stroke();
     }
     ctx.globalAlpha = 1;
     const sp = L.sprites[w.icon];
-    const side = (r + 3) * 2;
-    ctx.drawImage(sp, x - side / 2, y - side / 2, side, side);
-    drawTagText(ctx, isBoss ? ICON_LABEL.boss : ICON_LABEL[w.icon], x, y + r + 9, w.kind === 'voice' ? '#9BF3FF' : '#FDBA9B', 1);
+    const side = (r + 3) * 2 * wob.sc;
+    ctx.save();
+    ctx.translate(x + wob.dx, y + wob.dy);
+    ctx.rotate(wob.rot);
+    ctx.drawImage(sp, -side / 2, -side / 2, side, side);
+    ctx.restore();
+    drawSourceExtras(ctx, w.icon, x, y, r, w.phase);
+    drawTagText(ctx, isBoss ? ICON_LABEL.boss : ICON_LABEL[w.icon], x, y + r + 9, w.kind === 'voice' ? '#B8F7FF' : '#FFD2B4', 1);
     if (isBoss) {
       const bw = 56;
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
@@ -1086,26 +1030,46 @@ function drawFrame(
     }
   }
 
-  // ripples, particles
+  // hit and capture bursts: soft flash, expanding rings, glowing sparks
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
   for (const rp of s.ripples) {
     const t = rp.life / rp.maxLife;
-    ctx.globalAlpha = (1 - t) * 0.85;
+    if (t < 0.35) {
+      const fr = rp.maxR * (0.5 + t);
+      const fg = ctx.createRadialGradient(rp.x, rp.y, 0, rp.x, rp.y, fr);
+      fg.addColorStop(0, rp.color);
+      fg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = (1 - t / 0.35) * 0.5;
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(rp.x, rp.y, fr, 0, TWO_PI);
+      ctx.fill();
+    }
+    ctx.globalAlpha = (1 - t) * 0.9;
     ctx.strokeStyle = rp.color;
-    ctx.lineWidth = 2.4 * (1 - t) + 0.6;
+    ctx.lineWidth = 2.6 * (1 - t) + 0.6;
     ctx.beginPath();
     ctx.arc(rp.x, rp.y, 6 + (rp.maxR - 6) * (1 - (1 - t) * (1 - t)), 0, TWO_PI);
     ctx.stroke();
-    ctx.globalAlpha = (1 - t) * 0.4;
+    ctx.globalAlpha = (1 - t) * 0.45;
     ctx.beginPath();
-    ctx.arc(rp.x, rp.y, 3 + (rp.maxR * 0.6) * t, 0, TWO_PI);
+    ctx.arc(rp.x, rp.y, 3 + rp.maxR * 0.6 * t, 0, TWO_PI);
     ctx.stroke();
   }
-  ctx.globalAlpha = 1;
   for (const pt of s.particles) {
-    ctx.globalAlpha = 1 - pt.life / pt.maxLife;
+    const k = 1 - pt.life / pt.maxLife;
+    ctx.globalAlpha = k;
     ctx.fillStyle = pt.color;
-    ctx.fillRect(pt.x - pt.size / 2, pt.y - pt.size / 2, pt.size, pt.size);
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.size * (0.5 + k * 0.7), 0, TWO_PI);
+    ctx.fill();
+    ctx.globalAlpha = k * 0.35;
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, pt.size * 2.4, 0, TWO_PI);
+    ctx.fill();
   }
+  ctx.restore();
   ctx.globalAlpha = 1;
   ctx.font = '800 11px ui-monospace, Menlo, Consolas, monospace';
   for (const t of s.tags) drawTagText(ctx, t.text, t.x, t.y, t.color, Math.min(1, t.life * 2));
