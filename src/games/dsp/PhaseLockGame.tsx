@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { JogWheel } from '../../components/JogWheel';
 import { applyJog, JOG_DEFAULTS, smoothSpeed } from '../../components/jogMath';
@@ -362,7 +362,6 @@ export function PhaseLockGame() {
   const [isDraggingWave, setIsDraggingWave] = useState<boolean>(false);
   const [score, setScore] = useState<number>(0);
   const [combo, setCombo] = useState<number>(1);
-  const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
   const [correlationPct, setCorrelationPct] = useState<number>(0);
   const [heat, setHeat] = useState<number[]>([0, 0, 0, 0]);
@@ -375,7 +374,7 @@ export function PhaseLockGame() {
   const totalRounds = roundsForLevel(stage.target.level);
   const avail = availableParams(levelDef);
   const selDef = avail.find((p) => p.key === selected) ?? avail[0];
-  const audioActive = localAudioOn && !globalMuted;
+  const audioActive = !globalMuted;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -444,8 +443,8 @@ export function PhaseLockGame() {
   }, []);
 
   useEffect(() => {
-    sfxRef.current?.setLocalMuted(!localAudioOn);
-  }, [localAudioOn]);
+    sfxRef.current?.setLocalMuted(false);
+  }, []);
 
   useEffect(() => {
     if (!audioActive || paused) {
@@ -1231,16 +1230,6 @@ export function PhaseLockGame() {
             </button>
           );
         })}
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva audio armonico"
-          style={{ minHeight: 44, minWidth: 40, padding: 0, justifyContent: 'center' }}
-        >
-          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
-        </button>
       </div>
 
       <JogWheel

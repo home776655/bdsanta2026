@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { Bomb, Volume2, VolumeX, Zap } from 'lucide-react';
+import { Bomb, Zap } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
@@ -227,12 +227,11 @@ export function NotchHunterGame() {
   const [timeSec, setTimeSec] = useState<number>(0);
   const [hintVisible, setHintVisible] = useState<boolean>(true);
   const [paused, setPaused] = useState<boolean>(true); // held until the intro START
-  const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
   const [endCard, setEndCard] = useState<EndCardData | null>(null);
 
   const levelDef = LEVELS[levelNum - 1];
-  const audioActive = localAudioOn && !globalMuted;
+  const audioActive = !globalMuted;
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -380,8 +379,8 @@ export function NotchHunterGame() {
   }, []);
 
   useEffect(() => {
-    synthRef.current?.setLocalMuted(!localAudioOn || paused);
-  }, [localAudioOn, paused]);
+    synthRef.current?.setLocalMuted(paused);
+  }, [paused]);
 
   // ---- size: only the canvas backing store is written ---------------------------------------
   useEffect(() => {
@@ -1420,19 +1419,6 @@ export function NotchHunterGame() {
             HEADROOM {headroomPct}%
           </span>
         </div>
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => {
-            ensureAudio();
-            setLocalAudioOn((prev) => !prev);
-          }}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva musica e SFX"
-          style={{ minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', flexShrink: 0 }}
-        >
-          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
-        </button>
       </div>
       <div style={{ display: 'flex', gap: 8 }}>
         <button

@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { ChevronRight, RotateCcw, ShieldAlert, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, ShieldAlert, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
-import { isGlobalAudioMuted, subscribeGlobalAudioMuted } from '../../utils/audioSettings';
 import { AdaptiveQualityMonitor, QUALITY_PROFILES } from '../../utils/adaptiveQuality';
 import { safeGetJson, safeSetJson } from '../../utils/storage';
 import {
@@ -179,9 +178,6 @@ export function BeamformerDefenderGame() {
   const prevPadRef = useRef({ pause: false });
 
   const [paused, setPaused] = useState<boolean>(true); // held until the intro START
-  const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
-  const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
-  const audioActive = localAudioOn && !globalMuted;
 
   const simRef = useRef({
     score: 0,
@@ -231,17 +227,15 @@ export function BeamformerDefenderGame() {
     const synth = new ChiptuneSynth();
     synthRef.current = synth;
     synth.startMusic('dsp-chill');
-    const unsub = subscribeGlobalAudioMuted((muted) => setGlobalMuted(muted));
     return () => {
-      unsub();
       synth.dispose();
       synthRef.current = null;
     };
   }, []);
 
   useEffect(() => {
-    synthRef.current?.setLocalMuted(!localAudioOn || paused);
-  }, [localAudioOn, paused]);
+    synthRef.current?.setLocalMuted(paused);
+  }, [paused]);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -769,16 +763,6 @@ export function BeamformerDefenderGame() {
           boxShadow: 'inset 0 0 30px rgba(0, 0, 0, 0.88), 0 12px 30px rgba(2, 6, 14, 0.62)',
         }}
       >
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((prev) => !prev)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva audio"
-          style={{ position: 'absolute', top: 4, right: 4, zIndex: 2, minHeight: 40, minWidth: 40, padding: 0, justifyContent: 'center', opacity: 0.8 }}
-        >
-          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
-        </button>
         <canvas
           ref={canvasRef}
           style={{ position: 'absolute', inset: 0, display: 'block', width: '100%', height: '100%', touchAction: 'none', cursor: 'grab' }}

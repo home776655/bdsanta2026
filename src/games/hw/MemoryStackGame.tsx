@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { ChiptuneSynth } from '../../utils/chiptune';
@@ -388,9 +388,8 @@ export function MemoryStackGame() {
   const pausedRef = useRef<boolean>(false);
   pausedRef.current = paused;
 
-  const [localAudioOn, setLocalAudioOn] = useState<boolean>(true);
   const [globalMuted, setGlobalMuted] = useState<boolean>(() => isGlobalAudioMuted());
-  const audioActive = localAudioOn && !globalMuted;
+  const audioActive = !globalMuted;
   const sfxOnRef = useRef<boolean>(true);
   sfxOnRef.current = audioActive;
 
@@ -1367,16 +1366,6 @@ export function MemoryStackGame() {
             simRef.current.softDrop = false;
           }}
         />
-        <button
-          type="button"
-          className={`btn ${audioActive ? 'btn-primary' : 'btn-ghost'}`}
-          onClick={() => setLocalAudioOn((p) => !p)}
-          aria-pressed={audioActive}
-          aria-label="Attiva o disattiva audio"
-          style={{ position: 'absolute', left: 6, bottom: 6, width: 36, height: 36, minHeight: 36, padding: 0, justifyContent: 'center', borderRadius: 18 }}
-        >
-          {audioActive ? <Volume2 size={16} /> : <VolumeX size={16} />}
-        </button>
         {card && (
           <div
             style={{
