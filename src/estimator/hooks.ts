@@ -32,6 +32,19 @@ export function useShake(onShake: () => void, enabled: boolean) {
     }
   }, []);
 
+  // iOS 13+: permission needs a user gesture, so ask silently on the first tap anywhere.
+  useEffect(() => {
+    if (state !== 'needs-permission') return;
+    const evs = ['pointerup', 'touchend', 'click'] as const;
+    const off = () => evs.forEach((e) => document.removeEventListener(e, first, true));
+    function first() {
+      off();
+      void request();
+    }
+    evs.forEach((e) => document.addEventListener(e, first, true));
+    return off;
+  }, [state, request]);
+
   useEffect(() => {
     if (!enabled || state !== 'granted') return;
     const det = createShakeDetector();

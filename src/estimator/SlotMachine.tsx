@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Bug, Coffee, Coins, Cpu, Maximize2, Rocket, Users, Wrench, Zap } from 'lucide-react';
+import { Bug, Clock, Coffee, Coins, Cpu, Maximize2, Rocket, Users, Wrench, Zap } from 'lucide-react';
 import { fillerSymbols, rollOutcome, type Outcome, type SymbolId } from './engine';
 import { canSpin, cycleBet, loadState, refill, saveState, settle, type SlotState } from './store';
 import { useShake, vibrate, type EstimatorSfx } from './hooks';
 import { MotionHint } from './MotionHint';
-
-const BULBS = 14;
 
 function Sym({ id }: { id: SymbolId }) {
   const p = { size: 30, strokeWidth: 2.2 } as const;
@@ -60,6 +58,7 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
   const [pending, setPending] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [popGain, setPopGain] = useState(0);
+  const [popup, setPopup] = useState(false);
   const spinRef = useRef<(free?: boolean) => void>(() => {});
 
   useEffect(() => saveState(typeof localStorage === 'undefined' ? null : localStorage, st), [st]);
@@ -103,6 +102,7 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
       setStopped(0);
       setOut(null);
       setPopGain(0);
+      setPopup(false);
       sfx.shake();
       vibrate([25, 30, 25]);
       const teaser = outcome.kind === 'near' || outcome.kind === 'jackpot';
@@ -145,6 +145,8 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
           setOut(outcome);
           setPhase('result');
           setPopGain(r.payout);
+          setPopup(true);
+          later(() => setPopup(false), outcome.kind === 'jackpot' ? 2300 : 1800);
           showToasts(r.toasts);
           busy.current = false;
           if (outcome.kind === 'jackpot') {
@@ -167,7 +169,7 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
   );
   spinRef.current = spin;
 
-  const motion = useShake(() => spin(), true);
+  useShake(() => spin(), true);
   const spinning = phase === 'spinning';
   const kind = phase === 'result' ? out?.kind : undefined;
   const broke = !spinning && !canSpin(st);
@@ -190,12 +192,19 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
       </div>
       <div className={`sl-machine ${spinning ? 'spinning' : ''} ${phase === 'result' ? 'win' : ''} ${bigWin ? 'jackpot' : ''} ${kind === 'near' ? 'near' : ''}`}>
         <div className="sl-marquee">
-          <div className="sl-bulbs">
-            {Array.from({ length: BULBS }, (_, i) => (
-              <i key={i} style={{ ['--i' as string]: i }} />
-            ))}
-          </div>
           <div className="sl-title">BdSound Slots</div>
+          <div className={`est-result ${phase === 'result' ? 'show' : ''}`} aria-live="polite">
+            {phase === 'result' && out ? (
+              <>
+                <div className={`est-result-big ${out.title.length > 24 ? 'long' : ''}`}>{out.title}</div>
+                <div className="est-result-sub">{out.text}</div>
+              </>
+            ) : (
+              <div className="est-result-sub">
+                {spinning ? 'I rulli girano…' : broke ? 'Ore-uomo finite: chiedi al PM' : 'Scuoti, tira la leva o premi GIRA'}
+              </div>
+            )}
+          </div>
         </div>
         <div className="sl-body">
           <div className="sl-cabinet">
@@ -256,19 +265,24 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
           ))}
         </div>
       )}
-      <div className={`est-result ${phase === 'result' ? 'show' : ''}`} aria-live="polite">
-        {phase === 'result' && out ? (
-          <>
-            <div className={`est-result-big ${out.title.length > 24 ? 'long' : ''}`}>{out.title}</div>
-            <div className="est-result-sub">{out.text}</div>
-          </>
-        ) : (
-          <div className="est-result-sub">
-            {spinning ? 'I rulli girano…' : broke ? 'Ore-uomo finite: chiedi al PM' : 'Scuoti, tira la leva o premi GIRA'}
-          </div>
-        )}
-      </div>
-      <MotionHint state={motion.state} onRequest={motion.request} label="Scuoti il telefono per girare" />
+          {popup && out && (
+        <div className={`sl-pop k-${out.kind}`} role="presentation" key={st.stats.spins} aria-hidden="true">
+          {out.kind === 'jackpot' ? (
+            <div className="sl-stamp gold">JACKPOT</div>
+          ) : out.kind === 'rerun' || out.kind === 'scope' || out.kind === 'hotfix' ? (
+            <>
+              <Clock className="sl-clock" size={46} />
+              <div className="sl-stamp bonus">{out.kind === 'rerun' ? 'RIGIRO' : 'BONUS'}</div>
+            </>
+          ) : out.multiplier > 0 ? (
+            <div className="sl-stamp ok">APPROVATO</div>
+          ) : (
+            <div className="sl-stamp no">2 SETTIMANE</div>
+          )}
+          {popGain > 0 && <div className="sl-pop-gain">+{popGain} ore-uomo</div>}
+        </div>
+      )}
+      <MotionHint label="Scuoti il telefono per girare" />
       <button type="button" className="est-cta" onClick={() => spin()} disabled={spinning}>
         {spinning ? 'Rulli in corsa…' : broke ? 'Chiedi altre ore-uomo' : `GIRA · ${st.bet}`}
       </button>
