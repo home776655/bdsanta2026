@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { Bomb, Volume2, VolumeX, Zap } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
@@ -27,6 +28,7 @@ import {
   registerKills,
   registerMiss,
   whistleAmp,
+  LEVEL_PLANS,
 } from './notchHunterLogic';
 import type { ComboState } from './notchHunterLogic';
 
@@ -36,6 +38,7 @@ interface LevelDef {
   hint: string;
   totalToClear: number;
   maxSimultaneous: number;
+  spawnGapSec: number;
   sweepMode: boolean;
   harmonicCascade: boolean;
   roomStorm: boolean;
@@ -101,11 +104,11 @@ interface EndCardData {
 }
 
 const LEVELS: readonly LevelDef[] = [
-  { level: 1, title: 'Fischi Fissi', hint: 'Centra il picco rosso: resta fermo 0,5 s', totalToClear: 3, maxSimultaneous: 1, sweepMode: false, harmonicCascade: false, roomStorm: false },
-  { level: 2, title: 'Doppio Feedback', hint: 'Due fischi: tieni d’occhio l’headroom', totalToClear: 4, maxSimultaneous: 2, sweepMode: false, harmonicCascade: false, roomStorm: false },
-  { level: 3, title: 'Sweep Mobili', hint: 'Fischi mobili: Q più largo per inseguirli', totalToClear: 5, maxSimultaneous: 2, sweepMode: true, harmonicCascade: false, roomStorm: false },
-  { level: 4, title: 'Cascata Armonica', hint: 'Abbatti la fondamentale prima dell’armonica', totalToClear: 5, maxSimultaneous: 2, sweepMode: true, harmonicCascade: true, roomStorm: false },
-  { level: 5, title: 'Room Storm', hint: '3 kill di fila caricano la Q-BOMB', totalToClear: 7, maxSimultaneous: 3, sweepMode: true, harmonicCascade: true, roomStorm: true },
+  { level: 1, title: 'Fischi Fissi', hint: 'Centra il picco rosso: resta fermo 0,5 s', totalToClear: LEVEL_PLANS[0].totalToClear, maxSimultaneous: LEVEL_PLANS[0].maxSimultaneous, spawnGapSec: LEVEL_PLANS[0].spawnGapSec, sweepMode: false, harmonicCascade: false, roomStorm: false },
+  { level: 2, title: 'Doppio Feedback', hint: 'Due fischi: tieni d’occhio l’headroom', totalToClear: LEVEL_PLANS[1].totalToClear, maxSimultaneous: LEVEL_PLANS[1].maxSimultaneous, spawnGapSec: LEVEL_PLANS[1].spawnGapSec, sweepMode: false, harmonicCascade: false, roomStorm: false },
+  { level: 3, title: 'Sweep Mobili', hint: 'Fischi mobili: Q più largo per inseguirli', totalToClear: LEVEL_PLANS[2].totalToClear, maxSimultaneous: LEVEL_PLANS[2].maxSimultaneous, spawnGapSec: LEVEL_PLANS[2].spawnGapSec, sweepMode: true, harmonicCascade: false, roomStorm: false },
+  { level: 4, title: 'Cascata Armonica', hint: 'Abbatti la fondamentale prima dell’armonica', totalToClear: LEVEL_PLANS[3].totalToClear, maxSimultaneous: LEVEL_PLANS[3].maxSimultaneous, spawnGapSec: LEVEL_PLANS[3].spawnGapSec, sweepMode: true, harmonicCascade: true, roomStorm: false },
+  { level: 5, title: 'Room Storm', hint: '3 kill di fila caricano la Q-BOMB', totalToClear: LEVEL_PLANS[4].totalToClear, maxSimultaneous: LEVEL_PLANS[4].maxSimultaneous, spawnGapSec: LEVEL_PLANS[4].spawnGapSec, sweepMode: true, harmonicCascade: true, roomStorm: true },
 ];
 
 const BEST_KEY = 'notchhunter:best';
@@ -119,6 +122,15 @@ const FREQ_LABELS = [200, 500, 1000, 2000, 4000, 8000] as const;
 const FREQ_MINOR = [300, 400, 700, 1500, 3000, 6000] as const;
 const GOLD = '#F6E29C';
 const GREEN = '#4ADE80';
+
+const SCREW_STYLE: CSSProperties = {
+  width: 6,
+  height: 6,
+  borderRadius: '50%',
+  background: 'radial-gradient(circle at 35% 30%, #E2E8F0 0%, #8A97A8 45%, #3A4452 100%)',
+  boxShadow: '0 0 0 0.5px rgba(0,0,0,0.8), 0 1px 1px rgba(0,0,0,0.6)',
+  pointerEvents: 'none',
+};
 
 interface Geom {
   width: number;
@@ -676,11 +688,15 @@ export function NotchHunterGame() {
       const x = c.getContext('2d');
       if (!x) return;
       x.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const bg = x.createLinearGradient(0, 0, 0, g.height);
-      bg.addColorStop(0, '#0E1628');
-      bg.addColorStop(1, '#050811');
+      const bg = x.createRadialGradient(g.width / 2, g.height * 0.3, 8, g.width / 2, g.height * 0.55, Math.max(g.width, g.height) * 0.85);
+      bg.addColorStop(0, '#16405C');
+      bg.addColorStop(0.5, '#0A1F36');
+      bg.addColorStop(1, '#030710');
       x.fillStyle = bg;
       x.fillRect(0, 0, g.width, g.height);
+      // soft horizontal scan-line texture
+      x.fillStyle = 'rgba(0, 0, 0, 0.1)';
+      for (let yy = 1; yy < g.height; yy += 3) x.fillRect(0, yy, g.width, 1);
       // clip zone above 0 dB
       const zeroY = dbToY(g, 0);
       const zone = x.createLinearGradient(0, g.padT, 0, zeroY);
@@ -724,9 +740,18 @@ export function NotchHunterGame() {
         x.fillStyle = db === 0 ? 'rgba(252, 165, 165, 0.95)' : 'rgba(148, 163, 184, 0.7)';
         x.fillText(`${db}`, g.padL + 3, y - 3);
       }
-      x.strokeStyle = 'rgba(0, 230, 255, 0.3)';
-      x.lineWidth = 1.5;
-      x.strokeRect(0.75, 0.75, g.width - 1.5, g.height - 1.5);
+      // glass depth: dark vignette in the corners + inner edge
+      const vg = x.createRadialGradient(g.width / 2, g.height / 2, Math.min(g.width, g.height) * 0.35, g.width / 2, g.height / 2, Math.max(g.width, g.height) * 0.78);
+      vg.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vg.addColorStop(1, 'rgba(0, 0, 0, 0.55)');
+      x.fillStyle = vg;
+      x.fillRect(0, 0, g.width, g.height);
+      x.strokeStyle = 'rgba(0, 0, 0, 0.7)';
+      x.lineWidth = 3;
+      x.strokeRect(1.5, 1.5, g.width - 3, g.height - 3);
+      x.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+      x.lineWidth = 1;
+      x.strokeRect(0.5, 0.5, g.width - 1, g.height - 1);
       staticDirtyRef.current = false;
     };
 
@@ -770,7 +795,7 @@ export function NotchHunterGame() {
             if (sim.spawnCooldown <= 0) {
               peaksRef.current = [...peaksRef.current, createRandomPeak(nextPeakIdRef.current, lvl, peaksRef.current)];
               nextPeakIdRef.current += 1;
-              sim.spawnCooldown = lvl.roomStorm ? 0.35 : 0.65;
+              sim.spawnCooldown = lvl.spawnGapSec;
             }
           }
 
@@ -931,11 +956,23 @@ export function NotchHunterGame() {
         area.lineTo(xs(0), bottomY);
         area.closePath();
         const fillG = ctx.createLinearGradient(0, g.padT, 0, bottomY);
-        fillG.addColorStop(0, 'rgba(244, 63, 94, 0.5)');
-        fillG.addColorStop(0.35, 'rgba(245, 158, 11, 0.32)');
-        fillG.addColorStop(1, 'rgba(0, 230, 255, 0.06)');
+        fillG.addColorStop(0, 'rgba(255, 90, 110, 0.72)');
+        fillG.addColorStop(0.3, 'rgba(255, 176, 52, 0.5)');
+        fillG.addColorStop(0.65, 'rgba(45, 212, 191, 0.3)');
+        fillG.addColorStop(1, 'rgba(14, 116, 144, 0.08)');
         ctx.fillStyle = fillG;
         ctx.fill(area);
+        // reflection of the spectrum on the glass floor (flipped, faded)
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, bottomY, width, height - bottomY);
+        ctx.clip();
+        ctx.translate(0, bottomY * 2);
+        ctx.scale(1, -1);
+        ctx.globalAlpha = 0.16;
+        ctx.fill(area);
+        ctx.restore();
+        ctx.globalAlpha = 1;
 
         // peak hold
         ctx.strokeStyle = 'rgba(226, 232, 240, 0.32)';
@@ -948,29 +985,57 @@ export function NotchHunterGame() {
         }
         ctx.stroke();
 
-        // howling peaks: pulsing red columns + marker
+        // howling peaks: hot glowing columns, heat orb, sound-wave rings
         ctx.font = `700 ${g.fs}px JetBrains Mono, monospace`;
         ctx.textAlign = 'center';
+        const labelRects: { x0: number; x1: number; y0: number; y1: number }[] = [];
+        const peakLabels: { text: string; lx: number; ly: number }[] = [];
         for (const peak of peaksRef.current) {
           const hz = peakCenterAt(peak, sim.elapsed);
           const px = g.padL + freqHzToNorm(hz) * g.plotW;
           const py = dbToY(g, peak.currentDb);
-          const col = peak.isHarmonicChild ? '232, 121, 249' : '239, 68, 68';
+          const col = peak.isHarmonicChild ? '232, 121, 249' : '255, 70, 60';
+          const heat = clamp((peak.currentDb + 30) / 34, 0, 1);
           const ph = 0.5 + 0.5 * Math.sin(sim.elapsed * (peak.currentDb > -6 ? 14 : 9) + peak.id);
+          ctx.globalCompositeOperation = 'lighter';
           const col2 = ctx.createLinearGradient(0, py, 0, bottomY);
-          col2.addColorStop(0, `rgba(${col}, ${0.35 + 0.4 * ph})`);
+          col2.addColorStop(0, `rgba(${col}, ${0.3 + 0.35 * ph})`);
           col2.addColorStop(1, `rgba(${col}, 0)`);
           ctx.fillStyle = col2;
-          ctx.fillRect(px - 7, py, 14, bottomY - py);
-          const ringR = 7 + ph * 4;
-          ctx.strokeStyle = `rgba(${col}, ${0.65 + 0.35 * ph})`;
-          ctx.lineWidth = 2;
+          const colW = 9 + heat * 6;
+          ctx.fillRect(px - colW / 2, py, colW, bottomY - py);
+          const glowR = 20 + heat * 14 + ph * 5;
+          const orb = ctx.createRadialGradient(px, py, 1, px, py, glowR);
+          orb.addColorStop(0, `rgba(255, 235, 200, ${0.55 + 0.3 * heat})`);
+          orb.addColorStop(0.3, `rgba(${col}, ${0.45 + 0.3 * heat})`);
+          orb.addColorStop(1, `rgba(${col}, 0)`);
+          ctx.fillStyle = orb;
+          ctx.beginPath();
+          ctx.arc(px, py, glowR, 0, Math.PI * 2);
+          ctx.fill();
+          // two expanding sound-wave rings
+          for (let k = 0; k < 2; k += 1) {
+            const wph = (sim.elapsed * (0.9 + heat * 1.1) + k * 0.5 + peak.id * 0.17) % 1;
+            ctx.strokeStyle = `rgba(${col}, ${(1 - wph) * 0.55})`;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(px, py, 7 + wph * (16 + heat * 10), 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.globalCompositeOperation = 'source-over';
+          const ringR = 7 + ph * 3;
+          ctx.strokeStyle = `rgba(255, 225, 215, ${0.7 + 0.3 * ph})`;
+          ctx.lineWidth = 1.6;
           ctx.beginPath();
           ctx.arc(px, py, ringR, 0, Math.PI * 2);
           ctx.stroke();
-          ctx.fillStyle = `rgb(${col})`;
+          const core = ctx.createRadialGradient(px - 1, py - 1.5, 0.5, px, py, 5);
+          core.addColorStop(0, '#FFFFFF');
+          core.addColorStop(0.5, `rgb(${col})`);
+          core.addColorStop(1, `rgba(${col}, 0.7)`);
+          ctx.fillStyle = core;
           ctx.beginPath();
-          ctx.arc(px, py, 3.5, 0, Math.PI * 2);
+          ctx.arc(px, py, 4.5, 0, Math.PI * 2);
           ctx.fill();
           if (!peak.cascadeSpawned && peak.cascadeTimerSec > 0) {
             const frac = clamp(peak.cascadeTimerSec / (lvl.roomStorm ? 4.4 : 5.2), 0, 1);
@@ -987,20 +1052,38 @@ export function NotchHunterGame() {
             ctx.arc(px, py, ringR + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sim.zap.progress);
             ctx.stroke();
           }
-          ctx.fillStyle = '#FEE2E2';
-          ctx.strokeStyle = 'rgba(5, 8, 17, 0.85)';
-          ctx.lineWidth = 3;
-          const ly = Math.max(g.padT + g.fs + 2, py - ringR - 6);
-          const lx = clamp(px, g.padL + 28, g.padL + g.plotW - 28);
-          ctx.strokeText(formatHz(hz), lx, ly);
-          ctx.fillText(formatHz(hz), lx, ly);
+          const text = formatHz(hz);
+          const tw = ctx.measureText(text).width;
+          const lx = clamp(px, g.padL + tw / 2 + 2, g.padL + g.plotW - tw / 2 - 2);
+          let ly = Math.max(g.padT + g.fs + 2, py - ringR - 8);
+          // stack labels that would collide with an earlier peak label
+          for (let tries = 0; tries < 3; tries += 1) {
+            const hit = labelRects.some((r) => lx - tw / 2 < r.x1 + 2 && lx + tw / 2 > r.x0 - 2 && ly - g.fs < r.y1 && ly > r.y0);
+            if (!hit) break;
+            ly += py - ringR - 8 < g.padT + g.fs + 8 ? g.fs + 4 : -(g.fs + 4);
+          }
+          labelRects.push({ x0: lx - tw / 2, x1: lx + tw / 2, y0: ly - g.fs, y1: ly + 2 });
+          peakLabels.push({ text, lx, ly });
         }
 
         // spectrum line on top of the peaks
         const hot = Math.max(...Array.from(smooth));
-        ctx.strokeStyle = hot > 0 ? '#FB7185' : hot > -18 ? GOLD : '#5EEAD4';
-        ctx.lineWidth = 2;
+        const lineCol = hot > 0 ? '#FB7185' : hot > -18 ? GOLD : '#5EEAD4';
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = hot > 0 ? 'rgba(251, 113, 133, 0.22)' : 'rgba(94, 234, 212, 0.2)';
+        ctx.lineWidth = 7;
+        ctx.lineJoin = 'round';
         ctx.stroke(line);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = lineCol;
+        ctx.lineWidth = 2.2;
+        ctx.stroke(line);
+        ctx.save();
+        ctx.translate(0, -1);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 0.9;
+        ctx.stroke(line);
+        ctx.restore();
 
         // notch as an EQ curve with band + node
         const cx = g.padL + sim.notchNorm * g.plotW;
@@ -1039,9 +1122,17 @@ export function NotchHunterGame() {
         ctx.lineWidth = 2.4;
         ctx.stroke(curve);
 
-        // guide line + finger + node
-        ctx.strokeStyle = 'rgba(165, 243, 252, 0.7)';
-        ctx.lineWidth = 1.2;
+        // guide rail (laser line) + finger + physical knob
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.strokeStyle = sim.armed ? 'rgba(74, 222, 128, 0.18)' : 'rgba(165, 243, 252, 0.14)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo(cx, g.padT);
+        ctx.lineTo(cx, bottomY);
+        ctx.stroke();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.strokeStyle = 'rgba(200, 240, 255, 0.65)';
+        ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
         ctx.beginPath();
         ctx.moveTo(cx, g.padT);
@@ -1056,59 +1147,143 @@ export function NotchHunterGame() {
           ctx.fill();
           ctx.stroke();
         }
-        const nr = dragIdRef.current !== null ? 12 : 10;
-        ctx.fillStyle = bandCol;
+        const nr = dragIdRef.current !== null ? 13 : 11;
+        // drop shadow on the glass
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
+        ctx.beginPath();
+        ctx.ellipse(cx + 2, cy + nr * 0.8, nr * 1.05, nr * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        // coloured halo
+        ctx.globalCompositeOperation = 'lighter';
+        const halo = ctx.createRadialGradient(cx, cy, nr * 0.6, cx, cy, nr * 2.4);
+        halo.addColorStop(0, sim.armed ? 'rgba(74, 222, 128, 0.5)' : 'rgba(246, 226, 156, 0.35)');
+        halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = halo;
+        ctx.beginPath();
+        ctx.arc(cx, cy, nr * 2.4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+        // brushed steel body
+        const body = ctx.createLinearGradient(cx - nr, cy - nr, cx + nr, cy + nr);
+        body.addColorStop(0, '#F1F5F9');
+        body.addColorStop(0.35, '#94A3B8');
+        body.addColorStop(0.7, '#475569');
+        body.addColorStop(1, '#CBD5E1');
+        ctx.fillStyle = body;
         ctx.beginPath();
         ctx.arc(cx, cy, nr, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#FFFFFF';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.8)';
+        ctx.lineWidth = 1.2;
         ctx.stroke();
-        ctx.fillStyle = '#0B1220';
+        // knurled edge ticks
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
+        for (let k = 0; k < 14; k += 1) {
+          const a2 = (k / 14) * Math.PI * 2 + 0.2;
+          ctx.moveTo(cx + Math.cos(a2) * (nr - 2.2), cy + Math.sin(a2) * (nr - 2.2));
+          ctx.lineTo(cx + Math.cos(a2) * (nr - 0.4), cy + Math.sin(a2) * (nr - 0.4));
+        }
+        ctx.stroke();
+        // LED lens
+        const lens = ctx.createRadialGradient(cx - 1.5, cy - 2, 0.5, cx, cy, nr * 0.55);
+        lens.addColorStop(0, '#FFFFFF');
+        lens.addColorStop(0.35, bandCol);
+        lens.addColorStop(1, sim.armed ? '#166534' : '#7C5E10');
+        ctx.fillStyle = lens;
+        ctx.beginPath();
+        ctx.arc(cx, cy, nr * 0.55, 0, Math.PI * 2);
         ctx.fill();
         if (sim.armed || sim.zap.progress > 0) {
           ctx.strokeStyle = GREEN;
           ctx.lineWidth = 3.5;
+          ctx.lineCap = 'round';
           ctx.beginPath();
           ctx.arc(cx, cy, nr + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * sim.zap.progress);
           ctx.stroke();
+          ctx.lineCap = 'butt';
         }
         ctx.font = `800 ${g.fs}px JetBrains Mono, monospace`;
         ctx.textAlign = 'center';
         const tag = `${formatHz(notchHz)} · Q${q.toFixed(1)}`;
-        const tagY = cy - nr - 10 > g.padT + g.fs + 2 ? cy - nr - 10 : cy + nr + g.fs + 8;
-        const tagX = clamp(cx, g.padL + 52, g.padL + g.plotW - 52);
+        const tagW = ctx.measureText(tag).width;
+        const tagX = clamp(cx, g.padL + tagW / 2 + 2, g.padL + g.plotW - tagW / 2 - 2);
+        // cursor label: try above, below, then beside the knob; take the first spot free of peak labels/markers
+        const overlapsPeak = (ty: number, tx: number) => {
+          const r = { x0: tx - tagW / 2, x1: tx + tagW / 2, y0: ty - g.fs, y1: ty + 3 };
+          if (labelRects.some((l) => r.x0 < l.x1 + 3 && r.x1 > l.x0 - 3 && r.y0 < l.y1 + 2 && r.y1 > l.y0 - 2)) return true;
+          return peaksRef.current.some((pk) => {
+            const mx = g.padL + freqHzToNorm(peakCenterAt(pk, sim.elapsed)) * g.plotW;
+            const my = dbToY(g, pk.currentDb);
+            return mx > r.x0 - 16 && mx < r.x1 + 16 && my > r.y0 - 16 && my < r.y1 + 16;
+          });
+        };
+        const lowY = cy + nr + g.fs + 8;
+        const highY = cy - nr - 10;
+        const cand: [number, number][] = [];
+        if (highY > g.padT + g.fs + 2) cand.push([tagX, highY]);
+        if (lowY < bottomY - 2) cand.push([tagX, lowY]);
+        const sideY = clamp(cy + g.fs / 2 - 2, g.padT + g.fs + 2, bottomY - 3);
+        cand.push([clamp(cx + nr + 8 + tagW / 2, g.padL + tagW / 2, g.padL + g.plotW - tagW / 2), sideY]);
+        cand.push([clamp(cx - nr - 8 - tagW / 2, g.padL + tagW / 2, g.padL + g.plotW - tagW / 2), sideY]);
+        cand.push([tagX, g.padT + g.fs + 2], [tagX, bottomY - 4]);
+        let [tagPx, tagPy] = cand.find(([tx, ty]) => !overlapsPeak(ty, tx)) ?? cand[0];
+        tagPx = clamp(tagPx, g.padL + tagW / 2, g.padL + g.plotW - tagW / 2);
+        tagPy = Math.max(tagPy, g.padT + g.fs);
         ctx.strokeStyle = 'rgba(5, 8, 17, 0.9)';
         ctx.lineWidth = 3;
-        ctx.strokeText(tag, tagX, tagY);
+        ctx.strokeText(tag, tagPx, tagPy);
         ctx.fillStyle = bandCol;
-        ctx.fillText(tag, tagX, tagY);
+        ctx.fillText(tag, tagPx, tagPy);
+        // peak labels last, so they stay readable (and never sit under the cursor label)
+        ctx.font = `700 ${g.fs}px JetBrains Mono, monospace`;
+        ctx.fillStyle = '#FFE4E0';
+        for (const pl of peakLabels) {
+          ctx.strokeStyle = 'rgba(5, 8, 17, 0.9)';
+          ctx.lineWidth = 3;
+          ctx.strokeText(pl.text, pl.lx, pl.ly);
+          ctx.fillText(pl.text, pl.lx, pl.ly);
+        }
 
         // collapses, rings, particles, floaters
+        ctx.globalCompositeOperation = 'lighter';
         for (const c of collapsesRef.current) {
           const p = c.life / c.maxLife;
           const top = c.y + (bottomY - c.y) * p * p;
-          ctx.fillStyle = `rgba(255, 255, 255, ${0.8 * (1 - p)})`;
+          ctx.fillStyle = `rgba(210, 255, 230, ${0.75 * (1 - p)})`;
           const w = 10 * (1 - p) + 1;
           ctx.fillRect(c.x - w / 2, top, w, bottomY - top);
+          // flash bloom at the kill point
+          const fr = 14 + (1 - p) * 26;
+          const fl = ctx.createRadialGradient(c.x, c.y, 0, c.x, c.y, fr);
+          fl.addColorStop(0, `rgba(255, 255, 255, ${0.9 * (1 - p)})`);
+          fl.addColorStop(0.4, `rgba(110, 255, 180, ${0.5 * (1 - p)})`);
+          fl.addColorStop(1, 'rgba(110, 255, 180, 0)');
+          ctx.fillStyle = fl;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, fr, 0, Math.PI * 2);
+          ctx.fill();
         }
         for (const r of ringsRef.current) {
           const p = clamp(r.life / r.maxLife, 0, 1);
           ctx.strokeStyle = r.color;
           ctx.globalAlpha = (1 - p) * 0.9;
-          ctx.lineWidth = 3 * (1 - p) + 0.8;
+          ctx.lineWidth = 3.5 * (1 - p) + 0.8;
           ctx.beginPath();
           ctx.arc(r.x, r.y, 6 + p * r.maxRadius, 0, Math.PI * 2);
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
         for (const p of particlesRef.current) {
-          ctx.globalAlpha = Math.max(0, 1 - p.life / p.maxLife);
+          const k = Math.max(0, 1 - p.life / p.maxLife);
+          ctx.globalAlpha = k;
           ctx.fillStyle = p.color;
-          ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, (p.size / 2) * (0.5 + k), 0, Math.PI * 2);
+          ctx.fill();
         }
+        ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
         ctx.font = `800 ${g.fs + 3}px JetBrains Mono, monospace`;
         ctx.textAlign = 'center';
@@ -1124,6 +1299,18 @@ export function NotchHunterGame() {
           ctx.fillText(f.text, fx, fy);
         }
         ctx.globalAlpha = 1;
+
+        // glass glare
+        const glare = ctx.createLinearGradient(0, 0, width * 0.7, height * 0.5);
+        glare.addColorStop(0, 'rgba(255, 255, 255, 0.09)');
+        glare.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = glare;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(width * 0.62, 0);
+        ctx.lineTo(0, height * 0.4);
+        ctx.closePath();
+        ctx.fill();
 
         if (sim.flashRed > 0) {
           ctx.fillStyle = `rgba(239, 68, 68, ${sim.flashRed * 0.3})`;
@@ -1330,15 +1517,21 @@ export function NotchHunterGame() {
           width: '100%',
           flex: '1 1 0',
           minHeight: 0,
-          padding: 4,
-          borderRadius: 12,
-          background: 'linear-gradient(150deg, #33465D 0%, #192638 48%, #0A111D 100%)',
-          border: '1.5px solid rgba(203, 213, 225, 0.46)',
+          padding: '9px 10px',
+          borderRadius: 14,
+          background:
+            'repeating-linear-gradient(90deg, rgba(255,255,255,0.045) 0px, rgba(255,255,255,0.045) 1px, rgba(0,0,0,0.05) 1px, rgba(0,0,0,0.05) 3px), linear-gradient(160deg, #6B7A8E 0%, #3B4757 30%, #232C39 62%, #424E5F 100%)',
+          border: '1px solid rgba(15, 23, 42, 0.9)',
+          boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.4), inset 0 -2px 3px rgba(0,0,0,0.5), 0 4px 12px rgba(0,0,0,0.55)',
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
         }}
       >
+        <span aria-hidden style={{ position: 'absolute', top: 2, left: 2, ...SCREW_STYLE }} />
+        <span aria-hidden style={{ position: 'absolute', top: 2, right: 2, ...SCREW_STYLE }} />
+        <span aria-hidden style={{ position: 'absolute', bottom: 2, left: 2, ...SCREW_STYLE }} />
+        <span aria-hidden style={{ position: 'absolute', bottom: 2, right: 2, ...SCREW_STYLE }} />
         <div
           ref={containerRef}
           style={{
@@ -1346,9 +1539,10 @@ export function NotchHunterGame() {
             flex: '1 1 0',
             width: '100%',
             minHeight: 0,
-            borderRadius: 10,
+            borderRadius: 8,
             background: '#050811',
             overflow: 'hidden',
+            boxShadow: '0 0 0 1px rgba(0,0,0,0.85), 0 1px 0 1px rgba(255,255,255,0.18), inset 0 0 14px rgba(0,0,0,0.7)',
           }}
         >
           <canvas

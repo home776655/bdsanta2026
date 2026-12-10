@@ -16,7 +16,7 @@ import {
   freqHzToNorm,
 } from './notchHunterLogic';
 import { mergeBest, starsFromTable, stepHoldTimer } from '../shared/gameProgress';
-import { STAR_TIMES_SEC } from './notchHunterLogic';
+import { STAR_TIMES_SEC, LEVEL_PLANS, estimateLevelSeconds } from './notchHunterLogic';
 
 describe('axes', () => {
   it('log frequency and Q round trip', () => {
@@ -102,13 +102,31 @@ describe('attenuation and whistle', () => {
 
 describe('stars and best', () => {
   it('stars by time', () => {
-    expect(starsFromTable(STAR_TIMES_SEC, 1, 10)).toBe(3);
-    expect(starsFromTable(STAR_TIMES_SEC, 1, 20)).toBe(2);
-    expect(starsFromTable(STAR_TIMES_SEC, 1, 99)).toBe(1);
+    expect(starsFromTable(STAR_TIMES_SEC, 1, 60)).toBe(3);
+    expect(starsFromTable(STAR_TIMES_SEC, 1, 90)).toBe(2);
+    expect(starsFromTable(STAR_TIMES_SEC, 1, 150)).toBe(1);
   });
   it('best time merges', () => {
     const a = mergeBest(undefined, 12, 3);
     expect(a.newBest).toBe(true);
     expect(mergeBest(a.record, 15, 2).newBest).toBe(false);
+  });
+});
+
+describe('level durations (good player)', () => {
+  const d = LEVEL_PLANS.map(estimateLevelSeconds);
+  it('level 1 lasts 60-75 s', () => {
+    expect(d[0]).toBeGreaterThanOrEqual(60);
+    expect(d[0]).toBeLessThanOrEqual(75);
+  });
+  it('later levels last 75-120 s and never get shorter', () => {
+    for (let i = 1; i < d.length; i += 1) {
+      expect(d[i]).toBeGreaterThanOrEqual(75);
+      expect(d[i]).toBeLessThanOrEqual(120);
+      expect(d[i]).toBeGreaterThanOrEqual(d[i - 1] - 1);
+    }
+  });
+  it('3 star time is above the good player time', () => {
+    d.forEach((x, i) => expect(STAR_TIMES_SEC[i][0]).toBeGreaterThan(x));
   });
 });

@@ -9,13 +9,60 @@ export const Q_MAX = 18;
 export const Q_ADEQUATE_MIN = 3.5;
 export const ZAP_HOLD_SEC = 0.5;
 export const COMBO_FOR_BOMB = 3;
-/** Seconds per level: [3 stars if <=, 2 stars if <=]. Else 1 star. */
+/** Pacing of a level: how many peaks, how many at once, the pause between spawns, the time a good player needs per peak. */
+export interface LevelPlan {
+  totalToClear: number;
+  maxSimultaneous: number;
+  /** Pause (s) before the next peak appears; it only runs while fewer than maxSimultaneous peaks are alive. */
+  spawnGapSec: number;
+  /** Good player: spot + move + 0.5 s hold, per peak (more for drifting peaks). */
+  serviceSec: number;
+}
+
+export const LEVEL_PLANS: readonly LevelPlan[] = [
+  { totalToClear: 12, maxSimultaneous: 1, spawnGapSec: 3.6, serviceSec: 2.6 },
+  { totalToClear: 14, maxSimultaneous: 2, spawnGapSec: 6.4, serviceSec: 2.8 },
+  { totalToClear: 16, maxSimultaneous: 2, spawnGapSec: 6.0, serviceSec: 3.5 },
+  { totalToClear: 16, maxSimultaneous: 2, spawnGapSec: 6.4, serviceSec: 3.7 },
+  { totalToClear: 18, maxSimultaneous: 3, spawnGapSec: 6.5, serviceSec: 3.9 },
+];
+
+/** Time (s) a good player needs to clear a level: replays the spawn rules of the game with a serial player. */
+export function estimateLevelSeconds(plan: LevelPlan): number {
+  const dt = 0.05;
+  let t = 0;
+  let alive = Math.min(plan.maxSimultaneous, plan.totalToClear);
+  let spawned = alive;
+  let killed = 0;
+  let cooldown = 0.25;
+  let busyUntil = -1;
+  while (killed < plan.totalToClear && t < 600) {
+    if (spawned < plan.totalToClear && alive < plan.maxSimultaneous) {
+      cooldown -= dt;
+      if (cooldown <= 0) {
+        alive += 1;
+        spawned += 1;
+        cooldown = plan.spawnGapSec;
+      }
+    }
+    if (busyUntil < 0 && alive > 0) busyUntil = t + plan.serviceSec;
+    if (busyUntil >= 0 && t >= busyUntil) {
+      alive -= 1;
+      killed += 1;
+      busyUntil = -1;
+    }
+    t += dt;
+  }
+  return t;
+}
+
+/** Seconds per level: [3 stars if <=, 2 stars if <=]. Else 1 star. About 1.15x and 1.5x the good player time. */
 export const STAR_TIMES_SEC: readonly (readonly [number, number])[] = [
-  [14, 30],
-  [22, 45],
-  [30, 60],
-  [38, 75],
-  [48, 95],
+  [75, 100],
+  [90, 120],
+  [105, 140],
+  [115, 155],
+  [135, 180],
 ];
 
 export function clamp(v: number, min: number, max: number): number {
