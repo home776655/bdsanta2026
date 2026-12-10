@@ -8,6 +8,8 @@ export type AppRoute = {
   view: ViewId;
   session?: string;
   game?: string;
+  /** Gargantua mission inside `game=gargantua`. */
+  mission?: string;
 };
 
 export type VuPhrase = {

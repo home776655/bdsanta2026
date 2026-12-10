@@ -82,6 +82,11 @@ export function parseRoute(search: string): AppRoute {
     route.game = game;
   }
 
+  const mission = params.get('mission')?.trim();
+  if (mission && game) {
+    route.mission = mission;
+  }
+
   return route;
 }
 
@@ -94,6 +99,9 @@ export function buildRouteUrl(route: AppRoute): string {
   }
   if (route.game && route.game.trim().length > 0) {
     params.set('game', route.game.trim());
+    if (route.mission && route.mission.trim().length > 0) {
+      params.set('mission', route.mission.trim());
+    }
   }
 
   const query = params.toString();

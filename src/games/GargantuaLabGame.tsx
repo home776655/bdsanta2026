@@ -8,7 +8,8 @@ import { ChiptuneSynth } from '../utils/chiptune';
 import { safeGetJson, safeSetJson } from '../utils/storage';
 import { EndCard } from './shared/EndCard';
 import { mergeBest, type BestRecord } from './shared/gameProgress';
-import { GargantuaRenderer3D } from './gargantua/GargantuaRenderer3D';
+import { GargantuaRenderer3D } from './gargantua/core';
+import { GARGANTUA_BEST_KEY, GARGANTUA_LEVELS, bestKey } from './gargantua/missionCatalog';
 import {
   buildHudSnapshot,
   clamp,
@@ -41,10 +42,9 @@ const INITIAL_JOYPAD: JoypadState = {
   actionB: false,
 };
 
-/* Campaign: 12 stages, 3 rounds (level 1, 2, 3) of the 4 missions, harder every round. */
-const MISSION_ORDER: readonly MissionId[] = ['docking', 'miller', 'mann', 'slingshot'];
-const TOTAL_STAGES = 12;
-const BEST_KEY = 'gargantua:best';
+/* One mission = 3 levels (L1 -> L2 -> L3), chosen from the Gargantua menu. */
+const LEVELS = GARGANTUA_LEVELS;
+const BEST_KEY = GARGANTUA_BEST_KEY;
 
 const GOALS: Record<MissionId, string> = {
   docking: 'OBIETTIVO: giri al target, asse al centro, poi DOCK',
@@ -52,14 +52,6 @@ const GOALS: Record<MissionId, string> = {
   mann: 'OBIETTIVO: tocca lo schermo e spara ai ghiacci',
   slingshot: 'OBIETTIVO: trascina, rilascia e prendi tutte le boe',
 };
-
-function stageSpec(idx: number): { mission: MissionId; level: MissionLevel } {
-  const i = Math.max(0, Math.min(TOTAL_STAGES - 1, idx));
-  return {
-    mission: MISSION_ORDER[i % 4] ?? 'docking',
-    level: (Math.floor(i / 4) + 1) as MissionLevel,
-  };
-}
 
 interface EndInfo {
   won: boolean;
@@ -178,14 +170,20 @@ const MODAL_CARD_STYLE: CSSProperties = {
   boxSizing: 'border-box',
 };
 
-export function GargantuaLabGame() {
+export interface GargantuaLabGameProps {
+  mission: MissionId;
+  /** Back to the Gargantua menu (end card of level 3). */
+  onExit: () => void;
+}
+
+export function GargantuaLabGame({ mission, onExit }: GargantuaLabGameProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<GargantuaRenderer3D | null>(null);
 
   const synthRef = useRef<ChiptuneSynth | null>(null);
   const joypadRef = useRef<JoypadState>({ ...INITIAL_JOYPAD });
-  const simRef = useRef<SimState>(createSim('docking', 1, 'briefing'));
+  const simRef = useRef<SimState>(createSim(mission, 1, 'briefing'));
 
   const pausedRef = useRef<boolean>(false);
   const pendingPressARef = useRef<boolean>(false);
@@ -197,16 +195,15 @@ export function GargantuaLabGame() {
   const toastSeqRef = useRef<number>(0);
   const toastTimerRef = useRef<number | null>(null);
   const goalTimerRef = useRef<number | null>(null);
-  const stageIdxRef = useRef<number>(0);
-  const dbgStageRef = useRef<number>(Number(window.sessionStorage.getItem('gstage')));
+  const levelRef = useRef<MissionLevel>(1);
   const playStartRef = useRef<number>(0);
   const dragRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
 
-  const [missionId, setMissionId] = useState<MissionId>('docking');
+  const missionId = mission;
   const [paused, setPaused] = useState<boolean>(false);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [toast, setToast] = useState<TacticalToast | null>(null);
-  const [stage, setStage] = useState<number>(0);
+  const [level, setLevel] = useState<MissionLevel>(1);
   const [goal, setGoal] = useState<string | null>(null);
   const [end, setEnd] = useState<EndInfo | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() => buildHudSnapshot(simRef.current));
@@ -299,37 +296,29 @@ export function GargantuaLabGame() {
   }, []);
 
   const beginStage = useCallback(
-    (idx: number, phase: MissionPhase) => {
-      const spec = stageSpec(idx);
+    (lvl: MissionLevel, phase: MissionPhase) => {
       pendingPressARef.current = false;
       pendingPressBRef.current = false;
-      stageIdxRef.current = idx;
+      levelRef.current = lvl;
       playStartRef.current = 0;
-      simRef.current = createSim(spec.mission, spec.level, phase);
-      setStage(idx);
+      simRef.current = createSim(mission, lvl, phase);
+      setLevel(lvl);
       setPaused(false);
       setToast(null);
       setEnd(null);
-      setMissionId(spec.mission);
       setHud(buildHudSnapshot(simRef.current));
       if (phase === 'playing') {
-        showGoal(spec.mission);
+        showGoal(mission);
         synthRef.current?.playPoint();
       }
     },
-    [showGoal],
+    [mission, showGoal],
   );
 
-  /** Called by the ArcadeStage intro START button: the first stage starts only then. */
+  /** Called by the ArcadeStage intro START button: level 1 starts only then. */
   const startMission = useCallback(() => {
     const sim = simRef.current;
     if (sim.phase !== 'briefing') return;
-    // Debug/QA: sessionStorage 'gstage' = N (1..12) starts that stage directly.
-    const dbg = dbgStageRef.current;
-    if (Number.isInteger(dbg) && dbg >= 1 && dbg <= TOTAL_STAGES && dbg - 1 !== stageIdxRef.current) {
-      beginStage(dbg - 1, 'playing');
-      return;
-    }
     pendingPressARef.current = false;
     pendingPressBRef.current = false;
     playStartRef.current = sim.time;
@@ -338,13 +327,13 @@ export function GargantuaLabGame() {
     setPaused(false);
     showGoal(sim.mission);
     syncHudNow();
-  }, [beginStage, dispatchSimEvents, showGoal, syncHudNow]);
+  }, [dispatchSimEvents, showGoal, syncHudNow]);
 
   // End of a stage: rate it, save the best, show the end card.
   useEffect(() => {
     if (hud.phase !== 'won' && hud.phase !== 'lost') return;
     const sim = simRef.current;
-    const idx = stageIdxRef.current;
+    const lvl = levelRef.current;
     if (hud.phase === 'lost') {
       setEnd({ won: false, stars: 0, timeSec: 0, detail: '', newBest: false });
       return;
@@ -352,10 +341,10 @@ export function GargantuaLabGame() {
     const timeSec = Math.max(1, sim.time - playStartRef.current - sim.cinematicDuration);
     const { stars, detail } = rateStage(sim);
     const bestMap = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {});
-    const { record, newBest } = mergeBest(bestMap[String(idx)], timeSec, stars);
-    safeSetJson(BEST_KEY, { ...bestMap, [String(idx)]: record });
+    const { record, newBest } = mergeBest(bestMap[bestKey(mission, lvl)], timeSec, stars);
+    safeSetJson(BEST_KEY, { ...bestMap, [bestKey(mission, lvl)]: record });
     setEnd({ won: true, stars, timeSec, detail, best: record, newBest });
-  }, [hud.phase]);
+  }, [hud.phase, mission]);
 
   const handleTogglePause = useCallback(() => {
     if (simRef.current.phase !== 'playing') return;
@@ -364,7 +353,7 @@ export function GargantuaLabGame() {
 
   const handleRestart = useCallback(() => {
     if (simRef.current.phase === 'briefing') return;
-    beginStage(stageIdxRef.current, 'playing');
+    beginStage(levelRef.current, 'playing');
   }, [beginStage]);
 
   const handleJoypadChange = useCallback((state: JoypadState) => {
@@ -588,9 +577,9 @@ export function GargantuaLabGame() {
         background: 'linear-gradient(180deg, rgba(22, 36, 54, 0.9) 0%, rgba(10, 17, 30, 0.94) 100%)',
         border: '1px solid rgba(212, 175, 55, 0.34)',
       }}
-      title={`Fase ${stage + 1}/${TOTAL_STAGES} · ${activeLevelInfo.levelLabel}`}
+      title={`Livello ${level}/${LEVELS} · ${activeLevelInfo.levelLabel}`}
     >
-      <span style={{ color: '#F6E29C', flexShrink: 0 }}>{`${stage + 1}/${TOTAL_STAGES}`}</span>
+      <span style={{ color: '#F6E29C', flexShrink: 0 }}>{`L${level}/${LEVELS}`}</span>
       <span
         style={{
           color: pillStyle.text,
@@ -662,8 +651,8 @@ export function GargantuaLabGame() {
   return (
     <ArcadeStage
       title="GARGANTUA: No Time for Hollywood"
-      subtitle="Campagna in 12 fasi: dock, onda, ghiaccio, fionda. Più stelle con meno danni."
-      tutorialHint="Usa il joypad e i tasti A/B. Nelle fasi Mann e Fionda trascina sullo schermo per mirare: tocca per sparare, rilascia per lanciare."
+      subtitle={`${activeMeta.title}: 3 livelli, sempre più difficili. Più stelle con meno danni.`}
+      tutorialHint={GOALS[mission]}
       onStart={startMission}
       paused={paused}
       onTogglePause={hud.phase === 'playing' ? handleTogglePause : undefined}
@@ -858,10 +847,10 @@ export function GargantuaLabGame() {
         {/* End of stage: stars, best, retry / next (shared EndCard) */}
         {(hud.phase === 'won' || hud.phase === 'lost') && end && (
           <EndCard
-            caption={`FASE ${stage + 1}/${TOTAL_STAGES} · ${hud.levelBadge}`}
+            caption={`LIVELLO ${level}/${LEVELS} · ${hud.levelBadge}`}
             title={end.won ? hud.outcomeTitle : 'Missione fallita'}
             stars={end.stars}
-            victory={end.won && stage >= TOTAL_STAGES - 1}
+            victory={end.won && level >= LEVELS}
             lines={
               end.won ? (
                 <span>{`${end.detail} · ${end.timeSec.toFixed(0)}s`}</span>
@@ -871,14 +860,14 @@ export function GargantuaLabGame() {
             }
             bestLine={end.won && end.best ? `${end.best.time.toFixed(0)}s · ${end.best.stars}/3` : undefined}
             newBest={end.newBest}
-            tagline={end.won && stage >= TOTAL_STAGES - 1 ? 'Gargantua è tuo: campagna completata!' : undefined}
-            onRetry={() => beginStage(stage, 'playing')}
+            tagline={end.won && level >= LEVELS ? 'Missione completata!' : undefined}
+            onRetry={() => beginStage(level, 'playing')}
             onNext={
               end.won
-                ? () => beginStage(stage >= TOTAL_STAGES - 1 ? 0 : stage + 1, 'playing')
+                ? () => (level >= LEVELS ? onExit() : beginStage((level + 1) as MissionLevel, 'playing'))
                 : undefined
             }
-            nextLabel={end.won ? (stage >= TOTAL_STAGES - 1 ? 'Rigioca' : `Fase ${stage + 2}`) : undefined}
+            nextLabel={end.won ? (level >= LEVELS ? 'Menu' : `Livello ${level + 1}`) : undefined}
           />
         )}
       </div>

@@ -54,6 +54,12 @@ export function App() {
     setRoute(gameId ? { view: 'reset', game: gameId } : { view: 'reset' });
   }, []);
 
+  const handleMissionChange = useCallback((mission?: string) => {
+    setRoute(
+      mission ? { view: 'reset', game: 'gargantua', mission } : { view: 'reset', game: 'gargantua' },
+    );
+  }, []);
+
   const renderActiveView = () => {
     if (route.view === 'home') {
       return <HomeView onNavigate={handleNavigate} />;
@@ -71,6 +77,8 @@ export function App() {
         <BrainResetView
           initialGameId={route.game}
           onGameChange={handleGameChange}
+          initialMission={route.mission}
+          onMissionChange={handleMissionChange}
         />
       );
     }
@@ -108,7 +116,7 @@ export function App() {
       case 'zen':
         return getZenSessionTitle(route.session) ?? 'Zen';
       case 'reset':
-        return getBrainResetGameTitle(route.game) ?? 'Brain Reset';
+        return getBrainResetGameTitle(route.game, route.mission) ?? 'Brain Reset';
       case 'smorza':
         return 'Smorza Usei™';
       case 'estimator':
@@ -133,7 +141,14 @@ export function App() {
   };
 
   const handleBack = () => {
-    if (route.view === 'reset' && route.game) {
+    if (route.view === 'reset' && route.game === 'gargantua') {
+      // mission -> Gargantua menu -> Home
+      if (route.mission) {
+        handleMissionChange(undefined);
+      } else {
+        handleNavigate({ view: 'home' });
+      }
+    } else if (route.view === 'reset' && route.game) {
       handleGameChange(undefined);
     } else if (route.view === 'zen' && route.session) {
       handleSessionChange(undefined);

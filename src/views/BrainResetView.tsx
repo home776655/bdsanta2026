@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { startGameMusic, stopGameMusic } from '../utils/gameMusic';
 import type { ReactNode } from 'react';
-import { ChevronRight, Cpu, Orbit, Radio, Sparkles, Terminal } from 'lucide-react';
+import { Cpu, Orbit, Radio, Sparkles, Terminal } from 'lucide-react';
 import { BugInvadersGame } from '../games/code/BugInvadersGame';
 import { PromptArkanoidGame } from '../games/code/PromptArkanoidGame';
 import { AsrcSurferGame } from '../games/dsp/AsrcSurferGame';
@@ -13,11 +13,17 @@ import { MemoryStackGame } from '../games/hw/MemoryStackGame';
 import { OscilloscopeFlappyGame } from '../games/hw/OscilloscopeFlappyGame';
 import { PcbDashGame } from '../games/hw/PcbDashGame';
 
+import { GargantuaMenu } from '../games/gargantua/GargantuaMenu';
+import { getMissionEntry, type GargantuaMissionId } from '../games/gargantua/missionCatalog';
+
 const GargantuaLabGame = lazy(() => import('../games/GargantuaLabGame'));
 
 export interface BrainResetViewProps {
   initialGameId?: string;
   onGameChange?: (gameId?: string) => void;
+  /** Gargantua mission (route `mission=`): empty = the 4 tile menu. */
+  initialMission?: string;
+  onMissionChange?: (mission?: string) => void;
 }
 
 type CategoryFilter = 'all' | 'dsp' | 'hw' | 'code';
@@ -182,9 +188,16 @@ function renderGameIcon(cat: GameCategory): ReactNode {
   }
 }
 
-function renderGameComponent(gameId: GameId): ReactNode {
+function renderGameComponent(
+  gameId: GameId,
+  mission: GargantuaMissionId | null,
+  selectMission: (mission: GargantuaMissionId | null) => void,
+): ReactNode {
   switch (gameId) {
     case 'gargantua':
+      if (!mission) {
+        return <GargantuaMenu onSelect={(m) => selectMission(m)} />;
+      }
       return (
         <Suspense
           fallback={
@@ -211,7 +224,7 @@ function renderGameComponent(gameId: GameId): ReactNode {
             </div>
           }
         >
-          <GargantuaLabGame />
+          <GargantuaLabGame key={mission} mission={mission} onExit={() => selectMission(null)} />
         </Suspense>
       );
     case 'phase-lock':
@@ -241,24 +254,41 @@ function getGameCoverUrl(gameId: GameId): string {
   return `${import.meta.env.BASE_URL}assets/games/${gameId}.jpg`;
 }
 
-export function getBrainResetGameTitle(raw?: string): string | null {
+export function getBrainResetGameTitle(raw?: string, mission?: string): string | null {
   const id = resolveGameId(raw);
   if (!id) {
     return null;
   }
   if (id === 'gargantua') {
-    return 'GARGANTUA';
+    return getMissionEntry(mission)?.title ?? 'GARGANTUA';
   }
   return ARCADE_GAMES.find((g) => g.id === id)?.title ?? null;
 }
 
-export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewProps) {
+export function BrainResetView({
+  initialGameId,
+  onGameChange,
+  initialMission,
+  onMissionChange,
+}: BrainResetViewProps) {
   const lastInitialRef = useRef<string | undefined>(initialGameId);
   const [activeGame, setActiveGame] = useState<GameId | null>(() =>
     resolveGameId(initialGameId),
   );
+  const [mission, setMission] = useState<GargantuaMissionId | null>(
+    () => getMissionEntry(initialMission)?.id ?? null,
+  );
   const [filter, setFilter] = useState<CategoryFilter>('all');
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    setMission(getMissionEntry(initialMission)?.id ?? null);
+  }, [initialMission]);
+
+  const selectMission = (m: GargantuaMissionId | null) => {
+    setMission(m);
+    onMissionChange?.(m ?? undefined);
+  };
 
   useEffect(() => {
     if (initialGameId !== lastInitialRef.current) {
@@ -314,7 +344,7 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
   if (activeGame && activeMeta) {
     return (
       <div className="game-view">
-        <div className="game-stage">{renderGameComponent(activeGame)}</div>
+        <div className="game-stage">{renderGameComponent(activeGame, mission, selectMission)}</div>
       </div>
     );
   }
@@ -325,7 +355,7 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
         <div className="panel-header" style={{ marginBottom: 0 }}>
           <div className="reset-hub-sub">
             <p className="panel-subtitle">
-              1 Flagship Interstellar + 10 Arcade su Signal Processing, System Control e Recovery
+              10 Arcade su Signal Processing, System Control e Recovery
             </p>
           </div>
           <span
@@ -340,104 +370,6 @@ export function BrainResetView({ initialGameId, onGameChange }: BrainResetViewPr
             <span>Touch + Joypad</span>
           </span>
         </div>
-
-        {/* Flagship Banner with 16:9 Cover + Legendary Double-Bevel Frame */}
-        <button
-          type="button"
-          className="game-flagship-card card-frame-legendary"
-          onClick={() => selectGame('gargantua')}
-        >
-          <div className="card-frame-inner flagship-inner">
-            <div
-              className="list-cover"
-              style={{
-                position: 'relative',
-                width: '100%',
-                aspectRatio: '16 / 9',
-                background:
-                  'radial-gradient(circle at 70% 35%, rgba(212, 175, 55, 0.25), transparent 55%), radial-gradient(circle at 25% 75%, rgba(0, 230, 255, 0.22), transparent 55%), #17130B',
-                overflow: 'hidden',
-                borderBottom: '1px solid rgba(246, 226, 156, 0.28)',
-              }}
-            >
-              {!failedCovers['gargantua'] ? (
-                <img
-                  src={getGameCoverUrl('gargantua')}
-                  alt="GARGANTUA: No Time for Hollywood"
-                  loading="lazy"
-                  onError={() => handleCoverError('gargantua')}
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'cover',
-                    display: 'block',
-                  }}
-                />
-              ) : (
-                <div
-                  style={{
-                    width: '100%',
-                    height: '100%',
-                    display: 'grid',
-                    placeItems: 'center',
-                    color: '#D4AF37',
-                  }}
-                >
-                  <Orbit size={42} />
-                </div>
-              )}
-              <div
-                aria-hidden="true"
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background:
-                    'linear-gradient(180deg, rgba(17, 13, 8, 0.16) 0%, rgba(17, 13, 8, 0.86) 100%)',
-                }}
-              />
-              <div
-                className="row-between"
-                style={{
-                  position: 'absolute',
-                  top: 10,
-                  left: 10,
-                  right: 10,
-                }}
-              >
-                <span className="cat-legendary">
-                  <Orbit size={13} />
-                  <span>★★★★★ LEGENDARY</span>
-                </span>
-                <ChevronRight size={18} style={{ color: '#F6E29C' }} />
-              </div>
-            </div>
-
-            <div
-              className="flagship-text"
-              style={{
-                padding: '11px 14px 12px',
-                textAlign: 'left',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 6,
-              }}
-            >
-              <div
-                className="collector-title"
-                style={{ fontSize: '1.02rem', color: '#FFF6D6' }}
-              >
-                GARGANTUA: No Time for Hollywood
-              </div>
-              <hr className="collector-divider" />
-              <div className="collector-footer">
-                <span>ANDREA DSP™ · 01/11</span>
-                <span className="collector-stars" aria-label="5 stelle Legendary">
-                  ★★★★★
-                </span>
-              </div>
-            </div>
-          </div>
-        </button>
 
         {/* Category Filters */}
         <div className="row" role="tablist" aria-label="Filtra giochi per categoria">
