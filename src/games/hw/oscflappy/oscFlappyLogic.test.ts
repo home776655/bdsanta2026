@@ -8,6 +8,7 @@ import {
   gateTravelSec,
   maxGapDelta,
   mergeBest,
+  stageDurationSec,
   nextGapCenter,
   pulse,
   starsFromCoins,
@@ -98,10 +99,10 @@ describe('physics', () => {
 
 describe('stars and best', () => {
   it('stars from coins', () => {
-    expect(starsFromCoins(8)).toBe(3);
-    expect(starsFromCoins(7)).toBe(3);
-    expect(starsFromCoins(5)).toBe(2);
-    expect(starsFromCoins(1)).toBe(1);
+    expect(starsFromCoins(8, 8)).toBe(3);
+    expect(starsFromCoins(7, 8)).toBe(3);
+    expect(starsFromCoins(5, 8)).toBe(2);
+    expect(starsFromCoins(1, 8)).toBe(1);
   });
   it('mergeBest keeps the best score and stars per stage', () => {
     const a = mergeBest(undefined, 100, 1, 2);
@@ -110,5 +111,18 @@ describe('stars and best', () => {
     expect(b.newBest).toBe(false);
     expect(b.record.score).toBe(100);
     expect(b.record.stars['1']).toBe(3);
+  });
+});
+
+describe('stage duration', () => {
+  it('level 1 lasts 60-75 s and later levels ramp inside 75-120 s', () => {
+    const d = STAGES.map(stageDurationSec);
+    expect(d[0]).toBeGreaterThanOrEqual(60);
+    expect(d[0]).toBeLessThanOrEqual(75);
+    for (let i = 1; i < d.length; i += 1) {
+      expect(d[i]).toBeGreaterThanOrEqual(75);
+      expect(d[i]).toBeLessThanOrEqual(120);
+      expect(d[i]).toBeGreaterThanOrEqual(d[i - 1]);
+    }
   });
 });

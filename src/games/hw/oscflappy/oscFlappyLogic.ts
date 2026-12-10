@@ -9,7 +9,9 @@ export const GLIDE_HOLD_SEC = 0.18; // press longer than this = glide (DAMP)
 export const PLAYER_R = 8;
 export const HIT_MARGIN = 2.5;
 export const GATE_W = 32;
-export const GATES_PER_STAGE = 8;
+export const GATES_PER_STAGE = 33; // stage 1 (see StageDef.gates)
+/** x of the first gate from the start (px), used by the duration estimate. */
+export const FIRST_GATE_X = 330;
 export const GATE_POINTS = 10;
 export const COIN_POINTS = 5;
 
@@ -19,15 +21,21 @@ export interface StageDef {
   speed: number; // px/s
   gap: number; // px
   spacing: number; // px between gate starts
+  gates: number; // gates to pass to clear the stage
 }
 
 export const STAGES: readonly StageDef[] = [
-  { stage: 1, gainDb: '+6dB', speed: 112, gap: 150, spacing: 200 },
-  { stage: 2, gainDb: '+12dB', speed: 124, gap: 140, spacing: 205 },
-  { stage: 3, gainDb: '+18dB', speed: 136, gap: 132, spacing: 210 },
-  { stage: 4, gainDb: '+24dB', speed: 148, gap: 124, spacing: 215 },
-  { stage: 5, gainDb: 'MASTER', speed: 160, gap: 116, spacing: 220 },
+  { stage: 1, gainDb: '+6dB', speed: 100, gap: 150, spacing: 200, gates: 33 },
+  { stage: 2, gainDb: '+12dB', speed: 108, gap: 142, spacing: 205, gates: 42 },
+  { stage: 3, gainDb: '+18dB', speed: 116, gap: 134, spacing: 210, gates: 51 },
+  { stage: 4, gainDb: '+24dB', speed: 124, gap: 126, spacing: 215, gates: 60 },
+  { stage: 5, gainDb: 'MASTER', speed: 132, gap: 118, spacing: 220, gates: 70 },
 ];
+
+/** Seconds a flawless run of the stage lasts (start to the last gate cleared). */
+export function stageDurationSec(st: StageDef): number {
+  return (FIRST_GATE_X + (st.gates - 1) * st.spacing + GATE_W + PLAYER_R) / st.speed;
+}
 
 export function stageDef(index: number): StageDef {
   return STAGES[Math.max(0, Math.min(STAGES.length - 1, index))];

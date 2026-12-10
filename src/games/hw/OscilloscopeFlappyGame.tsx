@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronRight, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { safeGetJson, safeSetJson } from '../../utils/storage';
@@ -7,7 +7,7 @@ import { ChiptuneSynth } from '../../utils/chiptune';
 import { ScopeAudioFx } from './oscflappy/scopeAudio';
 import {
   COIN_POINTS,
-  GATES_PER_STAGE,
+  FIRST_GATE_X,
   GATE_POINTS,
   GATE_W,
   GLIDE_HOLD_SEC,
@@ -22,11 +22,11 @@ import {
   stepPlayer,
   type BestRecord,
 } from './oscflappy/oscFlappyLogic';
-import { PART_CYCLE, RAIL_H, buildLayers, drawPartColumn, type Layers, type PartGate } from './oscflappy/scopeDraw';
+import { PART_CYCLE, RAIL_H, buildLayers, drawGateGlow, drawParallax, drawPartColumn, type Layers, type PartGate } from './oscflappy/scopeDraw';
 
 /*
  * Oscilloscope Flappy. One control for the whole screen: tap = PULSE (instant), hold > 180 ms = DAMP (glide).
- * Each stage = 8 gates ("Stadio dB"); stars from coins collected; best score saved.
+ * Each stage = 33..70 gates (60-120 s) ("Stadio dB"); stars from coins collected; best score saved.
  */
 
 type Phase = 'ready' | 'playing' | 'clipped' | 'done';
@@ -85,6 +85,7 @@ function makeSim() {
     clip: { x: 0, y: 0, t: 0 },
     cardTimer: 0,
     redFlash: 0,
+    doneAt: 0,
   };
 }
 
@@ -101,9 +102,6 @@ export function OscilloscopeFlappyGame() {
   const [paused, setPaused] = useState(true); // held until the intro START
   const pausedRef = useRef(false);
   pausedRef.current = paused;
-  const [soundOn, setSoundOn] = useState(true);
-  const soundRef = useRef(true);
-  soundRef.current = soundOn;
   const [card, setCard] = useState<Card | null>(null);
   const cardRef = useRef<Card | null>(null);
   cardRef.current = card;
@@ -123,7 +121,7 @@ export function OscilloscopeFlappyGame() {
     const { h, w } = sizeRef.current;
     const st = stageDef(s.stageIdx);
     const last = s.gates[s.gates.length - 1];
-    const x = last ? last.x + st.spacing : Math.max(w * 0.92, 300);
+    const x = last ? last.x + st.spacing : Math.max(w * 0.92, FIRST_GATE_X);
     const cy = nextGapCenter(s.lastGapY || h / 2, Math.random, { top: RAIL_H, bottom: h - RAIL_H }, st);
     s.lastGapY = cy;
     const coinY = cy + (Math.random() - 0.5) * st.gap * 0.5;
@@ -194,8 +192,8 @@ export function OscilloscopeFlappyGame() {
   }, [startStage]);
 
   useEffect(() => {
-    synthRef.current?.setLocalMuted(paused || !soundOn);
-  }, [paused, soundOn]);
+    synthRef.current?.setLocalMuted(paused);
+  }, [paused]);
 
   const triggerPulse = useCallback(() => {
     if (pausedRef.current || cardRef.current) return;
@@ -207,7 +205,7 @@ export function OscilloscopeFlappyGame() {
     }
     const p = pulse({ y: s.y, vy: s.vy });
     s.vy = p.vy;
-    if (soundRef.current) fxRef.current?.playPulse();
+    fxRef.current?.playPulse();
   }, [syncHud]);
 
   const pressStart = useCallback(() => {
@@ -278,15 +276,16 @@ export function OscilloscopeFlappyGame() {
     const finishStage = () => {
       const s = simRef.current;
       s.phase = 'done';
-      const stars = starsFromCoins(s.coins);
+      s.doneAt = s.time;
+      const stars = starsFromCoins(s.coins, stageDef(s.stageIdx).gates);
       const { record, newBest } = mergeBest(bestRef.current, s.score, s.stageIdx + 1, stars);
       bestRef.current = record;
       safeSetJson(BEST_KEY, record);
-      s.cardTimer = 0.55;
+      s.cardTimer = 1.1;
       setHud((h) => ({ ...h, phase: 'done' }));
       s.sparks.length = 0;
       burst(sizeRef.current.w * 0.3, s.y, '#F6E29C', 28, 160);
-      if (soundRef.current) synthRef.current?.playLevelUp();
+      synthRef.current?.playLevelUp();
       pendingCardRef.current = {
         kind: 'stage',
         stage: s.stageIdx,
@@ -310,7 +309,7 @@ export function OscilloscopeFlappyGame() {
       const { record, newBest } = mergeBest(bestRef.current, s.score, s.stageIdx + 1, 0);
       bestRef.current = record;
       safeSetJson(BEST_KEY, record);
-      if (soundRef.current) fxRef.current?.playClip();
+      fxRef.current?.playClip();
       pendingCardRef.current = {
         kind: 'crash',
         stage: s.stageIdx,
@@ -391,7 +390,7 @@ export function OscilloscopeFlappyGame() {
               s.coins += 1;
               s.score += COIN_POINTS;
               burst(g.x + g.w / 2, g.coinY, '#FBBF24', 10, 90);
-              if (soundRef.current) fxRef.current?.playCoin();
+              fxRef.current?.playCoin();
               syncHud();
             }
             const inX = px + r > g.x + 3 && px - r < g.x + g.w - 3;
@@ -401,16 +400,16 @@ export function OscilloscopeFlappyGame() {
               s.passed += 1;
               s.score += GATE_POINTS;
               s.flashes.push({ x: g.x + g.w / 2, t: 0.3 });
-              if (soundRef.current) fxRef.current?.playCoin();
+              fxRef.current?.playCoin();
               syncHud();
             }
           }
           const lastG = s.gates[s.gates.length - 1];
-          if (s.spawned < GATES_PER_STAGE && lastG && lastG.x + st.spacing < W + 40) spawnGate();
+          if (s.spawned < st.gates && lastG && lastG.x + st.spacing < W + 40) spawnGate();
           while (s.gates.length > 0 && s.gates[0].x + s.gates[0].w < -20) s.gates.shift();
 
           if (clipped) crash(px);
-          else if (s.passed >= GATES_PER_STAGE) finishStage();
+          else if (s.passed >= st.gates) finishStage();
         }
         const cut = s.scroll - (px + 20);
         while (s.trail.length > 2 && s.trail[1].s < cut) s.trail.shift();
@@ -434,6 +433,7 @@ export function OscilloscopeFlappyGame() {
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.clearRect(0, 0, W, H);
         ctx.drawImage(layers.bg, 0, 0, W, H);
+        drawParallax(ctx, W, H, s.scroll, s.time, col);
 
         // scrolling vertical graticule
         const div = W / 10;
@@ -454,6 +454,7 @@ export function OscilloscopeFlappyGame() {
           const botEdge = g.gapCenterY + g.gapH / 2;
           drawPartColumn(ctx, g.x, g.w, RAIL_H, topEdge, g.kind, g.variant);
           drawPartColumn(ctx, g.x, g.w, botEdge, H - RAIL_H, g.kind, g.variant + 2);
+          drawGateGlow(ctx, g.x, g.w, topEdge, botEdge, H, col, 0.5 + 0.5 * Math.sin(s.time * 4 + g.variant));
           if (!g.coinTaken) {
             const cx = g.x + g.w / 2;
             const cy = g.coinY + Math.sin(s.time * 5 + g.x * 0.03) * 2.5;
@@ -527,14 +528,18 @@ export function OscilloscopeFlappyGame() {
 
         // signal dot
         if (s.phase !== 'clipped') {
-          const hg = ctx.createRadialGradient(px, s.y, 1, px, s.y, 22);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          const hg = ctx.createRadialGradient(px, s.y, 1, px, s.y, 38);
           hg.addColorStop(0, col);
+          hg.addColorStop(0.35, 'rgba(0,230,255,0.25)');
           hg.addColorStop(1, 'rgba(0,0,0,0)');
-          ctx.globalAlpha = 0.55;
+          ctx.globalAlpha = 0.75;
           ctx.fillStyle = hg;
           ctx.beginPath();
-          ctx.arc(px, s.y, 22, 0, Math.PI * 2);
+          ctx.arc(px, s.y, 38, 0, Math.PI * 2);
           ctx.fill();
+          ctx.restore();
           ctx.globalAlpha = 1;
           ctx.fillStyle = '#FFFFFF';
           ctx.beginPath();
@@ -569,11 +574,28 @@ export function OscilloscopeFlappyGame() {
           }
           ctx.stroke();
         }
+        if (s.phase === 'done') {
+          const k = Math.min(1, s.time - s.doneAt);
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.strokeStyle = `rgba(246, 226, 156, ${0.7 * (1 - k)})`;
+          ctx.lineWidth = 3 + 6 * (1 - k);
+          ctx.beginPath();
+          ctx.arc(px, s.y, 20 + k * Math.max(W, H) * 0.7, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = `rgba(246, 226, 156, ${0.18 * (1 - k)})`;
+          ctx.fillRect(0, 0, W, H);
+          ctx.restore();
+        }
+        ctx.globalCompositeOperation = 'lighter';
         for (const sp of s.sparks) {
           ctx.globalAlpha = Math.max(0, sp.life / 0.5);
           ctx.fillStyle = sp.color;
-          ctx.fillRect(sp.x - 1.8, sp.y - 1.8, 3.6, 3.6);
+          ctx.beginPath();
+          ctx.arc(sp.x, sp.y, 2.2, 0, Math.PI * 2);
+          ctx.fill();
         }
+        ctx.globalCompositeOperation = 'source-over';
         ctx.globalAlpha = 1;
 
         // readouts
@@ -582,7 +604,7 @@ export function OscilloscopeFlappyGame() {
         ctx.fillStyle = col;
         ctx.fillText(`CH1 ${st.gainDb} · 2V/div`, 10, RAIL_H + 14);
         ctx.fillStyle = 'rgba(226, 232, 240, 0.75)';
-        ctx.fillText(`GATE ${Math.min(s.passed + (s.phase === 'done' ? 0 : 1), GATES_PER_STAGE)}/${GATES_PER_STAGE}`, 10, H - RAIL_H - 8);
+        ctx.fillText(`GATE ${Math.min(s.passed + (s.phase === 'done' ? 0 : 1), st.gates)}/${st.gates}`, 10, H - RAIL_H - 8);
 
         // messages
         if (pausedRef.current) {
@@ -723,28 +745,6 @@ export function OscilloscopeFlappyGame() {
           ref={canvasRef}
           style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
         />
-        <button
-          type="button"
-          className="btn btn-ghost"
-          aria-label={soundOn ? 'Disattiva audio' : 'Attiva audio'}
-          aria-pressed={soundOn}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => setSoundOn((v) => !v)}
-          style={{
-            position: 'absolute',
-            right: 8,
-            bottom: 16,
-            width: 40,
-            height: 40,
-            minHeight: 40,
-            padding: 0,
-            justifyContent: 'center',
-            borderRadius: 20,
-            background: 'rgba(4, 10, 14, 0.55)',
-          }}
-        >
-          {soundOn ? <Volume2 size={16} /> : <VolumeX size={16} />}
-        </button>
 
         {card && (
           <div
@@ -790,7 +790,7 @@ export function OscilloscopeFlappyGame() {
                 )}
                 <div className="mono" style={{ fontSize: '0.8rem', color: '#E2E8F0', lineHeight: 1.45 }}>
                   <div>
-                    PUNTI {card.score} · dB {card.coins}/{GATES_PER_STAGE}
+                    PUNTI {card.score} · dB {card.coins}/{STAGES[card.stage].gates}
                   </div>
                   <div style={{ color: card.newBest ? '#6EE7B7' : '#94A3B8' }}>
                     {card.newBest ? 'NUOVO RECORD ' : 'RECORD '}

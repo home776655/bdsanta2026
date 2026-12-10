@@ -105,6 +105,17 @@ export function buildLayers(width: number, height: number, dpr: number): Layers 
     s.addColorStop(1, 'rgba(0, 0, 0, 0.18)');
     o.fillStyle = s;
     o.fillRect(0, 0, width, height);
+    // glass curvature: brighter rim highlight top-left, darker bottom-right corners
+    const cr = o.createRadialGradient(cx, cy, Math.min(width, height) * 0.55, cx, cy, Math.max(width, height) * 0.85);
+    cr.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    cr.addColorStop(1, 'rgba(0, 8, 14, 0.5)');
+    o.fillStyle = cr;
+    o.fillRect(0, 0, width, height);
+    o.strokeStyle = 'rgba(190, 230, 255, 0.10)';
+    o.lineWidth = 3;
+    o.beginPath();
+    o.roundRect(6, 6, width - 12, height - 12, 18);
+    o.stroke();
     // inner glass edge
     o.strokeStyle = 'rgba(148, 163, 184, 0.35)';
     o.lineWidth = 1.5;
@@ -256,4 +267,69 @@ export interface PartGate {
   coinY: number;
   coinTaken: boolean;
   passed: boolean;
+}
+
+/** Far parallax: ghost waveforms and a coarse graticule that drift slower than the gates (depth). */
+export function drawParallax(ctx: CanvasRenderingContext2D, w: number, h: number, scroll: number, time: number, col: string): void {
+  ctx.save();
+  ctx.lineWidth = 1;
+  // far coarse vertical divisions
+  const far = w / 5;
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.07)';
+  ctx.beginPath();
+  for (let x = -((scroll * 0.25) % far); x < w; x += far) {
+    ctx.moveTo(Math.round(x) + 0.5, RAIL_H);
+    ctx.lineTo(Math.round(x) + 0.5, h - RAIL_H);
+  }
+  ctx.stroke();
+  // two ghost waveforms at different speeds
+  for (let k = 0; k < 2; k += 1) {
+    const sp = k === 0 ? 0.18 : 0.38;
+    ctx.globalAlpha = k === 0 ? 0.1 : 0.16;
+    ctx.strokeStyle = col;
+    ctx.lineWidth = k === 0 ? 3 : 1.4;
+    ctx.beginPath();
+    const base = h * (k === 0 ? 0.34 : 0.7);
+    const amp = h * (k === 0 ? 0.07 : 0.05);
+    for (let x = 0; x <= w; x += 6) {
+      const u = x + scroll * sp;
+      const y = base + amp * Math.sin(u * 0.022 + k) + amp * 0.4 * Math.sin(u * 0.057 + time * 0.4);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/** Glowing clipping bars on both gap edges: soft light spilling into the gap, hot rims. */
+export function drawGateGlow(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  w: number,
+  topEdge: number,
+  botEdge: number,
+  h: number,
+  col: string,
+  pulse: number,
+): void {
+  const cx = x + w / 2;
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const spill = 26;
+  for (const [edge, dir] of [[topEdge, 1], [botEdge, -1]] as const) {
+    const g = ctx.createLinearGradient(0, edge, 0, edge + dir * spill);
+    g.addColorStop(0, 'rgba(246, 226, 156, 0.30)');
+    g.addColorStop(1, 'rgba(246, 226, 156, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - 6, dir > 0 ? edge : edge - spill, w + 12, spill);
+    ctx.fillStyle = `rgba(255, 240, 190, ${0.55 + 0.25 * pulse})`;
+    ctx.fillRect(x - 1, edge - (dir > 0 ? 1.5 : 0), w + 2, 1.5);
+  }
+  // faint beam of light across the gap (the trigger window)
+  ctx.globalAlpha = 0.07 + 0.04 * pulse;
+  ctx.fillStyle = col;
+  ctx.fillRect(cx - 1, topEdge, 2, botEdge - topEdge);
+  ctx.restore();
+  void h;
 }
