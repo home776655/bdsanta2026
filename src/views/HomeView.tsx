@@ -198,7 +198,7 @@ function HomeMain({ onNavigate }: HomeViewProps) {
     <div className="stack home-stack" style={{ gap: 12 }}>
       {welcomeOpen && <WelcomePopup onDone={() => setWelcomeOpen(false)} />}
       {returningOpen && (
-        <WelcomePopup returning onTrailer={() => setGameMusicPaused(true)} onDone={finishReturning} />
+        <WelcomePopup onDone={finishReturning} />
       )}
       {trailerOpen && <TrailerOverlay onClose={closeTrailer} />}
       {/* Compact Hero Header (No top CTA buttons) */}
