@@ -13,10 +13,17 @@ export const DIR_VEC: Record<Dir, Cell> = {
   right: { x: 1, y: 0 },
 };
 
-export const TARGET_PARTS = 6;
+/**
+ * Parts (pickups) to collect before CLK_OUT opens. Run time is about parts x (cols + rows), so the count
+ * scales with the board: a good player needs ~65 s on level 1 and up to ~110 s on level 5.
+ */
+export const PART_WORK_BY_LEVEL: readonly number[] = [660, 740, 820, 900, 960];
+export const ACTIVE_PARTS = 1; // only the next part is lit on the board (clear goal, no clutter)
+export const partsFor = (level: number, cols: number, rows: number): number =>
+  Math.max(12, Math.round(PART_WORK_BY_LEVEL[Math.max(0, Math.min(PART_WORK_BY_LEVEL.length - 1, level - 1))] / (cols + rows)));
 export const MAX_LEVELS = 5;
 export const START_LEN = 5;
-export const GROW_PER_PART = 3;
+export const GROW_PER_PART = 1;
 export const TARGET_CELL_PX = 24;
 
 export function opposite(d: Dir): Dir {
@@ -172,16 +179,22 @@ function attemptLayout(level: number, cols: number, rows: number, seed: number):
 
   const reach = reachable(l);
   // Parts: free, reachable, not in dead ends, spaced apart.
-  for (let t = 0; t < 600 && l.parts.length < TARGET_PARTS; t += 1) {
+  const want = partsFor(level, cols, rows);
+  // Parts are placed in order, each far from the previous one: long routes make a run last 60-120 s.
+  let farD = Math.floor((cols + rows) * 0.42);
+  for (let t = 0; t < 6000 && l.parts.length < want; t += 1) {
+    if (t % 400 === 399) farD = Math.max(5, farD - 1);
     const x = 1 + Math.floor(rnd() * (cols - 2));
     const y = 1 + Math.floor(rnd() * (rows - 2));
     const k = idx(l, x, y);
     if (l.blocked[k] || !reach.has(k) || freeNeighbors(l, x, y) < 3) continue;
     if (x <= runway.x1 && y >= runway.y0 && y <= runway.y1) continue;
-    if (l.parts.some((p) => Math.abs(p.x - x) + Math.abs(p.y - y) < 4)) continue;
+    if (l.parts.some((p) => Math.abs(p.x - x) + Math.abs(p.y - y) < 3)) continue;
+    const lastP = l.parts[l.parts.length - 1];
+    if (lastP && Math.abs(lastP.x - x) + Math.abs(lastP.y - y) < farD) continue;
     l.parts.push({ x, y });
   }
-  if (l.parts.length < TARGET_PARTS) return null;
+  if (l.parts.length < want) return null;
   // CLK_OUT on the right edge, entered from the left neighbour.
   const cand: number[] = [];
   for (let y = 2; y < rows - 2; y += 1) {
@@ -211,7 +224,7 @@ export function buildLayout(level: number, cols: number, rows: number): Layout {
     start: { x: START_LEN, y: Math.floor(rows / 2) },
     startDir: 'right',
   };
-  for (let i = 0; i < TARGET_PARTS; i += 1) {
+  for (let i = 0; i < partsFor(level, cols, rows); i += 1) {
     l.parts.push({ x: 2 + ((i * 3) % (cols - 4)), y: 2 + ((i * 5) % (rows - 4)) });
   }
   return l;
@@ -250,7 +263,7 @@ export function createGame(layout: Layout): GameState {
   };
 }
 
-export const clkOpen = (s: GameState): boolean => s.collected >= TARGET_PARTS;
+export const clkOpen = (s: GameState): boolean => s.collected >= s.layout.parts.length;
 
 /**
  * Queue a turn (buffer of exactly 1). Returns true when accepted. In `ready` any non-reverse
@@ -299,7 +312,7 @@ export function stepGame(s: GameState): StepEvent {
     s.status = 'won';
     return 'win';
   }
-  const pi = l.parts.findIndex((p, i) => !s.taken[i] && p.x === nx && p.y === ny);
+  const pi = l.parts.findIndex((p, i) => i < s.collected + ACTIVE_PARTS && !s.taken[i] && p.x === nx && p.y === ny);
   if (pi >= 0) {
     s.taken[pi] = true;
     s.collected += 1;
@@ -311,17 +324,17 @@ export function stepGame(s: GameState): StepEvent {
 
 /** Milliseconds per cell: slightly faster with length and level; boost is much faster. */
 export function stepIntervalMs(len: number, level: number, boost: boolean): number {
-  const base = Math.max(112, 190 - 2.6 * Math.max(0, len - START_LEN) - 6 * (level - 1));
+  const base = Math.max(128, 200 - 1.6 * Math.max(0, len - START_LEN) - 5 * (level - 1));
   return boost ? base * 0.5 : base;
 }
 
 /** Seconds to finish: [3 stars if <=, 2 stars if <=], else 1 star. */
 export const STAR_TIMES_SEC: readonly (readonly [number, number])[] = [
-  [22, 40],
-  [26, 46],
-  [30, 54],
-  [34, 62],
-  [38, 70],
+  [58, 85],
+  [66, 96],
+  [74, 108],
+  [82, 120],
+  [88, 130],
 ];
 
 export function starsFromTime(level: number, seconds: number): 1 | 2 | 3 {

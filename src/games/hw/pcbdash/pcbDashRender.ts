@@ -1,6 +1,6 @@
 /* Canvas rendering of PCB Dash: solder mask, silkscreen, real components, copper trace snake, FX. */
 import type { Cell, GameState, Layout, Obstacle } from './pcbDashLogic';
-import { TARGET_PARTS, mulberry32 } from './pcbDashLogic';
+import { ACTIVE_PARTS, mulberry32 } from './pcbDashLogic';
 
 export interface BoardTheme {
   code: string;
@@ -409,6 +409,16 @@ export function drawBoard(c: Ctx, m: Metrics, l: Layout, theme: BoardTheme): voi
   vg.addColorStop(1, 'rgba(0,0,0,0.38)');
   c.fillStyle = vg;
   c.fillRect(0, 0, W, H);
+  // board edge depth: inner shadow, chamfer highlight, gold edge plating
+  const eg = lin(c, 0, 0, 0, H, [[0, 'rgba(0,0,0,0.5)'], [0.04, 'rgba(0,0,0,0)'], [0.96, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.55)']]);
+  c.fillStyle = eg;
+  c.fillRect(0, 0, W, H);
+  const eg2 = lin(c, 0, 0, W, 0, [[0, 'rgba(0,0,0,0.5)'], [0.04, 'rgba(0,0,0,0)'], [0.96, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,0.5)']]);
+  c.fillStyle = eg2;
+  c.fillRect(0, 0, W, H);
+  c.strokeStyle = goldGrad(c, 0, 0, W, H);
+  c.lineWidth = 2;
+  c.strokeRect(1, 1, W - 2, H - 2);
   // board edge bevel
   c.strokeStyle = 'rgba(0,0,0,0.7)';
   c.lineWidth = 3;
@@ -486,7 +496,7 @@ function partBody(c: Ctx, cx: number, cy: number, u: number, kind: number, t: nu
 export function drawParts(c: Ctx, m: Metrics, s: GameState, theme: BoardTheme, t: number, glow: boolean): void {
   const l = s.layout;
   l.parts.forEach((p, i) => {
-    if (s.taken[i]) return;
+    if (s.taken[i] || i >= s.collected + ACTIVE_PARTS) return;
     const cx = (p.x + 0.5) * m.sx;
     const cy = (p.y + 0.5) * m.sy;
     if (glow) {
@@ -502,6 +512,13 @@ export function drawParts(c: Ctx, m: Metrics, s: GameState, theme: BoardTheme, t
       c.fill();
       c.restore();
     }
+    c.save();
+    c.strokeStyle = `rgba(120,240,255,${0.35 + 0.25 * Math.sin(t * 5)})`;
+    c.lineWidth = 1.5;
+    c.beginPath();
+    c.arc(cx, cy, m.u * (0.75 + 0.12 * Math.sin(t * 5)), 0, Math.PI * 2);
+    c.stroke();
+    c.restore();
     partBody(c, cx, cy, m.u, i, t);
     c.fillStyle = theme.silk;
     c.globalAlpha = 0.85;
@@ -515,7 +532,7 @@ export function drawParts(c: Ctx, m: Metrics, s: GameState, theme: BoardTheme, t
 
 export function drawClk(c: Ctx, m: Metrics, s: GameState, theme: BoardTheme, t: number, glow: boolean): void {
   const l = s.layout;
-  const open = s.collected >= TARGET_PARTS;
+  const open = s.collected >= s.layout.parts.length;
   const y = (l.clk.y + 0.5) * m.sy;
   const x = l.clk.x * m.sx + m.sx * 0.06;
   const w = m.W - x;
@@ -674,6 +691,29 @@ export function drawSnake(c: Ctx, m: Metrics, s: GameState, pts: Pt[], fx: Snake
   c.lineWidth = Math.max(1, w * 0.12);
   c.stroke();
 
+  // energised current: bright at the head, fading toward the tail
+  if (s.status !== 'fault' && total > 4) {
+    const chunks = 10;
+    c.save();
+    c.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < chunks; k += 1) {
+      const s0 = (total * k) / chunks;
+      const s1 = (total * (k + 1)) / chunks;
+      const f = (k + 1) / chunks;
+      const sp = subPath(pts, cum, s0, s1);
+      if (fx.glow) {
+        strokePts(c, sp);
+        c.strokeStyle = `rgba(0,190,255,${0.08 + 0.3 * f * f})`;
+        c.lineWidth = w * 1.8;
+        c.stroke();
+      }
+      strokePts(c, sp);
+      c.strokeStyle = `rgba(90,235,255,${0.1 + 0.5 * f * f})`;
+      c.lineWidth = w * 0.62;
+      c.stroke();
+    }
+    c.restore();
+  }
   const dead = s.status === 'fault';
   const won = s.status === 'won';
   // signal pulses tail -> head

@@ -11,7 +11,6 @@ import {
   MAX_LEVELS,
   START_LEN,
   STAR_TIMES_SEC,
-  TARGET_PARTS,
   buildLayout,
   createGame,
   gridFor,
@@ -57,7 +56,7 @@ const CAUSE_TEXT: Record<FaultCause, string> = {
   edge: 'Il segnale è uscito dal bordo scheda.',
   keepout: 'Hai toccato un componente: corto!',
   self: 'Hai incrociato la tua stessa pista.',
-  gate: 'CLK_OUT è ancora chiuso: raccogli 6 SMD.',
+  gate: 'CLK_OUT è ancora chiuso: raccogli tutti gli SMD.',
 };
 
 export function PcbDashGame() {
@@ -73,6 +72,7 @@ export function PcbDashGame() {
   const [unlocked, setUnlocked] = useState(() => Math.max(1, Math.min(MAX_LEVELS, safeGetJson<number>(UNLOCK_KEY, 1))));
   const [bestMap, setBestMap] = useState<Record<string, BestRecord>>(() => safeGetJson<Record<string, BestRecord>>(BEST_KEY, {}));
   const [collected, setCollected] = useState(0);
+  const [totalParts, setTotalParts] = useState(0);
   const [len, setLen] = useState(START_LEN);
   const [status, setStatus] = useState<GameState['status']>('ready');
   const [boosting, setBoosting] = useState(false);
@@ -167,6 +167,7 @@ export function PcbDashGame() {
       const { cols, rows } = gridFor(size.w, size.h);
       lastGrid = `${cols}x${rows}`;
       gameRef.current = createGame(buildLayout(lv, cols, rows));
+      setTotalParts(gameRef.current.layout.parts.length);
       mt = metrics(size.w, size.h, { cols, rows });
       paintStatic();
       publish();
@@ -363,6 +364,11 @@ export function PcbDashGame() {
       const a = g.status === 'running' ? Math.min(1, acc / iv) : 1;
       ctx.setTransform(size.dpr, 0, 0, size.dpr, 0, 0);
       ctx.clearRect(0, 0, size.w, size.h);
+      ctx.save();
+      if (faultT >= 0 && faultT < 0.4) {
+        const k = (1 - faultT / 0.4) * mt.u * 0.22;
+        ctx.translate(Math.sin(faultT * 90) * k, Math.cos(faultT * 77) * k);
+      }
       ctx.drawImage(off, 0, 0, size.w, size.h);
       const theme = THEMES[(g.layout.level - 1) % THEMES.length];
       drawParts(ctx, mt, g, theme, t, profile.enablePostGlow);
@@ -374,6 +380,7 @@ export function PcbDashGame() {
         ctx.fillRect(0, 0, size.w, size.h);
       }
       drawParticles(ctx, particles);
+      ctx.restore();
     };
     raf = requestAnimationFrame(frame);
 
@@ -416,8 +423,8 @@ export function PcbDashGame() {
       }}
     >
       <span style={{ color: '#A5F3FC' }}>PCB {level}/{MAX_LEVELS}</span>
-      <span style={{ color: '#FCD34D' }}>{collected}/{TARGET_PARTS}</span>
-      <span style={{ color: '#E2E8F0' }}>L{len}</span>
+      <span style={{ color: '#FCD34D' }}>{collected}/{totalParts}</span>
+      <span style={{ color: '#E2E8F0' }} title="Lunghezza pista">Lun {len}</span>
       {boosting && <Zap size={13} color="#FCD34D" aria-label="boost" />}
     </div>
   );
@@ -471,7 +478,7 @@ export function PcbDashGame() {
     <ArcadeStage
       title="PCB Dash"
       subtitle={`${THEMES[(level - 1) % THEMES.length].title} · ${THEMES[(level - 1) % THEMES.length].code}`}
-      tutorialHint="Scorri per girare, tieni premuto per il boost. Raccogli 6 SMD: la pista cresce. Poi raggiungi CLK_OUT."
+      tutorialHint="Scorri per girare, tieni premuto per il boost. Raccogli gli SMD che si accendono, uno alla volta: la pista cresce. Poi raggiungi CLK_OUT."
       paused={paused}
       onTogglePause={() => setPaused((p) => !p)}
       onStart={() => {

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   GROW_PER_PART,
   START_LEN,
-  TARGET_PARTS,
+  partsFor,
   buildLayout,
   clkOpen,
   createGame,
@@ -36,7 +36,7 @@ describe('layout', () => {
         const a = buildLayout(lv, c, r);
         const b = buildLayout(lv, c, r);
         expect(a.parts).toEqual(b.parts);
-        expect(a.parts).toHaveLength(TARGET_PARTS);
+        expect(a.parts).toHaveLength(partsFor(lv, c, r));
         a.parts.forEach((p) => expect(a.blocked[idx(a, p.x, p.y)]).toBe(0));
         expect(a.clk.x).toBe(c - 1);
         expect(a.blocked[idx(a, a.clk.x, a.clk.y)]).toBe(0);
@@ -100,7 +100,7 @@ describe('snake', () => {
   it('wins only through an open CLK_OUT', () => {
     const g = mk();
     g.status = 'running';
-    g.collected = TARGET_PARTS;
+    g.collected = g.layout.parts.length;
     expect(clkOpen(g)).toBe(true);
     g.cells = [{ x: g.layout.clk.x - 1, y: g.layout.clk.y }, { x: g.layout.clk.x - 2, y: g.layout.clk.y }];
     g.dir = 'right';
@@ -121,12 +121,12 @@ describe('speed, stars, unlock', () => {
   it('speeds up with length and boost', () => {
     expect(stepIntervalMs(20, 1, false)).toBeLessThan(stepIntervalMs(5, 1, false));
     expect(stepIntervalMs(5, 1, true)).toBeLessThan(stepIntervalMs(5, 1, false));
-    expect(stepIntervalMs(60, 5, false)).toBeGreaterThanOrEqual(112);
+    expect(stepIntervalMs(60, 5, false)).toBeGreaterThanOrEqual(128);
   });
   it('stars and unlock', () => {
-    expect(starsFromTime(1, 20)).toBe(3);
-    expect(starsFromTime(1, 40)).toBe(2);
-    expect(starsFromTime(1, 99)).toBe(1);
+    expect(starsFromTime(1, 50)).toBe(3);
+    expect(starsFromTime(1, 80)).toBe(2);
+    expect(starsFromTime(1, 199)).toBe(1);
     expect(unlockedAfter(1, 1)).toBe(2);
     expect(unlockedAfter(4, 2)).toBe(4);
     expect(unlockedAfter(5, 5)).toBe(5);
