@@ -45,42 +45,6 @@ export const SLOT_FILLERS: Phrase[] = mk('f', [
   'A breve',
 ]);
 
-/** Magic 8-ball answers (Italian office and engineering humor). */
-export const BALL_PHRASES: Phrase[] = mk('b', [
-  'Massì, 2 settimane e si fa',
-  'Facciamo così, poi ci pensiamo',
-  '2 settimane, ma non ti prometto niente',
-  'Dipende… quindi 2 settimane',
-  'Lo mettiamo nel prossimo sprint',
-  'Ci sentiamo tra 2 settimane',
-  'Le stime sono stime: 2 settimane',
-  'Fra 2 settimane è già in produzione',
-  'Con un po’ di fortuna, 2 settimane',
-  '2 settimane, test inclusi (forse)',
-  'Vedo… 2 settimane nel tuo futuro',
-  'Lo chiedo al team, ma direi 2 settimane',
-  'Basta un fine settimana. Cioè 2 settimane',
-  'Non è un bug, sono 2 settimane',
-  'Sul mio PC funziona in 2 settimane',
-  'Prima la documentazione: 2 settimane',
-  'Tecnicamente sì, in 2 settimane',
-  'Ottima domanda: 2 settimane',
-  'Segnati 2 settimane a calendario',
-  'Rilasciamo in 2 settimane, parola di firmware',
-]);
-
-/** Line shown under the dice after the roll. */
-export const DICE_PHRASES: Phrase[] = mk('d', [
-  'Doppio uno: 2 settimane',
-  'Occhi di serpente, stima di ferro',
-  'Il dado è tratto: 2 settimane',
-  'Fortuna? No, pianificazione',
-  'Uno più uno: 2 settimane',
-  'Tiro truccato? Mai: 2 settimane',
-  'Statisticamente inevitabile',
-  'Il generatore è certificato BdSound',
-]);
-
 /**
  * Pick a phrase different from the most recent ones.
  * `recentIds` is the history (oldest first); returns the pick and the new history.

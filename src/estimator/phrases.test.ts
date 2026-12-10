@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BALL_PHRASES,
-  DICE_PHRASES,
   SLOT_FILLERS,
   SLOT_PHRASES,
   pickFillers,
@@ -10,10 +8,9 @@ import {
 
 describe('phrase lists', () => {
   it('have unique ids and enough entries', () => {
-    for (const list of [SLOT_PHRASES, BALL_PHRASES, DICE_PHRASES, SLOT_FILLERS]) {
+    for (const list of [SLOT_PHRASES, SLOT_FILLERS]) {
       expect(new Set(list.map((p) => p.id)).size).toBe(list.length);
     }
-    expect(BALL_PHRASES.length).toBeGreaterThanOrEqual(20);
     expect(SLOT_PHRASES.length).toBeGreaterThanOrEqual(9);
   });
   it('contain the required phrases', () => {
@@ -34,7 +31,7 @@ describe('pickPhrase', () => {
     };
     let prev = '';
     for (let i = 0; i < 500; i++) {
-      const r = pickPhrase(BALL_PHRASES, recent, rng, 3);
+      const r = pickPhrase(SLOT_PHRASES, recent, rng, 3);
       expect(r.phrase.id).not.toBe(prev);
       expect(recent.slice(-3)).not.toContain(r.phrase.id);
       prev = r.phrase.id;
@@ -48,8 +45,8 @@ describe('pickPhrase', () => {
     expect(pickPhrase(two, ['a'], () => 0.99).phrase.id).toBe('b');
   });
   it('handles rng edge values', () => {
-    expect(() => pickPhrase(BALL_PHRASES, [], () => 1)).not.toThrow();
-    expect(() => pickPhrase(BALL_PHRASES, [], () => 0)).not.toThrow();
+    expect(() => pickPhrase(SLOT_PHRASES, [], () => 1)).not.toThrow();
+    expect(() => pickPhrase(SLOT_PHRASES, [], () => 0)).not.toThrow();
   });
   it('throws on an empty list', () => {
     expect(() => pickPhrase([], [])).toThrow();
