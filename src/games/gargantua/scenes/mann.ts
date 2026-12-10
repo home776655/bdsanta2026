@@ -18,12 +18,20 @@ import { createFallingPoints } from './mann/points';
 import { createSoftPoints } from './mann/fx';
 import { createTurret } from './mann/turret';
 import { createFrame } from './mann/frame';
+import { createMarkers } from './mann/markers';
+
+/** Turret pivot (see turret.ts) and the third-person rig behind it. */
+const PIVOT = new THREE.Vector3(0, 1.38, 0.1);
+const CAM_BACK = 4.3;
+const CAM_UP = 1.15;
+const RETICLE_DIST = 26;
 
 const MAX_ICE_SHARDS = 110;
 
 interface IceBlockVisual {
   group: THREE.Group;
   mesh: THREE.Mesh;
+  outline: THREE.Mesh;
   mat: THREE.ShaderMaterial;
   lastHp: number;
   hit: number;
@@ -31,6 +39,9 @@ interface IceBlockVisual {
   x: number;
   y: number;
   z: number;
+  vx: number;
+  vy: number;
+  vz: number;
 }
 
 const SHIELD_VERT = /* glsl */ `
@@ -103,6 +114,19 @@ export class MannScene implements GargantuaScene {
   private readonly slabs;
   private readonly mist;
 
+  private readonly markers = createMarkers();
+  private readonly outlineMat = new THREE.MeshBasicMaterial({
+    color: 0x5ff0ff, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.BackSide,
+  });
+  private readonly reticleWorld = new THREE.Vector3();
+  private readonly lookVec = new THREE.Vector3();
+  private camYaw = 0;
+  private camPitch = 0.3;
+  private camInit = false;
+  private readonly tmpP = new THREE.Vector3();
+  private readonly tmpWin = new THREE.Vector3();
+  private readonly dangerCol = new THREE.Color(0xff3b30);
+  private baseFov = 54;
   private prevFlash = 0;
   private readonly sizeVec = new THREE.Vector2();
   private readonly raycaster = new THREE.Raycaster();
@@ -177,6 +201,9 @@ export class MannScene implements GargantuaScene {
     );
     this.scene.add(this.dust.object, this.glow.object);
 
+    this.scene.add(this.markers.object);
+    this.scene.add(this.camera);
+    this.camera.add(this.markers.overlay);
     this.scene.add(this.mannBlocksGroup);
     this.scene.add(this.mannBoltsGroup);
 
@@ -212,6 +239,9 @@ export class MannScene implements GargantuaScene {
 
   public setAspect(aspect: number): void {
     this.camera.aspect = aspect;
+    // portrait phones: widen the vertical FOV so the front arc (+-35 deg) stays readable
+    this.baseFov = aspect < 1 ? Math.min(78, 54 + (1 - aspect) * 48) : 54;
+    this.camera.fov = this.baseFov;
     this.camera.updateProjectionMatrix();
     this.frame.setAspect(aspect);
   }
@@ -263,7 +293,6 @@ export class MannScene implements GargantuaScene {
     }
     this.frame.setGlow(overdrive ? 0xf6e29c : sim.m3Hull >= 3 ? 0x00c8e6 : sim.m3Hull === 2 ? 0xd4af37 : 0xef4444);
     this.frame.setAmount(1 - cineT);
-    this.frame.setHit(clamp(sim.m3ShieldHitFlash, 0, 1));
 
     // shield
     this.mannShieldMat.uniforms['uTime']!.value = t;
@@ -287,9 +316,12 @@ export class MannScene implements GargantuaScene {
         const mat = createIceMaterial({ seed: blk.seed * 1.7, alpha: 0.74, detail: profile.tier === 'low' ? 0 : 1 });
         const mesh = new THREE.Mesh(geo, mat);
         group.add(mesh);
+        const outline = new THREE.Mesh(geo, this.outlineMat);
+        outline.scale.setScalar(1.13);
+        group.add(outline);
         this.mannBlocksGroup.add(group);
         this.iceMats.add(mat);
-        vis = { group, mesh, mat, lastHp: blk.hp, hit: 0, r: blk.r, x: blk.x, y: blk.y, z: blk.z };
+        vis = { group, mesh, outline, mat, lastHp: blk.hp, hit: 0, r: blk.r, x: blk.x, y: blk.y, z: blk.z, vx: blk.vx, vy: blk.vy, vz: blk.vz };
         this.mannBlockMap.set(blk.id, vis);
       }
       if (vis.lastHp !== blk.hp) {
@@ -305,6 +337,10 @@ export class MannScene implements GargantuaScene {
       vis.x = blk.x;
       vis.y = blk.y;
       vis.z = blk.z;
+      vis.vx = blk.vx;
+      vis.vy = blk.vy;
+      vis.vz = blk.vz;
+      this.outlineMat.color.setHex(0x5ff0ff).lerp(this.dangerCol, clamp((9 - Math.hypot(blk.x, blk.y - 0.85, blk.z)) / 5, 0, 1));
       vis.group.position.set(blk.x, blk.y, blk.z);
       vis.group.rotation.set(blk.rx, blk.ry, blk.rz);
     }
@@ -312,6 +348,7 @@ export class MannScene implements GargantuaScene {
       if (!seenBlocks.has(id)) {
         this.impact(vis.x, vis.y, vis.z, vis.r, true);
         this.mannBlocksGroup.remove(vis.group);
+        vis.group.remove(vis.outline);
         this.iceMats.delete(vis.mat);
         disposeObject3D(vis.group);
         this.mannBlockMap.delete(id);
@@ -364,15 +401,51 @@ export class MannScene implements GargantuaScene {
     this.mannShardInstanced.instanceMatrix.needsUpdate = true;
     if (this.mannShardInstanced.instanceColor) this.mannShardInstanced.instanceColor.needsUpdate = true;
 
-    // camera: behind the turret, slow breathing sway (parallax on the mountains), cinematic sweep on win
+    // camera: third person, behind and above the turret, following the aim smoothly inside a limited arc
     const shake = sim.shake * 0.16;
     const sweepAngle = cineT * 0.95;
     const sway = 1 - cineT;
-    const camX = Math.sin(sweepAngle) * 6.5 + Math.sin(t * 43) * shake + Math.sin(t * 0.23) * 0.22 * sway + sim.m3TurretYaw * 0.35 * sway;
-    const camY = lerp(3.45, 4.4, cineT) + Math.cos(t * 39) * shake + Math.sin(t * 0.31) * 0.06 * sway;
-    const camZ = Math.cos(sweepAngle) * 6.4;
+    const tgtYaw = sim.m3TurretYaw * 0.62;
+    const tgtPitch = 0.06 + sim.m3TurretPitch * 0.3;
+    if (!this.camInit) {
+      this.camYaw = tgtYaw;
+      this.camPitch = tgtPitch;
+      this.camInit = true;
+    }
+    const k = 1 - Math.exp(-step * 5.5);
+    this.camYaw += (tgtYaw - this.camYaw) * k;
+    this.camPitch += (tgtPitch - this.camPitch) * k;
+    const fx = Math.sin(this.camYaw);
+    const fz = -Math.cos(this.camYaw);
+    const playX = PIVOT.x - fx * CAM_BACK + Math.sin(t * 43) * shake + Math.sin(t * 0.23) * 0.1 * sway;
+    const playY = PIVOT.y + CAM_UP + Math.cos(t * 39) * shake + Math.sin(t * 0.31) * 0.05 * sway;
+    const playZ = PIVOT.z - fz * CAM_BACK;
+    const camX = lerp(playX, Math.sin(sweepAngle) * 6.5, cineT);
+    const camY = lerp(playY, 4.4, cineT);
+    const camZ = lerp(playZ, Math.cos(sweepAngle) * 6.4, cineT);
     this.camera.position.set(camX, camY, camZ);
-    this.camera.lookAt(sim.m3TurretYaw * 2.2 * (1 - cineT), lerp(4.1, 2.0, cineT), lerp(-9.5, 0, cineT));
+    const cp = Math.cos(this.camPitch);
+    this.lookVec.set(camX + fx * cp * 20, camY + Math.sin(this.camPitch) * 20, camZ + fz * cp * 20);
+    this.lookVec.lerp(this.tmpWin.set(0, 2.0, 0), cineT);
+    this.camera.lookAt(this.lookVec);
+    this.camera.updateMatrixWorld(true);
+
+    // reticle: where the barrels point
+    const ya = sim.m3TurretYaw;
+    const pi = sim.m3TurretPitch;
+    this.reticleWorld.set(
+      PIVOT.x + Math.sin(ya) * Math.cos(pi) * RETICLE_DIST,
+      PIVOT.y + Math.sin(pi) * RETICLE_DIST,
+      PIVOT.z - Math.cos(ya) * Math.cos(pi) * RETICLE_DIST,
+    );
+    const danger = this.markers.update(
+      sim.phase === 'playing' ? sim.m3Blocks.map((b) => ({ id: b.id, x: b.x, y: b.y, z: b.z, vx: b.vx, vy: b.vy, vz: b.vz, r: b.r })) : [],
+      this.camera,
+      t,
+      sim.phase === 'playing' ? this.reticleWorld : null,
+      overdrive,
+    );
+    this.frame.setHit(Math.max(clamp(sim.m3ShieldHitFlash, 0, 1), danger * 0.3));
 
     syncParticlePool(this.mannParticles, sim.particles, profile.particleScale);
   }
@@ -395,39 +468,30 @@ export class MannScene implements GargantuaScene {
     this.glow.setScale(s);
   }
 
+  /**
+   * Screen point -> turret aim. The ray from the third-person camera snaps to the closest ice block (with a lead for
+   * its motion and the bolt time of flight); on empty sky it aims at the point of the ray at the reticle distance.
+   */
   public aimFromNdc(ndcX: number, ndcY: number): { yaw: number; pitch: number } {
+    this.camera.updateMatrixWorld(true);
     this.ndcVec.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.ndcVec, this.camera);
+    const ray = this.raycaster.ray;
 
-    // Check if ray intersects near any active ice block first for pinpoint 3D accuracy
-    let bestTarget: THREE.Vector3 | null = null;
-    let bestScreenDist = 2.6;
-    const tmp = new THREE.Vector3();
-
-    this.mannBlocksGroup.children.forEach((child) => {
-      tmp.copy(child.position);
-      const distToRay = this.raycaster.ray.distanceToPoint(tmp);
-      if (distToRay < bestScreenDist) {
-        bestScreenDist = distToRay;
-        bestTarget = tmp.clone();
-      }
-    });
-
-    if (!bestTarget) {
-      // Intersect with forward glacial air column z = -9.5
-      const planeZ = new THREE.Plane(new THREE.Vector3(0, 0, 1), 9.5);
-      const hit = new THREE.Vector3();
-      if (this.raycaster.ray.intersectPlane(planeZ, hit)) {
-        bestTarget = hit;
-      } else {
-        bestTarget = this.raycaster.ray.origin
-          .clone()
-          .addScaledVector(this.raycaster.ray.direction, 16);
+    let target: THREE.Vector3 | null = null;
+    let best = Infinity;
+    for (const vis of this.mannBlockMap.values()) {
+      const p = this.tmpP.set(vis.x, vis.y, vis.z);
+      const d = ray.distanceToPoint(p);
+      if (d < vis.r + 1.4 && d < best) {
+        best = d;
+        const lead = Math.hypot(vis.x - PIVOT.x, vis.y - PIVOT.y, vis.z - PIVOT.z) / 27;
+        target = new THREE.Vector3(vis.x + vis.vx * lead, vis.y + vis.vy * lead - 0.5 * 2 * lead * lead, vis.z + vis.vz * lead);
       }
     }
+    if (!target) target = ray.at(RETICLE_DIST, new THREE.Vector3());
 
-    const pivot = new THREE.Vector3(0, 1.38, 0.1);
-    const dir = bestTarget.sub(pivot).normalize();
+    const dir = target.sub(PIVOT).normalize();
     const pitch = clamp(Math.asin(clamp(dir.y, -0.95, 0.95)), 0.12, 1.12);
     const yaw = clamp(Math.atan2(dir.x, -dir.z), -0.95, 0.95);
     return { yaw, pitch };
@@ -436,6 +500,8 @@ export class MannScene implements GargantuaScene {
   public dispose(): void {
     for (const p of this.parts) p.dispose();
     this.turret.dispose();
+    this.markers.dispose();
+    this.outlineMat.dispose();
     this.boltCoreGeo.dispose();
     this.boltGlowGeo.dispose();
     for (const k of ['n', 'o'] as const) {

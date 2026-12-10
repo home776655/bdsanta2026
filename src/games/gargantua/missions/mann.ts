@@ -19,6 +19,37 @@ export const ICE_LABELS: readonly string[] = [
   'GRAVITÀ!',
 ];
 
+/**
+ * Pacing of the ice storm per level (third-person view: blocks fly slowly enough to be followed from the front arc).
+ * Level 1 is calm (60-85 s for a perfect player, 16 blocks); later levels add blocks, dual spawns and fall speed.
+ */
+export interface MannPacing {
+  spawnBase: number;
+  spawnMin: number;
+  speed: number;
+  dualChance: number;
+  maxConcurrent: number;
+  blockR: number;
+  heavyR: number;
+}
+
+const MANN_PACING: readonly [MannPacing, MannPacing, MannPacing] = [
+  { spawnBase: 5.0, spawnMin: 4.2, speed: 2.3, dualChance: 0, maxConcurrent: 3, blockR: 1.05, heavyR: 1.35 },
+  { spawnBase: 4.7, spawnMin: 4.0, speed: 3.4, dualChance: 0.18, maxConcurrent: 4, blockR: 1.0, heavyR: 1.3 },
+  { spawnBase: 4.4, spawnMin: 3.9, speed: 4.3, dualChance: 0.22, maxConcurrent: 5, blockR: 0.95, heavyR: 1.25 },
+];
+
+export function getMannPacing(level: number): MannPacing {
+  return MANN_PACING[Math.min(3, Math.max(1, level)) - 1] ?? MANN_PACING[0];
+}
+
+/** Spawn point on a frontal arc (+-33 deg) around the dome, so every block comes from where the camera looks. */
+export function pickMannSpawn(rand: () => number): { x: number; y: number; z: number; targetX: number } {
+  const a = (rand() - 0.5) * 1.15;
+  const R = 17 + rand() * 3;
+  return { x: Math.sin(a) * R, y: 8.5 + rand() * 2.2, z: -Math.cos(a) * R, targetX: (rand() - 0.5) * 2.4 };
+}
+
 export function spawnIceShards3D(sim: SimState, x: number, y: number, z: number, count: number): void {
   const tints = [0xe0f2fe, 0xbae6fd, 0x7dd3fc, 0x38bdf8];
   for (let i = 0; i < count; i += 1) {
@@ -100,6 +131,7 @@ export function updateMann(
   events: SimEvent[],
 ): void {
   const spec = getMannTargetSpec(sim.level);
+  const pace = getMannPacing(sim.level);
 
   sim.m3Invuln = Math.max(0, sim.m3Invuln - dt);
   sim.m3FireCooldown = Math.max(0, sim.m3FireCooldown - dt);
@@ -151,23 +183,24 @@ export function updateMann(
   if (
     sim.m3SpawnTimer <= 0 &&
     sim.m3Destroyed + sim.m3Blocks.length < spec.targetBlocks &&
-    sim.m3Blocks.length < spec.maxConcurrent
+    sim.m3Blocks.length < pace.maxConcurrent
   ) {
     const progressRatio = sim.m3Destroyed / spec.targetBlocks;
-    sim.m3SpawnTimer = Math.max(spec.spawnMin, spec.spawnBase - progressRatio * 0.34);
+    sim.m3SpawnTimer = pace.spawnBase - (pace.spawnBase - pace.spawnMin) * progressRatio;
 
     const spawnCount =
       sim.m3Destroyed + sim.m3Blocks.length + 1 < spec.targetBlocks &&
-      sim.m3Blocks.length + 1 < spec.maxConcurrent &&
-      Math.random() < spec.dualChance
+      sim.m3Blocks.length + 1 < pace.maxConcurrent &&
+      Math.random() < pace.dualChance
         ? 2
         : 1;
 
     for (let sc = 0; sc < spawnCount; sc += 1) {
-      const spawnX = (Math.random() - 0.5) * 14.5;
-      const spawnY = 9.5 + Math.random() * 2.0;
-      const spawnZ = -13.5 - Math.random() * 3.5;
-      const targetX = (Math.random() - 0.5) * 3.4;
+      const sp = pickMannSpawn(Math.random);
+      const spawnX = sp.x;
+      const spawnY = sp.y;
+      const spawnZ = sp.z;
+      const targetX = sp.targetX;
       const targetZ = 0.0;
       const targetY = 0.85;
       const dx = targetX - spawnX;
@@ -176,12 +209,12 @@ export function updateMann(
       const dist = Math.max(1, Math.hypot(dx, dy, dz));
 
       const heavy = sim.m3LabelCursor % spec.heavyMod === spec.heavyMod - 1;
-      const r = heavy ? 1.12 : 0.82;
+      const r = heavy ? pace.heavyR : pace.blockR;
       const label = ICE_LABELS[sim.m3LabelCursor % ICE_LABELS.length] ?? '917 kg/m³';
       sim.m3LabelCursor += 1;
       sim.nextEntityId += 1;
 
-      const fallSpd = spec.fallSpeedBase + progressRatio * 1.4 + Math.random() * 0.9;
+      const fallSpd = pace.speed + progressRatio * 0.8 + Math.random() * 0.5;
       sim.m3SkyFlash = 0.9;
       spawnParticleBurst(sim, spawnX, spawnY, spawnZ, 0x00e6ff, 8, 4.5);
 

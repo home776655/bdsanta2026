@@ -19,6 +19,8 @@ interface MillerItemVisual {
   group: THREE.Group;
   kind: 'fuel' | 'debris';
   glow: THREE.Sprite;
+  ring: THREE.Mesh;
+  shadow: THREE.Mesh;
 }
 
 interface TierCfg {
@@ -55,8 +57,11 @@ export class MillerScene implements GargantuaScene {
   private readonly particles: ParticlePool;
   private readonly lights: Array<{ l: THREE.Light; base: number }> = [];
   private readonly fog: THREE.FogExp2;
+  private readonly cue: THREE.Mesh;
+  private readonly cueMat: THREE.MeshBasicMaterial;
   private waveDist = 12;
   private thrust = 0;
+  private visRoll = 0;
   private lastTime = 0;
 
   constructor(private readonly ctx: SceneContext) {
@@ -107,6 +112,34 @@ export class MillerScene implements GargantuaScene {
     this.scene.add(this.stageDropMesh);
 
     this.scene.add(this.itemsGroup);
+
+    // Rear-view cue: the wave chases from the left side, outside the straight play view, so a red edge glow
+    // on the left of the screen (strength = wave closeness) tells the player how near it is.
+    const cc = document.createElement('canvas');
+    cc.width = 64;
+    cc.height = 4;
+    const cg = cc.getContext('2d');
+    if (cg) {
+      const gr = cg.createLinearGradient(0, 0, 64, 0);
+      gr.addColorStop(0, 'rgba(255,70,50,1)');
+      gr.addColorStop(0.35, 'rgba(255,70,50,0.35)');
+      gr.addColorStop(1, 'rgba(255,70,50,0)');
+      cg.fillStyle = gr;
+      cg.fillRect(0, 0, 64, 4);
+    }
+    this.cueMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(cc),
+      transparent: true,
+      opacity: 0,
+      depthTest: false,
+      depthWrite: false,
+      fog: false,
+    });
+    this.cue = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.cueMat);
+    this.cue.renderOrder = 999;
+    this.cue.frustumCulled = false;
+    this.camera.add(this.cue);
+    this.scene.add(this.camera);
     this.particles = createParticlePool(MAX_SHARED_PARTICLES);
     this.scene.add(this.particles.mesh);
   }
@@ -162,7 +195,26 @@ export class MillerScene implements GargantuaScene {
       group.add(rock, shard);
     }
     group.add(glow);
-    return { group, kind, glow };
+    // Outline ring (faces the straight camera) and a glow patch on the water under the item.
+    const col = kind === 'fuel' ? 0x38e8ff : 0xff3a2a;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(kind === 'fuel' ? 1.05 : 1.15, kind === 'fuel' ? 1.22 : 1.36, 28),
+      new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.95, fog: false, side: THREE.DoubleSide }),
+    );
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(1.5, 24),
+      new THREE.MeshBasicMaterial({
+        map: getGlowTexture(),
+        color: col,
+        transparent: true,
+        opacity: 0.7,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      }),
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    return { group, kind, glow, ring, shadow };
   }
 
   public update(dt: number, sim: SimState): void {
@@ -202,7 +254,8 @@ export class MillerScene implements GargantuaScene {
     // Ranger: placement, banking, hover bob, thrusters
     const bob = Math.sin(time * 2.1) * 0.05;
     this.ranger.root.position.set(sim.m2X, sim.m2Y + bob, 0);
-    this.ranger.root.rotation.set(sim.m2Pitch, -sim.m2Roll * 0.25, sim.m2Roll);
+    this.visRoll += (clamp(sim.m2Roll * 0.3, -0.2, 0.2) - this.visRoll) * Math.min(1, frameDt * 6);
+    this.ranger.root.rotation.set(clamp(sim.m2Pitch, -0.3, 0.3), -this.visRoll * 0.2, this.visRoll);
     this.ranger.stageOneGroup.visible = !sim.m2Staged;
     this.thrust += ((sim.m2Burning ? 1 : 0.25) - this.thrust) * Math.min(1, frameDt * 9);
     const thrustScale = sim.m2Burning ? (sim.m2Staged ? 1.65 : 1.2) : 0.35;
@@ -262,44 +315,63 @@ export class MillerScene implements GargantuaScene {
       let vis = this.itemMap.get(item.id);
       if (!vis) {
         vis = this.makeItem(item.kind);
-        this.itemsGroup.add(vis.group);
+        this.itemsGroup.add(vis.group, vis.ring, vis.shadow);
         this.itemMap.set(item.id, vis);
       }
       vis.group.position.set(item.x, item.y, item.z);
       vis.group.rotation.set(item.rx, item.ry, item.rz);
+      vis.ring.position.set(item.x, item.y, item.z);
+      vis.ring.scale.setScalar(1 + 0.08 * Math.sin(time * 6 + item.id));
+      vis.shadow.position.set(item.x, 0.12 - sink, item.z);
+      const hs = clamp(1.6 - item.y * 0.12, 0.5, 1.4);
+      vis.shadow.scale.setScalar(hs);
+      (vis.shadow.material as THREE.MeshBasicMaterial).opacity = 0.75 * surfaceVis;
       const pulse = 1 + 0.12 * Math.sin(time * 5 + item.id);
       vis.glow.scale.setScalar((vis.kind === 'fuel' ? 3.4 : 2.6) * pulse);
     }
     for (const [id, vis] of this.itemMap.entries()) {
       if (!seenIds.has(id)) {
-        this.itemsGroup.remove(vis.group);
+        this.itemsGroup.remove(vis.group, vis.ring, vis.shadow);
         disposeObject3D(vis.group);
         vis.glow.material.dispose();
+        vis.ring.geometry.dispose();
+        (vis.ring.material as THREE.Material).dispose();
+        vis.shadow.geometry.dispose();
+        (vis.shadow.material as THREE.Material).dispose();
         this.itemMap.delete(id);
       }
     }
 
-    // Chase camera: tension adds a rumble, a slight roll, a wider FOV and a pan toward the wave.
-    const rumble = sim.shake * 0.18 + tension * tension * 0.16;
-    const chaseX = lerp(sim.m2X * 0.45 + 3.6, sim.m2X * 0.35 + 2.2, cineT);
-    const chaseY = lerp(sim.m2Y + 2.1, sim.m2Y + 3.8, cineT);
-    const chaseZ = lerp(8.8, 11.4, cineT);
+    // Straight chase camera: directly behind the Ranger on the travel axis (-z), slightly above, looking
+    // forward with no yaw, so screen left/right = world -x/+x. Tension only adds rumble and a small FOV widening.
+    const rumble = sim.shake * 0.18 + tension * tension * 0.12;
+    const camX = sim.m2X * 0.95;
+    const chaseY = lerp(sim.m2Y * 0.7 + 2.6, sim.m2Y + 3.8, cineT);
+    const chaseZ = lerp(9.5, 11.4, cineT);
     this.camera.position.set(
-      chaseX + Math.sin(time * 41) * rumble + Math.sin(time * 7.3) * tension * 0.06,
-      chaseY + Math.cos(time * 37) * rumble + Math.sin(time * 1.7) * 0.05,
+      lerp(camX, sim.m2X * 0.35 + 2.2, cineT) + Math.sin(time * 41) * rumble,
+      chaseY + Math.cos(time * 37) * rumble + Math.sin(time * 1.7) * 0.04,
       chaseZ,
     );
     this.camera.lookAt(
-      sim.m2X * 0.4 - 1.4 - tension * 2.2,
-      lerp(sim.m2Y + 0.7, sim.m2Y + 2.2, cineT) + tension * 1.2,
-      -10.0,
+      this.camera.position.x,
+      lerp(sim.m2Y * 0.7 + 1.6, sim.m2Y + 2.2, cineT),
+      -30,
     );
-    this.camera.rotateZ(Math.sin(time * 0.9) * 0.012 + tension * Math.sin(time * 5.1) * 0.01 - sim.m2Roll * 0.05);
-    const fov = 54 + tension * 6;
+    const aspect = this.camera.aspect;
+    const fov = (aspect < 0.8 ? 62 : 54) + tension * 5;
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
+
+    // Rear cue strip on the left screen edge (1 unit at distance 1 plane scaled to the view).
+    const vh = 2 * Math.tan((this.camera.fov * Math.PI) / 360);
+    const vw = vh * aspect;
+    const cueW = vw * 0.3;
+    this.cue.scale.set(cueW, vh, 1);
+    this.cue.position.set(-vw / 2 + cueW / 2, 0, -1);
+    this.cueMat.opacity = surfaceVis * clamp(tension * 1.1, 0, 0.85) * (0.8 + 0.2 * Math.sin(time * (4 + 8 * tension)));
 
     syncParticlePool(this.particles, sim.particles, profile.particleScale);
   }
@@ -309,6 +381,9 @@ export class MillerScene implements GargantuaScene {
     this.scene.traverse((n) => {
       if (n instanceof THREE.Sprite) n.material.dispose();
     });
+    this.cueMat.map?.dispose();
+    this.cueMat.dispose();
+    this.cue.geometry.dispose();
     disposeObject3D(this.scene);
     this.itemMap.clear();
   }

@@ -9,6 +9,11 @@ import {
 } from '../gargantuaSim';
 import { spawnParticleBurst, enterWinningCinematic } from './common';
 
+/** Global pace of the climb: L1 lasts 60-80 s for a normal player (burning about half of the time), L2/L3 longer. */
+export const MILLER_PACE = 0.22;
+/** Share of fuel cells among spawned items: fewer cells (more debris) as the level rises. */
+const FUEL_SHARE = [0.52, 0.46, 0.4] as const;
+
 export function updateMiller(
   sim: SimState,
   input: SimInput,
@@ -21,6 +26,7 @@ export function updateMiller(
   sim.m2EarthYears += dt * 3.1;
   sim.m2Burning = input.actionA;
 
+  const pace = MILLER_PACE;
   const gravity = sim.m2GraceTimer > 0 ? 5.2 : spec.gravity;
 
   if (input.actionA) {
@@ -29,7 +35,7 @@ export function updateMiller(
     sim.m2Fuel = Math.max(0, sim.m2Fuel - burnRate * dt);
     const upPower = hasFuel ? (sim.m2Staged ? 30.5 : 22.8) : 14.5;
     sim.m2Vy += upPower * dt;
-    sim.m2Progress += (sim.m2Staged ? 9.6 : 5.4) * spec.progressMult * dt;
+    sim.m2Progress += (sim.m2Staged ? 9.6 : 5.4) * spec.progressMult * pace * dt;
     sim.m2WaveDistance = clamp(sim.m2WaveDistance + (sim.m2Staged ? 3.8 : 2.1) * dt, 0, 26);
 
     if (Math.random() < 0.78) {
@@ -47,7 +53,7 @@ export function updateMiller(
       });
     }
   } else {
-    sim.m2Progress += (sim.m2Staged ? 2.4 : 1.35) * spec.progressMult * dt;
+    sim.m2Progress += (sim.m2Staged ? 2.4 : 1.35) * spec.progressMult * pace * dt;
     if (sim.m2GraceTimer <= 0) {
       sim.m2WaveDistance = clamp(
         sim.m2WaveDistance - (2.6 - spec.wavePushBias * 0.4) * dt,
@@ -64,7 +70,7 @@ export function updateMiller(
       sim.m2Staged = true;
       sim.m2Fuel = Math.min(100, sim.m2Fuel + 26);
       sim.m2Vy += 5.4;
-      sim.m2Progress += 7;
+      sim.m2Progress += 7 * pace;
       sim.m2WaveDistance = clamp(sim.m2WaveDistance + 5.2, 0, 26);
       sim.m2StageDrop = {
         x: sim.m2X,
@@ -146,7 +152,8 @@ export function updateMiller(
   sim.m2SpawnTimer -= dt;
   if (sim.m2SpawnTimer <= 0) {
     sim.m2SpawnTimer = (0.68 + Math.random() * 0.42) / spec.itemSpeedMult;
-    const fuelBias = sim.m2Fuel < 45 ? 0.58 : 0.44;
+    const base = FUEL_SHARE[Math.min(2, Math.max(0, sim.level - 1))] ?? 0.44;
+    const fuelBias = sim.m2Fuel < 45 ? base + 0.14 : base;
     const kind: 'fuel' | 'debris' = Math.random() < fuelBias ? 'fuel' : 'debris';
     sim.nextEntityId += 1;
     sim.m2Items.push({
@@ -181,7 +188,7 @@ export function updateMiller(
       if (d < item.r + 1.18) {
         if (item.kind === 'fuel') {
           sim.m2Fuel = Math.min(100, sim.m2Fuel + 20);
-          sim.m2Progress += 3.5 * spec.progressMult;
+          sim.m2Progress += 3.5 * spec.progressMult * pace;
           spawnParticleBurst(sim, item.x, item.y, item.z, 0x00e6ff, 14, 5.2);
           events.push({ type: 'point', text: 'Δv +20%', color: '#00E6FF' });
         } else if (sim.m2Invuln <= 0) {
