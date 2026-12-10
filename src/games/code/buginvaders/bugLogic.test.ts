@@ -1,21 +1,35 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LEVELS, WORLD_W, applyDrag, bugHp, comboMultiplier, formationSlots, formationSpeed, livesForLevel,
+  LEVELS, WORLD_W, allSlots, applyDrag, bugHp, estimateLevelSeconds, comboMultiplier, formationSlots, formationSpeed, livesForLevel,
   mergeBestScore, parScore, shipBounds, shouldDropPowerUp, starsFromScore, stepFormation, worldHeightFor,
 } from './bugLogic';
 
 describe('levels', () => {
-  it('has 5 levels, bosses on 3 and 5', () => {
+  it('has 5 levels, bosses on 3, 4 and 5', () => {
     expect(LEVELS).toHaveLength(5);
-    expect(LEVELS.filter((l) => l.boss).map((l) => l.level)).toEqual([3, 5]);
+    expect(LEVELS.filter((l) => l.boss).map((l) => l.level)).toEqual([3, 4, 5]);
   });
   it('builds slots inside the world', () => {
-    for (const l of LEVELS) for (const s of formationSlots(l.level)) {
+    for (const l of LEVELS) for (const s of allSlots(l.level)) {
       expect(s.x).toBeGreaterThan(0);
       expect(s.x).toBeLessThan(WORLD_W);
     }
     expect(formationSlots(1)).toHaveLength(18);
-    expect(formationSlots(3)).toHaveLength(0);
+    expect(formationSlots(1, 99)).toHaveLength(0);
+  });
+  it('has a drawn boss kind on levels 3, 4 and 5', () => {
+    expect(LEVELS.filter((l) => l.boss).map((l) => [l.level, l.boss?.kind])).toEqual([[3, 'monolith'], [4, 'siren'], [5, 'omega']]);
+    for (const l of LEVELS) expect(l.waves.length).toBeGreaterThanOrEqual(2);
+  });
+  it('level duration for a good player ramps up and is never short', () => {
+    const t = LEVELS.map((l) => estimateLevelSeconds(l.level));
+    expect(t[0]).toBeGreaterThanOrEqual(60);
+    expect(t[0]).toBeLessThanOrEqual(75);
+    for (let i = 1; i < t.length; i += 1) {
+      expect(t[i]).toBeGreaterThanOrEqual(75);
+      expect(t[i]).toBeLessThanOrEqual(125);
+      expect(t[i]).toBeGreaterThanOrEqual(t[i - 1] - 1);
+    }
   });
   it('hp rules', () => {
     expect(bugHp('MemLeak', 1)).toBe(2);
@@ -27,13 +41,14 @@ describe('levels', () => {
   it('gives +1 life on boss levels', () => {
     expect(livesForLevel(1)).toBe(3);
     expect(livesForLevel(3)).toBe(4);
+    expect(livesForLevel(4)).toBe(4);
     expect(livesForLevel(5)).toBe(4);
   });
 });
 
 describe('score and stars', () => {
   it('par of level 1', () => {
-    expect(parScore(1)).toBe(6 * 15 + 12 * 10);
+    expect(parScore(1)).toBe(allSlots(1).reduce((n, sl) => n + (sl.kind === 'RaceCond' ? 15 : 10), 0));
   });
   it('combo steps', () => {
     expect([0, 3, 4, 8, 9, 30].map(comboMultiplier)).toEqual([1, 1, 2, 2, 3, 3]);

@@ -1,5 +1,5 @@
 /* Bug Invaders sprites: everything is drawn ONCE into offscreen canvases (no shadowBlur per frame). */
-import type { BugKind, PowerUpKind } from './bugLogic';
+import type { BossKind, BugKind, PowerUpKind } from './bugLogic';
 
 export const BUG_W = 36;
 export const BUG_H = 32;
@@ -7,7 +7,12 @@ export const SHIP_W = 44;
 export const SHIP_H = 56;
 export const BOSS_W = 156;
 export const BOSS_H = 70;
+/** Height of the boss canvases: the siren beacon sticks out above the hit box. */
+export const BOSS_CH = 90;
 export const CAPSULE = 26;
+
+const BUG_RIMS: Record<BugKind, string> = { NullPtr: '#B8F6FF', RaceCond: '#FFE9A0', MemLeak: '#E6C2FF', Heisenbug: '#B8FFE6' };
+const BOSS_RIMS: Record<BossKind, string> = { monolith: '#FFE9A0', omega: '#FF9A9A', siren: '#FFFFFF' };
 
 export const BUG_COLORS: Record<BugKind, string> = {
   NullPtr: '#00E6FF',
@@ -28,22 +33,42 @@ function mk(wWorld: number, hWorld: number, k: number): { c: HTMLCanvasElement; 
   return { c, g };
 }
 
-function glossy(g: Ctx, x: number, y: number, rx: number, ry: number, c0: string, c1: string, c2: string, rot = 0) {
-  const gr = g.createRadialGradient(x - rx * 0.35, y - ry * 0.45, 0.4, x, y, Math.max(rx, ry) * 1.15);
-  gr.addColorStop(0, c0);
-  gr.addColorStop(0.42, c1);
-  gr.addColorStop(1, c2);
-  g.fillStyle = gr;
-  g.beginPath();
-  g.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
-  g.fill();
-  g.strokeStyle = 'rgba(255,255,255,0.16)';
-  g.lineWidth = 0.5;
-  g.stroke();
-  g.fillStyle = 'rgba(255,255,255,0.6)';
-  g.beginPath();
-  g.ellipse(x - rx * 0.3, y - ry * 0.52, rx * 0.34, ry * 0.15, -0.45, 0, Math.PI * 2);
-  g.fill();
+/** World units of transparent margin that `lit` adds around a sprite (room for the soft shadow). */
+export const LIT_PAD = 4;
+
+/**
+ * "Realistic cartoon" finishing, baked once: soft contact shadow, volume (light from top left, dark bounce at the
+ * bottom) and a thin rim light on the lit edge. Returns a canvas that is `2 * LIT_PAD` world units bigger.
+ */
+function lit(src: HTMLCanvasElement, k: number, rim: string, strength = 1): HTMLCanvasElement {
+  const pad = Math.round(LIT_PAD * k);
+  const w = src.width + pad * 2, h = src.height + pad * 2;
+  const mkc = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  // body with volume
+  const body = mkc();
+  const bg = body.getContext('2d') as Ctx;
+  bg.drawImage(src, pad, pad);
+  bg.globalCompositeOperation = 'source-atop';
+  const vol = bg.createLinearGradient(0, pad, 0, h - pad);
+  vol.addColorStop(0, `rgba(255,255,255,${0.2 * strength})`); vol.addColorStop(0.45, 'rgba(255,255,255,0)'); vol.addColorStop(1, `rgba(2,6,20,${0.34 * strength})`);
+  bg.fillStyle = vol; bg.fillRect(0, 0, w, h);
+  // rim: tinted copy minus the copy shifted down-right leaves a crescent on the top-left edge
+  const rimC = mkc();
+  const rg = rimC.getContext('2d') as Ctx;
+  rg.drawImage(src, pad, pad);
+  rg.globalCompositeOperation = 'source-in';
+  rg.fillStyle = rim; rg.fillRect(0, 0, w, h);
+  rg.globalCompositeOperation = 'destination-out';
+  rg.drawImage(src, pad + 1.1 * k, pad + 1.3 * k);
+  // compose: shadow, body, rim
+  const out = mkc();
+  const g = out.getContext('2d') as Ctx;
+  g.shadowColor = 'rgba(0,0,8,0.6)'; g.shadowBlur = 2.6 * k; g.shadowOffsetX = 0.8 * k; g.shadowOffsetY = 2 * k;
+  g.drawImage(body, 0, 0);
+  g.shadowColor = 'transparent'; g.shadowBlur = 0;
+  g.globalAlpha = 0.9;
+  g.drawImage(rimC, 0, 0);
+  return out;
 }
 
 const MONO = '"JetBrains Mono", ui-monospace, monospace';
@@ -223,54 +248,67 @@ function flashed(src: HTMLCanvasElement): HTMLCanvasElement {
 }
 
 function drawShip(g: Ctx) {
-  // wing blades
+  // wing blades: brushed metal
   for (const side of [-1, 1]) {
     g.save();
     g.scale(side, 1);
-    const gr = g.createLinearGradient(2, -4, 20, 18);
-    gr.addColorStop(0, '#2C4268');
-    gr.addColorStop(0.5, '#16233D');
-    gr.addColorStop(1, '#070D1A');
+    const gr = g.createLinearGradient(2, -6, 22, 20);
+    gr.addColorStop(0, '#5F7FB4');
+    gr.addColorStop(0.35, '#2A3F66');
+    gr.addColorStop(1, '#0A1226');
     g.fillStyle = gr;
     g.beginPath();
-    g.moveTo(3, -6); g.lineTo(20, 14); g.lineTo(19, 21); g.lineTo(9, 17); g.lineTo(3, 20); g.closePath();
+    g.moveTo(3, -7); g.lineTo(21, 13); g.lineTo(20, 21); g.lineTo(9, 17); g.lineTo(3, 21); g.closePath();
     g.fill();
-    g.strokeStyle = '#D4AF37'; g.lineWidth = 0.9;
-    g.beginPath(); g.moveTo(3.5, -5); g.lineTo(19.8, 14); g.stroke();
-    g.strokeStyle = 'rgba(160,200,255,0.35)'; g.lineWidth = 0.5;
-    g.beginPath(); g.moveTo(5, 4); g.lineTo(16, 16); g.stroke();
-    g.fillStyle = '#00E6FF';
-    g.fillRect(17, 15.5, 2, 1.4);
+    g.strokeStyle = '#F6E29C'; g.lineWidth = 0.9;
+    g.beginPath(); g.moveTo(3.5, -6); g.lineTo(20.5, 13); g.stroke();
+    g.strokeStyle = 'rgba(190,220,255,0.4)'; g.lineWidth = 0.45;
+    g.beginPath(); g.moveTo(5, 3); g.lineTo(17, 16); g.moveTo(5, 8); g.lineTo(13, 17); g.stroke();
+    // wing tip lamp with halo
+    const lg = g.createRadialGradient(18.5, 16, 0, 18.5, 16, 4);
+    lg.addColorStop(0, 'rgba(255,255,255,0.95)'); lg.addColorStop(0.3, 'rgba(0,230,255,0.8)'); lg.addColorStop(1, 'rgba(0,230,255,0)');
+    g.fillStyle = lg; g.beginPath(); g.arc(18.5, 16, 4, 0, Math.PI * 2); g.fill();
     g.restore();
   }
-  // fuselage
-  const fg = g.createLinearGradient(-6, 0, 6, 0);
-  fg.addColorStop(0, '#0A1224');
-  fg.addColorStop(0.35, '#3B5A8C');
-  fg.addColorStop(0.55, '#1A2B4A');
-  fg.addColorStop(1, '#070D1A');
+  // debugger cannon barrel at the nose
+  const bgr = g.createLinearGradient(-2.4, 0, 2.4, 0);
+  bgr.addColorStop(0, '#1A2540'); bgr.addColorStop(0.4, '#9FB6DD'); bgr.addColorStop(1, '#141C30');
+  g.fillStyle = bgr; g.beginPath(); g.roundRect(-2.3, -27, 4.6, 12, 1.4); g.fill();
+  g.fillStyle = '#F6E29C'; g.fillRect(-2.5, -22.5, 5, 1.1);
+  g.fillStyle = '#04070E'; g.beginPath(); g.ellipse(0, -27, 1.6, 0.8, 0, 0, Math.PI * 2); g.fill();
+  // fuselage: metal with a specular band
+  const fg = g.createLinearGradient(-7, 0, 7, 0);
+  fg.addColorStop(0, '#0B1428'); fg.addColorStop(0.22, '#6C8CC4'); fg.addColorStop(0.45, '#2C4673'); fg.addColorStop(1, '#070D1C');
   g.fillStyle = fg;
   g.beginPath();
-  g.moveTo(0, -26); g.quadraticCurveTo(6.5, -10, 6.5, 8); g.lineTo(4.5, 21); g.lineTo(-4.5, 21); g.lineTo(-6.5, 8); g.quadraticCurveTo(-6.5, -10, 0, -26);
+  g.moveTo(0, -24); g.quadraticCurveTo(7.5, -10, 7.5, 8); g.lineTo(5, 21); g.lineTo(-5, 21); g.lineTo(-7.5, 8); g.quadraticCurveTo(-7.5, -10, 0, -24);
   g.fill();
-  g.strokeStyle = 'rgba(212,175,55,0.9)'; g.lineWidth = 0.7; g.stroke();
+  g.strokeStyle = 'rgba(246,226,156,0.9)'; g.lineWidth = 0.7; g.stroke();
+  // panel lines and rivets
+  g.strokeStyle = 'rgba(4,8,18,0.7)'; g.lineWidth = 0.45;
+  g.beginPath(); g.moveTo(-6.4, 10); g.lineTo(6.4, 10); g.moveTo(-6.8, 1); g.lineTo(6.8, 1); g.stroke();
+  g.fillStyle = 'rgba(210,225,255,0.7)';
+  for (const [x, y] of [[-5, 12], [5, 12], [-5, 17], [5, 17]]) { g.beginPath(); g.arc(x, y, 0.5, 0, Math.PI * 2); g.fill(); }
   // gold chevron
-  g.strokeStyle = '#F6E29C'; g.lineWidth = 1.1;
-  g.beginPath(); g.moveTo(-4, 9); g.lineTo(0, 5); g.lineTo(4, 9); g.stroke();
-  // canopy
-  const cg = g.createLinearGradient(-3, -16, 3, -2);
-  cg.addColorStop(0, '#E6FCFF'); cg.addColorStop(0.35, '#2BD0F0'); cg.addColorStop(1, '#06304A');
+  g.strokeStyle = '#F6E29C'; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(-4.2, 9); g.lineTo(0, 5); g.lineTo(4.2, 9); g.stroke();
+  // glass canopy: deep glass, bounce light and reflection
+  const cg = g.createLinearGradient(-3.6, -16, 3.6, 0);
+  cg.addColorStop(0, '#E6FCFF'); cg.addColorStop(0.3, '#35D6F5'); cg.addColorStop(0.75, '#0A5A82'); cg.addColorStop(1, '#04243B');
   g.fillStyle = cg;
-  g.beginPath(); g.ellipse(0, -8, 3.4, 8, 0, 0, Math.PI * 2); g.fill();
-  g.fillStyle = 'rgba(255,255,255,0.7)';
-  g.beginPath(); g.ellipse(-1.1, -11, 0.9, 3.4, 0.1, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(0, -8, 3.8, 8.2, 0, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = 'rgba(230,252,255,0.8)'; g.lineWidth = 0.5; g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.78)';
+  g.beginPath(); g.ellipse(-1.3, -11.4, 0.95, 3.5, 0.1, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(120,255,230,0.35)';
+  g.beginPath(); g.ellipse(1.3, -3.6, 1, 1.8, 0.1, 0, Math.PI * 2); g.fill();
   // nozzles
-  g.fillStyle = '#05080F';
-  g.fillRect(-4.3, 19.5, 3.2, 3);
-  g.fillRect(1.1, 19.5, 3.2, 3);
-  g.fillStyle = '#7A8CB0';
-  g.fillRect(-4.3, 19.5, 3.2, 0.7);
-  g.fillRect(1.1, 19.5, 3.2, 0.7);
+  g.fillStyle = '#04060C';
+  g.fillRect(-4.6, 19.5, 3.4, 3.2);
+  g.fillRect(1.2, 19.5, 3.4, 3.2);
+  g.fillStyle = '#8EA2C8';
+  g.fillRect(-4.6, 19.5, 3.4, 0.8);
+  g.fillRect(1.2, 19.5, 3.4, 0.8);
 }
 
 function crack(g: Ctx, pts: number[][], col: string) {
@@ -280,8 +318,58 @@ function crack(g: Ctx, pts: number[][], col: string) {
   g.strokeStyle = col; g.lineWidth = 0.9; g.stroke();
 }
 
-function drawBoss(g: Ctx, omega: boolean) {
-  if (omega) {
+/** Production Incident: a smoking rack server with a rotating siren beacon (frame 0 red, frame 1 blue). */
+function drawSiren(g: Ctx, f: number) {
+  const on = f === 0 ? '#FF3B4E' : '#3BA4FF';
+  const onLite = f === 0 ? '#FFC2C8' : '#C4E4FF';
+  const rgb = f === 0 ? '255,59,78' : '59,164,255';
+  // legs and side cables
+  g.lineCap = 'round';
+  for (const [x0, cx, x1] of [[-52, -76, -66], [52, 76, 66]] as const) {
+    g.strokeStyle = '#05080F'; g.lineWidth = 3; g.beginPath(); g.moveTo(x0, 14); g.quadraticCurveTo(cx, 34, x1, 28); g.stroke();
+    g.strokeStyle = '#D4AF37'; g.lineWidth = 1.2; g.stroke();
+  }
+  // chassis
+  const bg = g.createLinearGradient(0, -22, 0, 26);
+  bg.addColorStop(0, '#59647C'); bg.addColorStop(0.18, '#38425A'); bg.addColorStop(1, '#151A28');
+  g.fillStyle = bg; g.beginPath(); g.roundRect(-66, -20, 132, 46, 4); g.fill();
+  g.strokeStyle = '#D4AF37'; g.lineWidth = 1.2; g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.22)'; g.fillRect(-65, -19, 130, 1.4);
+  // rack units with LEDs and vents
+  for (let i = 0; i < 3; i += 1) {
+    const y = -14 + i * 13;
+    g.fillStyle = '#0A0F1B'; g.beginPath(); g.roundRect(-60, y, 120, 10, 1.5); g.fill();
+    g.strokeStyle = 'rgba(160,180,220,0.35)'; g.lineWidth = 0.5; g.stroke();
+    for (let v = 0; v < 14; v += 1) { g.fillStyle = 'rgba(120,140,180,0.28)'; g.fillRect(-26 + v * 3.2, y + 2, 1.4, 6); }
+    for (let l = 0; l < 4; l += 1) {
+      const red = (l + i + f) % 2 === 0;
+      g.fillStyle = red ? '#FF3B4E' : '#2A3550'; g.beginPath(); g.arc(-54 + l * 4.4, y + 5, 1.3, 0, Math.PI * 2); g.fill();
+    }
+  }
+  txt(g, 'HTTP 500', 44, -9, 7, '#FF6B7B');
+  txt(g, 'PROD DOWN', 38, 4.5, 6.2, '#FFE0A0');
+  txt(g, '503 502 504', 36, 17.5, 5.4, 'rgba(255,150,160,0.85)');
+  crack(g, [[-30, -20], [-26, -10], [-33, -1], [-28, 10]], '#FF8A8A');
+  // beacon base and dome
+  g.fillStyle = '#1B2236'; g.beginPath(); g.roundRect(-14, -26, 28, 7, 2); g.fill();
+  g.strokeStyle = '#D4AF37'; g.lineWidth = 0.8; g.stroke();
+  const dg = g.createRadialGradient(-4, -32, 1, 0, -26, 17);
+  dg.addColorStop(0, '#FFFFFF'); dg.addColorStop(0.25, onLite); dg.addColorStop(0.6, on); dg.addColorStop(1, '#50080F');
+  g.fillStyle = dg; g.beginPath(); g.moveTo(-13, -26); g.bezierCurveTo(-13, -44, 13, -44, 13, -26); g.closePath(); g.fill();
+  g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 0.7; g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.ellipse(-5, -36, 3, 1.4, -0.5, 0, Math.PI * 2); g.fill();
+  // light halo of the siren
+  const hg = g.createRadialGradient(0, -32, 4, 0, -32, 30);
+  hg.addColorStop(0, `rgba(${rgb},0.5)`); hg.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = hg; g.fillRect(-34, -34, 68, 34);
+  // alert sign
+  g.fillStyle = '#FFD23A'; g.beginPath(); g.moveTo(0, -37); g.lineTo(5, -29); g.lineTo(-5, -29); g.closePath(); g.fill();
+  txt(g, '!', 0, -31.4, 6, '#3A0A10');
+}
+
+function drawBoss(g: Ctx, kind: BossKind, f = 0) {
+  if (kind === 'siren') { drawSiren(g, f); return; }
+  if (kind === 'omega') {
     // spiky glitch silhouette
     g.fillStyle = '#1A0509';
     g.beginPath(); g.moveTo(-74, -10);
@@ -372,18 +460,45 @@ function token(w: number, h: number, k: number, glyph: string, size: number, sha
 }
 
 function capsule(kind: PowerUpKind, k: number): HTMLCanvasElement {
-  const { c, g } = mk(CAPSULE, CAPSULE, k);
+  const { c, g } = mk(CAPSULE + 8, CAPSULE + 8, k);
   const col = { DOUBLE: '#00E6FF', TRIPLE: '#FBBF24', BEAM: '#F472B6', SHIELD: '#10B981' }[kind];
-  const halo = g.createRadialGradient(0, 0, 3, 0, 0, 13);
-  halo.addColorStop(0, 'rgba(255,255,255,0.35)'); halo.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = halo; g.beginPath(); g.arc(0, 0, 13, 0, Math.PI * 2); g.fill();
-  glossy(g, 0, 0, 9, 9, '#FFFFFF', col, '#0A1224');
-  g.strokeStyle = '#F6E29C'; g.lineWidth = 1; g.beginPath(); g.arc(0, 0, 9.5, 0, Math.PI * 2); g.stroke();
-  g.strokeStyle = '#06101E'; g.fillStyle = '#06101E'; g.lineWidth = 1.5; g.lineCap = 'round';
-  if (kind === 'DOUBLE') { g.beginPath(); g.moveTo(-2.6, 4); g.lineTo(-2.6, -4); g.moveTo(2.6, 4); g.lineTo(2.6, -4); g.stroke(); }
-  else if (kind === 'TRIPLE') { g.beginPath(); g.moveTo(0, 4); g.lineTo(0, -4.5); g.moveTo(-1, 4); g.lineTo(-4.5, -3); g.moveTo(1, 4); g.lineTo(4.5, -3); g.stroke(); }
-  else if (kind === 'BEAM') { g.lineWidth = 2.6; g.beginPath(); g.moveTo(0, 5); g.lineTo(0, -4); g.stroke(); g.beginPath(); g.moveTo(-3, -2); g.lineTo(0, -5.5); g.lineTo(3, -2); g.closePath(); g.fill(); }
-  else { g.beginPath(); g.moveTo(0, -5); g.lineTo(4.5, -3); g.lineTo(3.5, 2.5); g.lineTo(0, 5.5); g.lineTo(-3.5, 2.5); g.lineTo(-4.5, -3); g.closePath(); g.stroke(); }
+  const dark = { DOUBLE: '#04546A', TRIPLE: '#7A4A02', BEAM: '#7A1648', SHIELD: '#04503A' }[kind];
+  // coloured glow on the ground of the capsule
+  const halo = g.createRadialGradient(0, 0, 3, 0, 0, 16);
+  halo.addColorStop(0, 'rgba(255,255,255,0.3)'); halo.addColorStop(0.5, col + '55'); halo.addColorStop(1, col + '00');
+  g.fillStyle = halo; g.beginPath(); g.arc(0, 0, 16, 0, Math.PI * 2); g.fill();
+  // soft shadow
+  g.fillStyle = 'rgba(0,0,10,0.4)'; g.beginPath(); g.ellipse(1.2, 3.2, 11.5, 7.5, -0.5, 0, Math.PI * 2); g.fill();
+  g.save();
+  g.rotate(-0.5);
+  const L = 12, R = 8;
+  // pill body: glass, deeper at the bottom
+  const body = g.createLinearGradient(0, -R, 0, R);
+  body.addColorStop(0, '#FFFFFF'); body.addColorStop(0.2, col); body.addColorStop(0.75, dark); body.addColorStop(1, '#03070F');
+  g.fillStyle = body; g.beginPath(); g.roundRect(-L, -R, L * 2, R * 2, R); g.fill();
+  // metal end caps
+  g.save(); g.beginPath(); g.roundRect(-L, -R, L * 2, R * 2, R); g.clip();
+  for (const sd of [-1, 1]) {
+    const mg = g.createLinearGradient(0, -R, 0, R);
+    mg.addColorStop(0, '#F4F7FF'); mg.addColorStop(0.45, '#8A98B8'); mg.addColorStop(1, '#2A3350');
+    g.fillStyle = mg; g.fillRect(sd < 0 ? -L : L - 4.5, -R, 4.5, R * 2);
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(sd < 0 ? -L + 4.5 : L - 4.6, -R, 0.7, R * 2);
+  }
+  g.restore();
+  g.strokeStyle = '#F6E29C'; g.lineWidth = 0.9; g.beginPath(); g.roundRect(-L, -R, L * 2, R * 2, R); g.stroke();
+  // specular strip and bounce light
+  g.fillStyle = 'rgba(255,255,255,0.75)'; g.beginPath(); g.roundRect(-L + 5.5, -R + 1.4, L * 2 - 11, 2.4, 1.2); g.fill();
+  g.fillStyle = 'rgba(255,255,255,0.22)'; g.beginPath(); g.roundRect(-L + 6, R - 3.2, L * 2 - 12, 1.6, 0.8); g.fill();
+  g.restore();
+  // icon label (kept upright for readability)
+  g.fillStyle = 'rgba(4,10,22,0.62)'; g.beginPath(); g.arc(0, 0.4, 6, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = '#FFFFFF'; g.fillStyle = '#FFFFFF'; g.lineWidth = 1.5; g.lineCap = 'round'; g.lineJoin = 'round';
+  g.save(); g.translate(0, 0.4);
+  if (kind === 'DOUBLE') { g.beginPath(); g.moveTo(-2.2, 3.4); g.lineTo(-2.2, -3.4); g.moveTo(2.2, 3.4); g.lineTo(2.2, -3.4); g.stroke(); }
+  else if (kind === 'TRIPLE') { g.lineWidth = 1.3; g.beginPath(); g.moveTo(0, 3.4); g.lineTo(0, -3.6); g.moveTo(-0.8, 3.4); g.lineTo(-3.6, -2.4); g.moveTo(0.8, 3.4); g.lineTo(3.6, -2.4); g.stroke(); }
+  else if (kind === 'BEAM') { g.lineWidth = 2.2; g.beginPath(); g.moveTo(0, 3.6); g.lineTo(0, -2.2); g.stroke(); g.beginPath(); g.moveTo(-2.8, -1.4); g.lineTo(0, -4.4); g.lineTo(2.8, -1.4); g.closePath(); g.fill(); }
+  else { g.lineWidth = 1.2; g.beginPath(); g.moveTo(0, -3.8); g.lineTo(3.6, -2.4); g.lineTo(2.8, 2); g.lineTo(0, 4.2); g.lineTo(-2.8, 2); g.lineTo(-3.6, -2.4); g.closePath(); g.stroke(); }
+  g.restore();
   return c;
 }
 
@@ -440,15 +555,50 @@ function backgrounds(pw: number, ph: number, k: number) {
     near.g.fillStyle = `rgba(235,245,255,${0.5 + rnd() * 0.4})`;
     near.g.fillRect(rnd() * pw, rnd() * ph, s, s * (2 + rnd() * 3));
   }
-  return { far: far.c, rain: rain.c, near: near.c };
+  // parallax IDE code lines: gutter numbers + syntax coloured tokens, very faint, slow
+  const code = mkTile();
+  const cg = code.g;
+  const lh = 13 * k;
+  cg.font = `${Math.round(7 * k)}px "JetBrains Mono", monospace`;
+  cg.textAlign = 'left';
+  const toks = [['const', '#C792EA'], ['await', '#C792EA'], ['return', '#C792EA'], ['bug', '#FF6B7B'], ['null', '#FF6B7B'], ['0x0', '#F6C94A'], ['fix()', '#82AAFF'], ['render', '#82AAFF'], ['=>', '#89DDFF'], ['{ }', '#89DDFF'], ['try', '#C792EA'], ['catch', '#C792EA']] as const;
+  for (let i = 0, y = lh; y < ph; i += 1, y += lh) {
+    cg.fillStyle = 'rgba(120,150,200,0.1)';
+    cg.fillText(String(100 + i), 4 * k, y);
+    let x = 28 * k + Math.floor(rnd() * 3) * 6 * k;
+    const n = 1 + Math.floor(rnd() * 4);
+    for (let t = 0; t < n && x < pw * 0.9; t += 1) {
+      const [w, col] = toks[Math.floor(rnd() * toks.length)];
+      cg.fillStyle = col + '22';
+      cg.fillText(w, x, y);
+      x += (w.length + 1.4) * 4.4 * k;
+    }
+  }
+  // bokeh discs: out of focus lights that give depth
+  const bokeh = mkTile();
+  for (let i = 0; i < 16; i += 1) {
+    const r = (9 + rnd() * 22) * k, x = rnd() * pw, y = rnd() * ph;
+    const col = ['0,230,255', '168,85,247', '212,175,55', '59,130,246'][i % 4];
+    for (const dy of [0, y < r ? ph : y > ph - r ? -ph : 0]) {
+      const gr = bokeh.g.createRadialGradient(x, y + dy, r * 0.55, x, y + dy, r);
+      gr.addColorStop(0, `rgba(${col},0.025)`); gr.addColorStop(0.85, `rgba(${col},0.07)`); gr.addColorStop(1, `rgba(${col},0)`);
+      bokeh.g.fillStyle = gr; bokeh.g.beginPath(); bokeh.g.arc(x, y + dy, r, 0, Math.PI * 2); bokeh.g.fill();
+    }
+  }
+  // vignette on top of everything
+  const vig = mkTile();
+  const vg = vig.g.createRadialGradient(pw / 2, ph * 0.5, Math.min(pw, ph) * 0.35, pw / 2, ph * 0.5, Math.max(pw, ph) * 0.78);
+  vg.addColorStop(0, 'rgba(2,5,14,0)'); vg.addColorStop(1, 'rgba(2,5,14,0.62)');
+  vig.g.fillStyle = vg; vig.g.fillRect(0, 0, pw, ph);
+  return { far: far.c, rain: rain.c, near: near.c, code: code.c, bokeh: bokeh.c, vig: vig.c };
 }
 
 export interface SpriteSet {
   k: number;
   bug: Record<BugKind, HTMLCanvasElement[]>;
   bugHit: Record<BugKind, HTMLCanvasElement[]>;
-  boss: HTMLCanvasElement[];
-  bossHit: HTMLCanvasElement[];
+  boss: Record<BossKind, HTMLCanvasElement[]>;
+  bossHit: Record<BossKind, HTMLCanvasElement[]>;
   ship: HTMLCanvasElement;
   flame: HTMLCanvasElement;
   streak: Record<'SINGLE' | 'DOUBLE' | 'TRIPLE' | 'BEAM', HTMLCanvasElement>;
@@ -460,6 +610,11 @@ export interface SpriteSet {
   bgFar: HTMLCanvasElement;
   bgRain: HTMLCanvasElement;
   bgNear: HTMLCanvasElement;
+  bgCode: HTMLCanvasElement;
+  bgBokeh: HTMLCanvasElement;
+  vignette: HTMLCanvasElement;
+  /** Soft blue-white bloom behind the ship engines. */
+  shipGlow: HTMLCanvasElement;
 }
 
 export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
@@ -467,14 +622,29 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
   const bug = {} as Record<BugKind, HTMLCanvasElement[]>;
   const bugHit = {} as Record<BugKind, HTMLCanvasElement[]>;
   for (const kind of kinds) {
-    bug[kind] = Array.from({ length: BUG_FRAMES }, (_, f) => { const { c, g } = mk(BUG_W, BUG_H, k); drawBug(g, kind, f); return c; });
-    bugHit[kind] = bug[kind].map((src, f) => {
+    const raw = Array.from({ length: BUG_FRAMES }, (_, f) => { const { c, g } = mk(BUG_W, BUG_H, k); drawBug(g, kind, f); return c; });
+    const rim = BUG_RIMS[kind];
+    const str = kind === 'Heisenbug' ? 0.4 : 1;
+    bug[kind] = raw.map((c) => lit(c, k, rim, str));
+    bugHit[kind] = raw.map((src, f) => {
       const { c, g } = mk(BUG_W, BUG_H, k);
-      return drawBugHit(g, kind, f) ? c : flashed(src);
+      return lit(drawBugHit(g, kind, f) ? c : flashed(src), k, rim, str);
     });
   }
-  const boss = [false, true].map((om) => { const { c, g } = mk(BOSS_W, BOSS_H, k); drawBoss(g, om); return c; });
-  const ship = (() => { const { c, g } = mk(SHIP_W, SHIP_H, k); drawShip(g); return c; })();
+  const boss = {} as Record<BossKind, HTMLCanvasElement[]>;
+  const bossHit = {} as Record<BossKind, HTMLCanvasElement[]>;
+  for (const bk of ['monolith', 'omega', 'siren'] as BossKind[]) {
+    boss[bk] = Array.from({ length: bk === 'siren' ? 2 : 1 }, (_, f) => { const { c, g } = mk(BOSS_W, BOSS_CH, k); drawBoss(g, bk, f); return lit(c, k, BOSS_RIMS[bk], 0.8); });
+    bossHit[bk] = boss[bk].map(flashed);
+  }
+  const ship = (() => { const { c, g } = mk(SHIP_W, SHIP_H, k); drawShip(g); return lit(c, k, '#BFF6FF', 0.5); })();
+  const shipGlow = (() => {
+    const { c, g } = mk(44, 44, k);
+    const gr = g.createRadialGradient(0, 6, 0, 0, 6, 22);
+    gr.addColorStop(0, 'rgba(120,230,255,0.5)'); gr.addColorStop(0.5, 'rgba(0,150,255,0.18)'); gr.addColorStop(1, 'rgba(0,120,255,0)');
+    g.fillStyle = gr; g.fillRect(-22, -22, 44, 44);
+    return c;
+  })();
   const flame = (() => {
     const { c, g } = mk(8, 24, k);
     const gr = g.createLinearGradient(0, -12, 0, 12);
@@ -504,7 +674,7 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
   };
   const bgs = backgrounds(pw, ph, k);
   return {
-    k, bug, bugHit, boss, bossHit: boss.map(flashed), ship, flame, glow, frag,
+    k, bug, bugHit, boss, bossHit, ship, shipGlow, flame, glow, frag,
     streak: {
       SINGLE: streak(4, 22, k, '246,200,70'),
       DOUBLE: streak(4, 22, k, '0,230,255'),
@@ -516,24 +686,23 @@ export function buildSprites(k: number, pw: number, ph: number): SpriteSet {
       Heisenbug: token(16, 16, k, '??', 8, false), boss: token(20, 20, k, '!!', 9, true),
     },
     capsule: { DOUBLE: capsule('DOUBLE', k), TRIPLE: capsule('TRIPLE', k), BEAM: capsule('BEAM', k), SHIELD: capsule('SHIELD', k) },
-    bgFar: bgs.far, bgRain: bgs.rain, bgNear: bgs.near,
+    bgFar: bgs.far, bgRain: bgs.rain, bgNear: bgs.near, bgCode: bgs.code, bgBokeh: bgs.bokeh, vignette: bgs.vig,
   };
 }
 
 /** Small data URLs of the bugs for the level intro card. */
-export function bugIconUrls(): Record<BugKind | 'boss' | 'omega', string> {
-  const out = {} as Record<BugKind | 'boss' | 'omega', string>;
+export function bugIconUrls(): Record<BugKind | BossKind, string> {
+  const out = {} as Record<BugKind | BossKind, string>;
   for (const kind of ['NullPtr', 'RaceCond', 'MemLeak', 'Heisenbug'] as BugKind[]) {
     const { c, g } = mk(BUG_W, BUG_H, 2);
     drawBug(g, kind, 0);
     out[kind] = c.toDataURL();
   }
-  const { c, g } = mk(BOSS_W, BOSS_H, 1);
-  drawBoss(g, false);
-  out.boss = c.toDataURL();
-  const o = mk(BOSS_W, BOSS_H, 1);
-  drawBoss(o.g, true);
-  out.omega = o.c.toDataURL();
+  for (const bk of ['monolith', 'omega', 'siren'] as BossKind[]) {
+    const m = mk(BOSS_W, BOSS_CH, 1);
+    drawBoss(m.g, bk, 0);
+    out[bk] = m.c.toDataURL();
+  }
   return out;
 }
 

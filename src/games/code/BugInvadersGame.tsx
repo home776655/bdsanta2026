@@ -13,8 +13,8 @@ import {
   livesForLevel, mergeBestScore, parScore, pickPowerUp, shipBounds, shouldDropPowerUp, starsFromScore,
   stepFormation, worldHeightFor,
 } from './buginvaders/bugLogic';
-import type { BestRecord, BugKind, PowerUpKind } from './buginvaders/bugLogic';
-import { BOSS_H, BOSS_W, BUG_COLORS, BUG_H, BUG_W, CAPSULE, SHIP_H, SHIP_W, bugIconUrls, buildSprites } from './buginvaders/sprites';
+import type { BestRecord, BossKind, BugKind, PowerUpKind } from './buginvaders/bugLogic';
+import { BOSS_H, BOSS_W, BUG_COLORS, bugIconUrls, buildSprites } from './buginvaders/sprites';
 import type { SpriteSet } from './buginvaders/sprites';
 
 type Phase = 'intro' | 'playing' | 'cleared' | 'lost' | 'won';
@@ -27,9 +27,10 @@ interface Enemy {
 interface Bolt { x: number; y: number; vx: number; vy: number; w: Weapon; pierce: boolean; hit: Set<number> | null }
 interface EBolt { x: number; y: number; vx: number; vy: number; kind: BugKind | 'boss' }
 interface Cap { x: number; y: number; kind: PowerUpKind; t: number }
-interface Part { gi: number; x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; rot: number; vr: number; color: string; debris: boolean }
+interface Slice { x: number; y: number; w: number; h: number; dx: number; life: number; max: number; color: string }
+interface Part { px: boolean; gi: number; x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; rot: number; vr: number; color: string; debris: boolean }
 interface Ring { x: number; y: number; life: number; max: number; r: number }
-interface Boss { active: boolean; x: number; y: number; ty: number; hp: number; maxHp: number; dir: 1 | -1; fireT: number; minionT: number; capT: number; hit: number; omega: boolean }
+interface Boss { active: boolean; x: number; y: number; ty: number; hp: number; maxHp: number; dir: 1 | -1; fireT: number; minionT: number; capT: number; hit: number; kind: BossKind; alt: number }
 
 const BEST_KEY = 'bug-invaders-best-v2';
 const GUARD_MS = 700;
@@ -40,7 +41,7 @@ const POWER_LABEL: Record<PowerUpKind, string> = { DOUBLE: 'DOPPIO', TRIPLE: 'TR
 const mono: CSSProperties = { fontFamily: 'JetBrains Mono, monospace' };
 
 function newBoss(): Boss {
-  return { active: false, x: WORLD_W / 2, y: -40, ty: 78, hp: 0, maxHp: 1, dir: 1, fireT: 1.2, minionT: 6, capT: 9, hit: 0, omega: false };
+  return { active: false, x: WORLD_W / 2, y: -40, ty: 78, hp: 0, maxHp: 1, dir: 1, fireT: 1.2, minionT: 6, capT: 9, hit: 0, kind: 'monolith', alt: 0 };
 }
 
 export function BugInvadersGame() {
@@ -71,13 +72,13 @@ export function BugInvadersGame() {
   const [level, setLevel] = useState(1);
   const [endInfo, setEndInfo] = useState<{ stars: number; score: number; par: number; best: BestRecord; newBest: boolean; lives: number; total: number } | null>(null);
   const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
-  const [hud, setHud] = useState({ score: 0, lives: 3, weapon: 'SINGLE' as Weapon, wLeft: 0, shield: 0, bossHp: 0, bossMax: 1, mult: 1 });
+  const [hud, setHud] = useState({ wave: 1, waves: 1, score: 0, lives: 3, weapon: 'SINGLE' as Weapon, wLeft: 0, shield: 0, bossHp: 0, bossMax: 1, mult: 1 });
   const icons = useMemo(() => bugIconUrls(), []);
 
   const sim = useRef({
     level: 1, score: 0, lives: 3, px: WORLD_W / 2, py: 440, pvx: 0, invuln: 0, shield: 0, weapon: 'SINGLE' as Weapon, wLeft: 0,
     fireCd: 0, time: 0, fx: 0, fy: 0, dir: 1 as 1 | -1, total: 1, enemyT: 1, diveT: 5, streak: 0, comboT: 0, sinceDrop: 0,
-    endTimer: 0, killed: false,
+    endTimer: 0, killed: false, wave: 0, waveDelay: 0, bossPending: false, slices: [] as Slice[],
     enemies: [] as Enemy[], bolts: [] as Bolt[], ebolts: [] as EBolt[], caps: [] as Cap[], parts: [] as Part[], rings: [] as Ring[],
     boss: newBoss(), flashes: [] as Ring[],
   });
@@ -90,28 +91,37 @@ export function BugInvadersGame() {
     window.setTimeout(() => setToast((t) => (t && t.id === id ? null : t)), 1400);
   }, []);
 
+  /** Puts the enemies of a wave on the field. Waves after the first fly in from the top. */
+  const spawnWave = useCallback((lv: number, wi: number) => {
+    const s = sim.current;
+    const slots = formationSlots(lv, wi);
+    s.total = Math.max(1, slots.length);
+    s.fx = 0; s.fy = 0; s.dir = wi % 2 ? -1 : 1; s.enemyT = 1.4;
+    const made = slots.map((sl, i) => ({
+      id: idRef.current++, kind: sl.kind, slotX: sl.x, slotY: sl.y, x: sl.x, y: sl.y, hp: sl.hp, maxHp: sl.hp,
+      phase: (sl.row * 0.9 + sl.col * 0.7 + i * 0.05) % (Math.PI * 2), mode: (wi > 0 ? 'ret' : 'form') as Enemy['mode'], minion: false, hit: 0,
+      oy: wi > 0 ? -(sl.y + 40 + sl.row * 22) : 0, vx: 0,
+    }));
+    s.enemies = [...s.enemies.filter((e) => e.minion), ...made];
+  }, []);
+
   const startLevel = useCallback((lv: number) => {
     const s = sim.current;
     const def = levelDef(lv);
-    const slots = formationSlots(lv);
+    const slots = formationSlots(lv, 0);
     s.level = lv; s.score = 0; s.lives = livesForLevel(lv); s.invuln = 1; s.shield = 0; s.weapon = 'SINGLE'; s.wLeft = 0;
     s.fireCd = 0.3; s.time = 0; s.fx = 0; s.fy = 0; s.dir = 1; s.total = Math.max(1, slots.length); s.enemyT = 1.6; s.diveT = 5;
     s.streak = 0; s.comboT = 0; s.sinceDrop = 0; s.endTimer = 0; s.killed = false;
-    s.enemies = slots.map((sl, i) => ({
-      id: idRef.current++, kind: sl.kind, slotX: sl.x, slotY: sl.y, x: sl.x, y: sl.y, hp: sl.hp, maxHp: sl.hp,
-      phase: (sl.row * 0.9 + sl.col * 0.7 + i * 0.05) % (Math.PI * 2), mode: 'form', minion: false, hit: 0, oy: 0, vx: 0,
-    }));
+    s.wave = 0; s.waveDelay = 0; s.bossPending = !!def.boss; s.slices = []; s.enemies = [];
+    spawnWave(lv, 0);
     s.bolts = []; s.ebolts = []; s.caps = []; s.parts = []; s.rings = []; s.flashes = [];
     s.boss = newBoss();
-    if (def.boss) {
-      s.boss = { ...newBoss(), active: true, ty: def.boss.y, hp: def.boss.hp, maxHp: def.boss.hp, omega: def.boss.omega, fireT: 2 };
-    }
     const b = shipBounds(dimsRef.current.worldH);
     s.px = WORLD_W / 2; s.py = b.maxY - 10; s.pvx = 0;
     setLevel(lv);
     setEndInfo(null);
     setPhaseBoth('intro');
-  }, [setPhaseBoth]);
+  }, [setPhaseBoth, spawnWave]);
 
   useEffect(() => { startLevel(1); }, [startLevel]);
 
@@ -231,11 +241,21 @@ export function BugInvadersGame() {
       const nSpark = Math.round((big ? 26 : 10) * ps), nDeb = Math.round((big ? 14 : 5) * ps);
       for (let i = 0; i < nSpark && s.parts.length < 160; i += 1) {
         const a = Math.random() * Math.PI * 2, v = (big ? 60 : 40) + Math.random() * (big ? 150 : 90);
-        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.35 + Math.random() * 0.3, max: 0.65, size: 1, rot: 0, vr: 0, color: Math.random() < 0.4 ? '#FFE9A0' : color, debris: false, gi: 0 });
+        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: 0.35 + Math.random() * 0.3, max: 0.65, size: 1, rot: 0, vr: 0, color: Math.random() < 0.4 ? '#FFE9A0' : color, debris: false, px: false, gi: 0 });
       }
       for (let i = 0; i < nDeb && s.parts.length < 160; i += 1) {
         const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * 100;
-        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, life: 0.7 + Math.random() * 0.5, max: 1.2, size: (big ? 2.5 : 1.6) + Math.random() * 1.6, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, color, debris: true, gi: Math.floor(Math.random() * 7) });
+        s.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 30, life: 0.7 + Math.random() * 0.5, max: 1.2, size: (big ? 2.5 : 1.6) + Math.random() * 1.6, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 14, color, debris: true, px: false, gi: Math.floor(Math.random() * 7) });
+      }
+      // glitch shatter: square pixels and chromatic slices
+      const nPix = Math.round((big ? 34 : 14) * ps);
+      for (let i = 0; i < nPix && s.parts.length < 200; i += 1) {
+        const a = Math.random() * Math.PI * 2, v = 30 + Math.random() * (big ? 170 : 110);
+        s.parts.push({ x: x + (Math.random() - 0.5) * 10, y: y + (Math.random() - 0.5) * 8, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20, life: 0.35 + Math.random() * 0.45, max: 0.8, size: (big ? 1.6 : 1.2) + Math.random() * 1.8, rot: 0, vr: 0, color: Math.random() < 0.25 ? '#FFFFFF' : color, debris: false, px: true, gi: 0 });
+      }
+      const nSl = big ? 6 : 3;
+      for (let i = 0; i < nSl && s.slices.length < 30; i += 1) {
+        s.slices.push({ x: x - 8 - Math.random() * 10, y: y + (Math.random() - 0.5) * (big ? 30 : 18), w: 14 + Math.random() * (big ? 34 : 18), h: 1 + Math.random() * 2.2, dx: (Math.random() - 0.5) * 22, life: 0.22, max: 0.22, color: i % 2 ? '0,230,255' : '255,60,140' });
       }
       s.rings.push({ x, y, life: 0.4, max: 0.4, r: big ? 56 : 24 });
       s.flashes.push({ x, y, life: 0.25, max: 0.25, r: big ? 70 : 34 });
@@ -385,25 +405,53 @@ export function BugInvadersGame() {
         }
       }
 
+      // waves and boss entrance
+      let bs = s.boss;
+      const ldef = levelDef(s.level);
+      if (phaseRef.current === 'playing' && !s.killed) {
+        const foes = s.enemies.filter((e) => !e.minion).length;
+        if (s.waveDelay > 0) {
+          s.waveDelay -= dt;
+          if (s.waveDelay <= 0) { s.waveDelay = 0; spawnWave(s.level, s.wave); }
+        } else if (foes === 0 && s.endTimer <= 0) {
+          if (s.wave + 1 < ldef.waves.length) {
+            maybeDrop(WORLD_W / 2, 40, s.wave % 2 === 0);
+            s.wave += 1; s.waveDelay = 1.1; s.ebolts = [];
+            showToast(`ONDA ${s.wave + 1}/${ldef.waves.length}`);
+          } else if (s.bossPending && ldef.boss) {
+            s.bossPending = false; s.ebolts = [];
+            s.boss = { ...newBoss(), active: true, ty: ldef.boss.y, hp: ldef.boss.hp, maxHp: ldef.boss.hp, kind: ldef.boss.kind, fireT: 2 };
+            bs = s.boss;
+            maybeDrop(WORLD_W / 2, 40, true);
+            showToast(ldef.boss.kind === 'siren' ? 'PRODUCTION INCIDENT!' : ldef.boss.kind === 'omega' ? 'MONOLITH OMEGA!' : 'LEGACY MONOLITH!');
+          }
+        }
+      }
       // boss
-      const bs = s.boss;
       if (bs.active) {
+        const bk = bs.kind;
         bs.hit = Math.max(0, bs.hit - dt);
         bs.y += clamp(bs.ty - bs.y, -60 * dt, 60 * dt);
-        bs.x += bs.dir * (46 + (bs.omega ? 24 : 0) + (1 - bs.hp / bs.maxHp) * 36) * dt;
+        bs.x += bs.dir * ((bk === 'omega' ? 70 : bk === 'siren' ? 58 : 46) + (1 - bs.hp / bs.maxHp) * 36) * dt;
         if (bs.x > WORLD_W - 82) bs.dir = -1;
         if (bs.x < 82) bs.dir = 1;
         if (s.endTimer <= 0 && bs.y > bs.ty - 6) {
           bs.fireT -= dt;
           if (bs.fireT <= 0) {
-            bs.fireT = bs.omega ? 0.95 : 1.25;
-            const n = bs.omega ? 5 : 3;
-            for (let i = 0; i < n; i += 1) fireEnemy(bs.x, bs.y + 24, 'boss', 0.25, 120, (i - (n - 1) / 2) * 0.3);
+            bs.fireT = bk === 'omega' ? 0.95 : bk === 'siren' ? 1.1 : 1.25;
+            bs.alt += 1;
+            if (bk === 'siren' && bs.alt % 3 === 0) {
+              // alarm sweep: a wide fan of slow errors
+              for (let i = 0; i < 7; i += 1) s.ebolts.push({ x: bs.x, y: bs.y + 22, vx: (i - 3) * 30, vy: 112, kind: 'boss' });
+            } else {
+              const n = bk === 'omega' ? 5 : bk === 'siren' ? 4 : 3;
+              for (let i = 0; i < n; i += 1) fireEnemy(bs.x, bs.y + 24, 'boss', 0.25, 120, (i - (n - 1) / 2) * 0.3);
+            }
           }
           bs.minionT -= dt;
-          if (bs.minionT <= 0 && !bs.omega) {
-            bs.minionT = 8;
-            for (const dx of [-30, 30]) s.enemies.push({ id: idRef.current++, kind: 'NullPtr', slotX: bs.x + dx, slotY: bs.y, x: bs.x + dx, y: bs.y + 20, hp: 1, maxHp: 1, phase: Math.random() * 6, mode: 'dive', minion: true, hit: 0, oy: 0, vx: dx });
+          if (bs.minionT <= 0 && bk !== 'omega') {
+            bs.minionT = bk === 'siren' ? 5.5 : 8;
+            for (const dx of [-30, 30]) s.enemies.push({ id: idRef.current++, kind: bk === 'siren' ? 'RaceCond' : 'NullPtr', slotX: bs.x + dx, slotY: bs.y, x: bs.x + dx, y: bs.y + 20, hp: 1, maxHp: 1, phase: Math.random() * 6, mode: 'dive', minion: true, hit: 0, oy: 0, vx: dx });
           }
           bs.capT -= dt;
           if (bs.capT <= 0) { bs.capT = 14; maybeDrop(bs.x, bs.y + 30, true); }
@@ -471,12 +519,14 @@ export function BugInvadersGame() {
       s.parts = s.parts.filter((p) => p.life > 0);
       for (const r of s.rings) r.life -= dt;
       s.rings = s.rings.filter((r) => r.life > 0);
+      for (const sl of s.slices) sl.life -= dt;
+      s.slices = s.slices.filter((sl) => sl.life > 0);
       for (const r of s.flashes) r.life -= dt;
       s.flashes = s.flashes.filter((r) => r.life > 0);
 
       // level end
       if (phaseRef.current === 'playing') {
-        if (!s.killed && s.enemies.every((e) => e.minion) && !bs.active) {
+        if (!s.killed && s.enemies.every((e) => e.minion) && !bs.active && !s.bossPending && s.waveDelay <= 0 && s.wave + 1 >= ldef.waves.length) {
           s.killed = true; s.endTimer = 1.4; s.ebolts = [];
         }
         if (s.endTimer > 0) { s.endTimer -= dt; if (s.endTimer <= 0) finish(); }
@@ -498,7 +548,7 @@ export function BugInvadersGame() {
       ctx.globalCompositeOperation = 'source-over';
       const ph = cv.height;
       ctx.drawImage(sp.bgFar, 0, 0);
-      for (const [img, sp2] of [[sp.bgRain, 22], [sp.bgNear, 70]] as const) {
+      for (const [img, sp2] of [[sp.bgBokeh, 8], [sp.bgCode, 15], [sp.bgRain, 24], [sp.bgNear, 70]] as const) {
         const off = (bgT * sp2 * k) % ph;
         ctx.drawImage(img, 0, off - ph);
         ctx.drawImage(img, 0, off);
@@ -508,7 +558,19 @@ export function BugInvadersGame() {
       // boss
       const bs = s.boss;
       if (bs.active) {
-        ctx.drawImage((bs.hit > 0 ? sp.bossHit : sp.boss)[bs.omega ? 1 : 0], bs.x - BOSS_W / 2, bs.y - BOSS_H / 2, BOSS_W, BOSS_H);
+        const bset = (bs.hit > 0 ? sp.bossHit : sp.boss)[bs.kind];
+        const bimg = bset[bs.kind === 'siren' ? Math.floor(s.time * 3.5) % 2 : 0];
+        const bw = bimg.width / k, bh = bimg.height / k;
+        if (bs.kind === 'siren') {
+          // siren light sweeping the field
+          const red = Math.floor(s.time * 3.5) % 2 === 0;
+          ctx.globalCompositeOperation = prof.enablePostGlow ? 'lighter' : 'source-over';
+          ctx.globalAlpha = prof.enablePostGlow ? 0.5 : 0.18;
+          ctx.fillStyle = red ? 'rgba(255,50,70,0.5)' : 'rgba(60,150,255,0.5)';
+          ctx.beginPath(); ctx.moveTo(bs.x, bs.y - 30); ctx.lineTo(bs.x - 90 + Math.sin(s.time * 3.5) * 30, bs.y + 190); ctx.lineTo(bs.x + 90 + Math.sin(s.time * 3.5) * 30, bs.y + 190); ctx.closePath(); ctx.fill();
+          ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+        }
+        ctx.drawImage(bimg, bs.x - bw / 2, bs.y - bh / 2 + 0 * BOSS_H, bw, bh);
       }
       // enemies
       const frame = Math.floor(s.time * 8);
@@ -523,10 +585,11 @@ export function BugInvadersGame() {
           ctx.globalAlpha = seen ? 0.12 + 0.12 * fl : 0.55 + 0.4 * fl;
         } else if (e.kind === 'RaceCond') jx = Math.sin(s.time * 41 + e.phase * 7) * 1.1 * (Math.sin(s.time * 3 + e.phase) > 0.2 ? 1 : 0.3);
         const img = frames[(frame + e.id) % frames.length];
+        const bw = img.width / k, bh = img.height / k;
         const bank = e.mode === 'dive' ? clamp(e.vx / 120, -0.5, 0.5) : 0;
         if (bank) {
-          ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(bank); ctx.drawImage(img, -BUG_W / 2 + jx, -BUG_H / 2, BUG_W, BUG_H); ctx.restore();
-        } else ctx.drawImage(img, e.x - BUG_W / 2 + jx, e.y - BUG_H / 2, BUG_W, BUG_H);
+          ctx.save(); ctx.translate(e.x, e.y); ctx.rotate(bank); ctx.drawImage(img, -bw / 2 + jx, -bh / 2, bw, bh); ctx.restore();
+        } else ctx.drawImage(img, e.x - bw / 2 + jx, e.y - bh / 2, bw, bh);
         ctx.globalAlpha = 1;
       }
       // light streaks
@@ -545,7 +608,9 @@ export function BugInvadersGame() {
       // power-up capsules
       for (const c of s.caps) {
         const bob = Math.sin(c.t * 5) * 1.5;
-        ctx.drawImage(sp.capsule[c.kind], c.x - CAPSULE / 2, c.y - CAPSULE / 2 + bob, CAPSULE, CAPSULE);
+        const ci = sp.capsule[c.kind];
+        const cw = ci.width / k, ch = ci.height / k;
+        ctx.drawImage(ci, c.x - cw / 2, c.y - ch / 2 + bob, cw, ch);
       }
       // ship
       if (s.lives > 0) {
@@ -555,10 +620,11 @@ export function BugInvadersGame() {
         ctx.translate(s.px, s.py);
         ctx.rotate(clamp(s.pvx / 700, -0.22, 0.22));
         ctx.globalCompositeOperation = 'lighter';
+        ctx.drawImage(sp.shipGlow, -22, -16, 44, 44);
         const fl = 0.75 + Math.random() * 0.5;
         for (const dx of [-2.7, 2.7]) ctx.drawImage(sp.flame, dx - 4, 23, 8, 24 * fl);
         ctx.globalCompositeOperation = 'source-over';
-        ctx.drawImage(sp.ship, -SHIP_W / 2, -SHIP_H / 2, SHIP_W, SHIP_H);
+        ctx.drawImage(sp.ship, -sp.ship.width / k / 2, -sp.ship.height / k / 2, sp.ship.width / k, sp.ship.height / k);
         ctx.restore();
         ctx.globalAlpha = 1;
         if (s.shield > 0) {
@@ -581,12 +647,28 @@ export function BugInvadersGame() {
       ctx.lineCap = 'round';
       for (const p of s.parts) {
         const a = Math.max(0, p.life / p.max);
-        if (p.debris) continue;
+        if (p.debris || p.px) continue;
         ctx.strokeStyle = p.color;
         ctx.globalAlpha = a;
         ctx.lineWidth = 1.3;
         ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035); ctx.stroke();
       }
+      // glitch pixels and chromatic slices
+      for (const p of s.parts) {
+        if (!p.px) continue;
+        const a = Math.max(0, p.life / p.max);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.color;
+        const sz = p.size * (0.5 + a * 0.5);
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), sz, sz);
+      }
+      for (const sl of s.slices) {
+        const a = sl.life / sl.max;
+        ctx.globalAlpha = a * 0.75;
+        ctx.fillStyle = `rgb(${sl.color})`;
+        ctx.fillRect(sl.x + sl.dx * (1 - a), sl.y, sl.w, sl.h);
+      }
+      ctx.globalAlpha = 1;
       ctx.globalCompositeOperation = 'source-over';
       for (const p of s.parts) {
         if (!p.debris) continue;
@@ -604,6 +686,10 @@ export function BugInvadersGame() {
         ctx.lineWidth = 1.5 * a + 0.4;
         ctx.beginPath(); ctx.arc(r.x, r.y, r.r * (1 - a) + 4, 0, Math.PI * 2); ctx.stroke();
       }
+      // vignette
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(sp.vignette, 0, 0);
+      ctx.setTransform(k, 0, 0, k, 0, 0);
       // pause dim
       if (pausedRef.current) { ctx.fillStyle = 'rgba(6,10,18,0.6)'; ctx.fillRect(0, 0, WORLD_W, dimsRef.current.worldH); }
     };
@@ -632,20 +718,21 @@ export function BugInvadersGame() {
         hudAcc = 0;
         const s = sim.current;
         setHud((h) => {
+          const wave = Math.min(levelDef(s.level).waves.length, s.wave + 1), waves = levelDef(s.level).waves.length;
           const mult = comboMultiplier(s.streak);
           const bossHp = s.boss.active ? Math.max(0, s.boss.hp) : 0;
-          if (h.score === s.score && h.lives === s.lives && h.weapon === s.weapon && Math.ceil(h.wLeft) === Math.ceil(s.wLeft) && h.shield === s.shield && h.bossHp === bossHp && h.mult === mult && h.bossMax === s.boss.maxHp) return h;
-          return { score: s.score, lives: s.lives, weapon: s.weapon, wLeft: s.wLeft, shield: s.shield, bossHp, bossMax: s.boss.maxHp, mult };
+          if (h.wave === wave && h.waves === waves && h.score === s.score && h.lives === s.lives && h.weapon === s.weapon && Math.ceil(h.wLeft) === Math.ceil(s.wLeft) && h.shield === s.shield && h.bossHp === bossHp && h.mult === mult && h.bossMax === s.boss.maxHp) return h;
+          return { wave, waves, score: s.score, lives: s.lives, weapon: s.weapon, wLeft: s.wLeft, shield: s.shield, bossHp, bossMax: s.boss.maxHp, mult };
         });
       }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [begin, next, retry, sfx, showToast, setPhaseBoth]);
+  }, [begin, next, retry, sfx, showToast, setPhaseBoth, spawnWave]);
 
   const def = levelDef(level);
-  const kinds = useMemo(() => Array.from(new Set(def.rows)), [def]);
+  const kinds = useMemo(() => Array.from(new Set(def.waves.flatMap((w) => w.rows))), [def]);
 
   const hudTop = (
     <div
@@ -700,6 +787,7 @@ export function BugInvadersGame() {
 
         <div style={{ position: 'absolute', top: 6, left: 6, right: 6, display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 6, zIndex: 2, pointerEvents: 'none' }}>
           <div style={{ display: 'flex', gap: 4, minWidth: 70, flexWrap: 'wrap' }}>
+            <span style={{ ...chip, color: '#A5F3FC', borderColor: 'rgba(0,230,255,0.45)' }}>ONDA {hud.wave}/{hud.waves}</span>
             {hud.weapon !== 'SINGLE' && <span style={chip}>{POWER_LABEL[hud.weapon]} {Math.ceil(hud.wLeft)}s</span>}
             {hud.shield > 0 && <span style={{ ...chip, display: 'inline-flex', alignItems: 'center', gap: 3, color: '#6EE7B7', borderColor: 'rgba(16,185,129,0.6)' }}><Shield size={11} />x{hud.shield}</span>}
           </div>
@@ -730,8 +818,8 @@ export function BugInvadersGame() {
                 ))}
                 {def.boss && (
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, textAlign: 'left' }}>
-                    <img src={def.boss.omega ? icons.omega : icons.boss} alt="" width={60} height={27} />
-                    <span className="mono" style={{ fontSize: '0.72rem', color: '#FCA5A5' }}><b>BOSS</b> +1 vita</span>
+                    <img src={icons[def.boss.kind]} alt="" width={64} height={37} />
+                    <span className="mono" style={{ fontSize: '0.72rem', color: '#FCA5A5' }}><b>BOSS</b> +1 vita · {def.waves.length} ondate</span>
                   </div>
                 )}
               </div>
