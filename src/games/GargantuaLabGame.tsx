@@ -9,7 +9,7 @@ import { safeGetJson, safeSetJson } from '../utils/storage';
 import { EndCard } from './shared/EndCard';
 import { mergeBest, type BestRecord } from './shared/gameProgress';
 import { GargantuaRenderer3D } from './gargantua/core';
-import { GARGANTUA_BEST_KEY, GARGANTUA_LEVELS, bestKey } from './gargantua/missionCatalog';
+import { GARGANTUA_BEST_KEY, GARGANTUA_LEVELS, bestKey, getMissionEntry } from './gargantua/missionCatalog';
 import {
   buildHudSnapshot,
   clamp,
@@ -174,6 +174,45 @@ export interface GargantuaLabGameProps {
   mission: MissionId;
   /** Back to the Gargantua menu (end card of level 3). */
   onExit: () => void;
+}
+
+/* "FISICA VERA" card shown in the mission intro: what is real, what does not add up. */
+function PhysicsCard({ mission }: { mission: string }) {
+  const entry = getMissionEntry(mission);
+  if (!entry) return null;
+  const row = (ok: boolean, label: string, text: string) => (
+    <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', textAlign: 'left' }}>
+      <span style={{ color: ok ? '#4ADE80' : '#F87171', fontWeight: 800, fontSize: '0.8rem', lineHeight: 1.3 }} aria-hidden="true">
+        {ok ? '✓' : '✗'}
+      </span>
+      <p style={{ margin: 0, fontSize: '0.66rem', lineHeight: 1.28, color: '#CBD5E1' }}>
+        <b style={{ color: ok ? '#86EFAC' : '#FCA5A5' }}>{label}: </b>
+        {text}
+      </p>
+    </div>
+  );
+  return (
+    <div
+      style={{
+        width: '100%',
+        maxWidth: 340,
+        boxSizing: 'border-box',
+        padding: '7px 9px',
+        borderRadius: 12,
+        border: '1px solid rgba(212, 175, 55, 0.5)',
+        background: 'rgba(212, 175, 55, 0.07)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+      }}
+    >
+      <div style={{ color: '#F6E29C', fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.16em', textAlign: 'center' }}>
+        FISICA VERA
+      </div>
+      {row(true, 'Cosa è vero', entry.physicsTrue)}
+      {row(false, 'Cosa non torna', entry.physicsFalse)}
+    </div>
+  );
 }
 
 export function GargantuaLabGame({ mission, onExit }: GargantuaLabGameProps) {
@@ -653,6 +692,7 @@ export function GargantuaLabGame({ mission, onExit }: GargantuaLabGameProps) {
       title="GARGANTUA: No Time for Hollywood"
       subtitle={`${activeMeta.title}: 3 livelli, sempre più difficili. Più stelle con meno danni.`}
       tutorialHint={GOALS[mission]}
+      introExtra={<PhysicsCard mission={mission} />}
       onStart={startMission}
       paused={paused}
       onTogglePause={hud.phase === 'playing' ? handleTogglePause : undefined}

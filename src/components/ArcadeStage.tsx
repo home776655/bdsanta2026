@@ -48,6 +48,8 @@ export interface ArcadeStageProps {
   title: string;
   subtitle?: string;
   tutorialHint?: string;
+  /** Optional node rendered in the intro overlay between the hint and START. */
+  introExtra?: ReactNode;
   paused?: boolean;
   onTogglePause?: () => void;
   onRestart?: () => void;
@@ -118,6 +120,7 @@ export function ArcadeStage({
   title,
   subtitle,
   tutorialHint,
+  introExtra,
   paused = false,
   onTogglePause,
   onRestart,
@@ -541,6 +544,7 @@ export function ArcadeStage({
           {tutorialHint}
         </p>
       )}
+      {introExtra}
       <button
         type="button"
         onClick={handleStart}
