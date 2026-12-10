@@ -45,7 +45,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badge: 'SIGNAL',
     badgeClass: 'cat-signal',
     frameClass: 'card-frame-signal',
-    subtitle: 'Vocal meter live · 60 voci',
+    subtitle: 'Vocal UNstability Meter',
     route: { view: 'vu' },
     accentHex: '#00E6FF',
     borderRgba: 'rgba(0, 230, 255, 0.38)',
@@ -59,7 +59,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badge: 'RECOVERY',
     badgeClass: 'cat-recovery',
     frameClass: 'card-frame-recovery',
-    subtitle: '5 modalità · musica & voci',
+    subtitle: 'Rilassamento Zen · 5 modalità',
     route: { view: 'zen' },
     accentHex: '#10B981',
     borderRgba: 'rgba(16, 185, 129, 0.38)',
@@ -119,7 +119,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badgeClass: 'cat-legendary',
     frameClass: 'card-frame-legendary',
     isLegendary: true,
-    subtitle: 'Slot delle stime',
+    subtitle: 'Slot estimator',
     route: { view: 'estimator' },
     accentHex: '#F6E29C',
     borderRgba: 'rgba(212, 175, 55, 0.5)',
@@ -180,11 +180,6 @@ export function HomeView({ onNavigate }: HomeViewProps) {
               <h1 className="home-hero-title home-hero-title-compact">
                 Bentornato, Andrea
               </h1>
-              {trailerAvailable && (
-                <button type="button" className="trailer-btn" onClick={openTrailer}>
-                  ▶ Trailer
-                </button>
-              )}
             </div>
           </div>
 
@@ -210,6 +205,12 @@ export function HomeView({ onNavigate }: HomeViewProps) {
               />
             ))}
           </div>
+
+          {trailerAvailable && (
+            <button type="button" className="trailer-btn home-trailer-btn" onClick={openTrailer}>
+              ▶ Trailer
+            </button>
+          )}
         </div>
       </section>
 
@@ -262,18 +263,6 @@ export function HomeView({ onNavigate }: HomeViewProps) {
                       className={`badge ${tile.badgeClass}`}
                       style={{ fontSize: '0.56rem', padding: '2px 7px', gap: 4 }}
                     >
-                      {tile.isLegendary && (
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            color: '#F6E29C',
-                            letterSpacing: '0.02em',
-                            fontSize: '0.54rem',
-                          }}
-                        >
-                          ★★★★★
-                        </span>
-                      )}
                       <span>{tile.badge}</span>
                     </span>
                   </div>

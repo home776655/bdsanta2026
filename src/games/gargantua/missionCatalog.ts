@@ -15,9 +15,10 @@ export interface MissionCatalogEntry {
   tag: string;
   blurb: string;
   accent: string;
-  /** "Fisica vera" card: what is real / what does not add up (hedged numbers). */
-  physicsTrue: string;
-  physicsFalse: string;
+  /** "Fisica vera" card: real science paragraphs, Hollywood paragraphs, one-line verdict. */
+  realScience: string[];
+  hollywood: string[];
+  verdict: string;
   /** Cover image under public/ (undefined: the menu draws a generated cover). */
   cover?: string;
 }
@@ -30,8 +31,9 @@ export const MISSION_CATALOG: readonly MissionCatalogEntry[] = [
     tag: 'M1',
     blurb: 'Aggancia l’Endurance in rotazione',
     accent: '#00E6FF',
-    physicsTrue: 'Una stazione che ruota crea gravità artificiale, a = ω²·r: allinearsi al giro prima di agganciare è la manovra giusta.',
-    physicsFalse: 'A circa 68 giri/min (≈7 rad/s) anche a 1,5 m dall’asse si sentono ≈7-8 g, sull’anello (raggio ~30 m) ben oltre 100 g. Cooper sverrebbe prima di “No time for caution”.',
+    realScience: ["Una stazione spaziale rotante può generare gravità artificiale apparente. Per effettuare un aggancio sicuro, la navicella deve sincronizzare velocità angolare, fase e posizione con la stazione.", "La manovra mostrata in Interstellar è quindi basata su un principio fisico reale."],
+    hollywood: ["Nel film la stazione raggiunge circa 68 giri al minuto. A questa velocità, a soli 1,5 metri dall’asse si raggiungono quasi 8 g, mentre a 20 metri si superano i 100 g.", "L’equipaggio rischierebbe di perdere conoscenza e la struttura della stazione sarebbe sottoposta a sollecitazioni enormi. La sopravvivenza dipenderebbe dalla posizione dell’equipaggio, dalla direzione delle accelerazioni e dalla durata dell’esposizione."],
+    verdict: "No time for caution. Plenty of time for structural analysis.",
   },
   {
     id: 'miller',
@@ -40,8 +42,9 @@ export const MISSION_CATALOG: readonly MissionCatalogEntry[] = [
     tag: 'M2',
     blurb: 'Fuggi dall’onda gigante',
     accent: '#38BDF8',
-    physicsTrue: 'Vicino a un buco nero Kerr velocissimo il tempo rallenta: 1 ora = 7 anni è possibile in principio (numeri di Thorne), e le maree alzano onde enormi.',
-    physicsFalse: 'Luce e radiazione in caduta sarebbero blueshiftate ~60.000 volte (pianeta fritto), e risalire richiederebbe un Δv di una frazione notevole di c, non un Ranger.',
+    realScience: ["Vicino a un buco nero supermassiccio in rotazione quasi estrema, un’ora equivalente a sette anni terrestri è teoricamente possibile, in condizioni orbitali molto particolari.", "Le intense forze mareali esercitate da Gargantua potrebbero inoltre generare enormi deformazioni e perturbazioni oceaniche."],
+    hollywood: ["La formazione delle gigantesche onde esattamente come rappresentate nel film rimane speculativa.", "La radiazione incidente potrebbe subire un enorme spostamento verso frequenze più energetiche, rendendo problematica l’abitabilità del pianeta.", "Inoltre, raggiungere e abbandonare un’orbita così vicina al buco nero potrebbe richiedere variazioni di velocità pari a una frazione significativa della velocità della luce, ben oltre le capacità dei razzi convenzionali."],
+    verdict: "One hour of gameplay. Seven years of engineering.",
     cover: 'assets/gargantua/miller_ocean.jpg',
   },
   {
@@ -51,8 +54,9 @@ export const MISSION_CATALOG: readonly MissionCatalogEntry[] = [
     tag: 'M3',
     blurb: 'Spara ai blocchi di ghiaccio',
     accent: '#BAE6FD',
-    physicsTrue: 'Un pianeta di ghiaccio illuminato solo dal disco di accrescimento è plausibile, e un’atmosfera di ammoniaca/ghiaccio può essere ostile.',
-    physicsFalse: 'Le “nuvole solide congelate”: il ghiaccio è ~750 volte più denso dell’aria, lastre così non galleggiano. Lo stesso Thorne le definì una forzatura.',
+    realScience: ["Un pianeta ghiacciato illuminato dal disco di accrescimento di un buco nero anziché da una stella è teoricamente plausibile.", "Il disco può emettere grandi quantità di radiazione elettromagnetica, fornendo una fonte di illuminazione e riscaldamento."],
+    hollywood: ["Le gigantesche strutture ghiacciate sospese nell’atmosfera rappresentano una delle licenze cinematografiche più evidenti.", "Il ghiaccio d’acqua è circa 760 volte più denso dell’aria terrestre. Sebbene piccole particelle di ghiaccio possano rimanere sospese, sostenere enormi strutture solide richiederebbe condizioni fisiche molto particolari.", "Lo stesso Kip Thorne ha esplorato una possibile spiegazione basata sull’anidride carbonica congelata, ma la rappresentazione rimane altamente speculativa."],
+    verdict: "Archimedes would like to have a word.",
     cover: 'assets/gargantua/mann_ice.jpg',
   },
   {
@@ -62,8 +66,9 @@ export const MISSION_CATALOG: readonly MissionCatalogEntry[] = [
     tag: 'M4',
     blurb: 'Lancia la sonda attorno al buco nero',
     accent: '#F6E29C',
-    physicsTrue: 'Il buco nero del film è vero ray-tracing (Thorne + Double Negative, paper scientifico): disco lensato e anello di fotoni corretti. La fionda costa tempo: Cooper perde decenni.',
-    physicsFalse: 'Nolan ha tolto il Doppler per estetica: il disco vero è più luminoso e blu dal lato che si avvicina, fioco e rosso dall’altro. Qui c’è: Andrea insisterebbe.',
+    realScience: ["La fionda gravitazionale è una tecnica realmente utilizzata nelle missioni spaziali per modificare velocità e traiettoria delle sonde sfruttando il movimento dei corpi celesti.", "Anche Gargantua è stato realizzato utilizzando un motore di rendering basato sulle equazioni della relatività generale. Il lavoro ha prodotto una vera pubblicazione scientifica nel 2015.", "La deformazione apparente del disco di accrescimento è dovuta alla lente gravitazionale."],
+    hollywood: ["Per ragioni estetiche, Nolan ha rinunciato ad alcuni effetti relativistici. Il disco dovrebbe generalmente apparire più luminoso sul lato in avvicinamento e meno luminoso sul lato in allontanamento, con possibili variazioni di colore dovute all’effetto Doppler relativistico.", "Inoltre, un semplice passaggio attorno a un buco nero isolato e immobile non produce automaticamente un guadagno netto di energia. Una vera fionda gravitazionale richiede condizioni specifiche."],
+    verdict: "Hollywood disabled. Engineering enabled.",
     cover: 'assets/gargantua/gargantua_bg.jpg',
   },
 ];

@@ -15,10 +15,12 @@
   .home-tile-icon { width: 24px; height: 24px; border-radius: 8px; }
   .home-tile-title-row svg { display: none; }
   .home-tile-title { font-size: 0.74rem; letter-spacing: 0.03em; white-space: normal; line-height: 1.12; }
-  .home-tile-sub { font-size: 0.62rem; }
+  .home-tile-sub { font-size: 0.62rem; white-space: normal; line-height: 1.15; }
   .home-tile-bottom .collector-divider { display: none; }
   .home-footnote { display: none; }
 }
+.home-hero-content .home-trailer-btn { align-self: center; margin: 6px auto 0; }
+.home-hero-content-compact { align-items: stretch; }
 
 /* Height of header + page header + main paddings; single-screen views use the rest. */
 :root { --chrome-h: 123px; }
@@ -132,12 +134,23 @@
   .reset-hub .game-card { padding: 4px; }
   .reset-hub .game-card .card-frame-inner { flex-direction: row !important; align-items: stretch; }
   .reset-hub .game-card .list-cover {
-    width: 40px !important; flex: 0 0 40px; aspect-ratio: auto !important; border-bottom: 0 !important;
+    width: 38% !important; flex: 0 0 38%; aspect-ratio: auto !important; border-bottom: 0 !important;
     border-right: 1px solid rgba(226, 232, 240, 0.12);
   }
   .reset-hub .game-card .list-cover > span { display: none !important; }
   .reset-hub .game-card .card-frame-inner > div:last-child { justify-content: center; min-width: 0; padding: 4px 6px !important; gap: 1px !important; }
   .reset-hub .game-card .collector-title { font-size: 0.66rem !important; letter-spacing: 0 !important; line-height: 1.18 !important; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+}
+
+/* Phones: the hub fills the screen height; the 5 grid rows stretch, so cards and thumbnails grow. */
+@media (max-width: 640px) {
+  .reset-hub > .panel { height: calc(100dvh - var(--chrome-h)); display: flex; flex-direction: column; box-sizing: border-box; }
+  .reset-hub > .panel > * { flex: 0 0 auto; }
+  .reset-hub .game-grid-2 { flex: 1 1 0; min-height: 0; grid-template-rows: repeat(5, minmax(0, 1fr)); }
+  .reset-hub .game-card { height: 100%; min-height: 0; }
+  .reset-hub .game-card .card-frame-inner { height: 100%; }
+  .reset-hub .game-card .collector-title { font-size: 0.78rem !important; -webkit-line-clamp: 4; font-size: 0.7rem !important; overflow-wrap: anywhere; hyphens: auto; }
+  .reset-hub .game-card .list-cover img { height: 100% !important; }
 }
 
 /* ---- Zen session player (one screen) ---- */

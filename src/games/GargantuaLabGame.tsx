@@ -180,17 +180,15 @@ export interface GargantuaLabGameProps {
 function PhysicsCard({ mission }: { mission: string }) {
   const entry = getMissionEntry(mission);
   if (!entry) return null;
-  const row = (ok: boolean, label: string, text: string) => (
-    <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start', textAlign: 'left' }}>
-      <span style={{ color: ok ? '#4ADE80' : '#F87171', fontWeight: 800, fontSize: '0.8rem', lineHeight: 1.3 }} aria-hidden="true">
-        {ok ? '✓' : '✗'}
-      </span>
-      <p style={{ margin: 0, fontSize: '0.66rem', lineHeight: 1.28, color: '#CBD5E1' }}>
-        <b style={{ color: ok ? '#86EFAC' : '#FCA5A5' }}>{label}: </b>
-        {text}
-      </p>
-    </div>
+  const head = (color: string, text: string) => (
+    <div style={{ color, fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.12em', textAlign: 'left', marginTop: 2 }}>{text}</div>
   );
+  const paras = (list: string[]) =>
+    list.map((t, i) => (
+      <p key={i} style={{ margin: 0, fontSize: '0.66rem', lineHeight: 1.32, color: '#CBD5E1', textAlign: 'left' }}>
+        {t}
+      </p>
+    ));
   return (
     <div
       style={{
@@ -204,13 +202,36 @@ function PhysicsCard({ mission }: { mission: string }) {
         display: 'flex',
         flexDirection: 'column',
         gap: 4,
+        position: 'relative',
       }}
     >
       <div style={{ color: '#F6E29C', fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.16em', textAlign: 'center' }}>
         FISICA VERA
       </div>
-      {row(true, 'Cosa è vero', entry.physicsTrue)}
-      {row(false, 'Cosa non torna', entry.physicsFalse)}
+      <div
+        tabIndex={0}
+        aria-label="Fisica vera, scorri per leggere"
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 5,
+          maxHeight: 'max(110px, calc(100dvh - 480px))',
+          overflowY: 'auto',
+          overscrollBehavior: 'contain',
+          paddingBottom: 14,
+          WebkitMaskImage: 'linear-gradient(to bottom, #000 calc(100% - 16px), transparent)',
+          maskImage: 'linear-gradient(to bottom, #000 calc(100% - 16px), transparent)',
+        }}
+      >
+        {head('#4ADE80', '✓ REAL SCIENCE')}
+        {paras(entry.realScience)}
+        {head('#F87171', '✗ HOLLYWOOD MODE')}
+        {paras(entry.hollywood)}
+        {head('#F6E29C', 'ENGINEERING VERDICT')}
+        <p style={{ margin: 0, fontSize: '0.7rem', lineHeight: 1.3, color: '#F6E29C', fontStyle: 'italic', textAlign: 'left' }}>
+          {entry.verdict}
+        </p>
+      </div>
     </div>
   );
 }

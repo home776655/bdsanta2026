@@ -403,7 +403,7 @@ export function BrainResetView({
             const fallbackColor = getCategoryAccentColor(game.category);
             const hasCoverError = Boolean(failedCovers[game.id]);
             const canonicalIndex = ARCADE_GAMES.findIndex((g) => g.id === game.id);
-            const serialNumber = String(canonicalIndex + 2).padStart(2, '0');
+            const serialNumber = String(canonicalIndex + 1).padStart(2, '0');
 
             return (
               <button
@@ -499,7 +499,7 @@ export function BrainResetView({
                     </div>
                     <hr className="collector-divider" />
                     <div className="collector-footer">
-                      <span>ANDREA DSP™ · {serialNumber}/11</span>
+                      <span>ANDREA DSP™ · {serialNumber}/10</span>
                     </div>
                   </div>
                 </div>
