@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 150" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <radialGradient id="f" cx="50%" cy="45%" r="75%"><stop offset="0" stop-color="#23704f"/><stop offset="0.6" stop-color="#12402f"/><stop offset="1" stop-color="#07140f"/></radialGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fffef9"/><stop offset="1" stop-color="#e5ddc4"/></linearGradient>
+    <radialGradient id="h" cx="50%" cy="30%"><stop offset="0" stop-color="#e8eef5"/><stop offset="1" stop-color="#7b8797"/></radialGradient>
+  </defs>
+  <rect width="560" height="150" fill="url(#f)"/>
+  <ellipse cx="280" cy="75" rx="262" ry="62" fill="none" stroke="#D4AF37" stroke-opacity="0.55" stroke-width="2"/>
+  <ellipse cx="280" cy="75" rx="250" ry="55" fill="none" stroke="#F6E29C" stroke-opacity="0.15"/>
+  <g transform="translate(300 20)">
+    <g transform="rotate(-14 20 50)"><rect width="42" height="60" rx="5" fill="url(#c)" stroke="#b9ad88"/><text x="6" y="19" font-size="17" font-weight="800" fill="#141a24" font-family="Arial">A</text><text x="12" y="52" font-size="30" fill="#141a24" font-family="Arial">♠</text></g>
+    <g transform="translate(34 4) rotate(10 20 50)"><rect width="42" height="60" rx="5" fill="url(#c)" stroke="#b9ad88"/><text x="6" y="19" font-size="17" font-weight="800" fill="#B3261E" font-family="Arial">K</text><text x="12" y="52" font-size="30" fill="#B3261E" font-family="Arial">♥</text></g>
+  </g>
+  <g transform="translate(60 38)">
+    <circle cx="26" cy="22" r="22" fill="#0d141e" stroke="#94a3b8" stroke-opacity="0.6" stroke-width="2"/>
+    <rect x="10" y="8" width="32" height="26" rx="9" fill="url(#h)" stroke="#5e6b7d"/><rect x="14" y="15" width="24" height="12" rx="5" fill="#0a1018"/>
+    <circle cx="21.500" cy="21" r="3.200" fill="#F6C453"/><circle cx="32.500" cy="21" r="3.200" fill="#F6C453"/>
+    <path d="M17 7 L21 12 L26 4 L31 12 L35 7 L34 13 H18 Z" fill="#D4AF37"/>
+  </g>
+  <g transform="translate(130 50)">
+    <circle cx="26" cy="22" r="22" fill="#0d141e" stroke="#94a3b8" stroke-opacity="0.6" stroke-width="2"/>
+    <rect x="10" y="8" width="32" height="26" rx="9" fill="url(#h)" stroke="#5e6b7d"/><rect x="14" y="15" width="24" height="12" rx="5" fill="#0a1018"/>
+    <circle cx="21.500" cy="21" r="3.200" fill="#00E6FF"/><circle cx="32.500" cy="21" r="3.200" fill="#00E6FF"/>
+    <path d="M26 8 V2" stroke="#7b8797" stroke-width="2"/><circle cx="26" cy="2" r="3" fill="#00E6FF"/>
+  </g>
+  <g transform="translate(430 40)">
+    <circle cx="26" cy="22" r="22" fill="#0d141e" stroke="#94a3b8" stroke-opacity="0.6" stroke-width="2"/>
+    <rect x="10" y="8" width="32" height="26" rx="9" fill="url(#h)" stroke="#5e6b7d"/><rect x="14" y="15" width="24" height="12" rx="5" fill="#0a1018"/>
+    <circle cx="21.500" cy="21" r="3.200" fill="#5EEAB0"/><circle cx="32.500" cy="21" r="3.200" fill="#5EEAB0"/>
+    <path d="M10 20 C10 0 42 0 42 20" fill="none" stroke="#1b2330" stroke-width="2.500"/>
+  </g>
+  <g transform="translate(490 52)">
+    <circle cx="26" cy="22" r="22" fill="#0d141e" stroke="#94a3b8" stroke-opacity="0.6" stroke-width="2"/>
+    <rect x="10" y="8" width="32" height="26" rx="9" fill="url(#h)" stroke="#5e6b7d"/><rect x="14" y="15" width="24" height="12" rx="5" fill="#0a1018"/>
+    <circle cx="21.500" cy="21" r="5.500" fill="none" stroke="#F6E29C" stroke-width="1.500"/><circle cx="32.500" cy="21" r="5.500" fill="none" stroke="#F6E29C" stroke-width="1.500"/>
+  </g>
+  <g>
+    <circle cx="230" cy="100" r="11" fill="#d4af37" stroke="#8f7220" stroke-width="2"/><circle cx="230" cy="100" r="5" fill="#1a1f29"/>
+    <circle cx="246" cy="106" r="11" fill="#b3261e" stroke="#6e1612" stroke-width="2"/><circle cx="246" cy="106" r="5" fill="#1a1f29"/>
+    <circle cx="214" cy="108" r="11" fill="#1f3556" stroke="#0d1829" stroke-width="2"/><circle cx="214" cy="108" r="5" fill="#d4af37"/>
+  </g>
+</svg>

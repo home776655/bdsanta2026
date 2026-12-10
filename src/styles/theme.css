@@ -1819,6 +1819,11 @@ button {
   }
 }
 
+.home-tile-card.home-tile-wide { grid-column: 1 / -1; aspect-ratio: 14 / 3.3; }
+@media (min-width: 768px) {
+  .home-tile-card.home-tile-wide { aspect-ratio: 16 / 3.4; }
+}
+
 .home-tile-card:hover {
   transform: translateY(-2px);
 }

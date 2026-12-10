@@ -7,6 +7,7 @@ export const VALID_VIEWS: readonly ViewId[] = [
   'reset',
   'smorza',
   'estimator',
+  'holdem',
 ] as const;
 
 const VALID_VIEW_SET = new Set<string>(VALID_VIEWS);

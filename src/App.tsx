@@ -11,6 +11,9 @@ import { ZenView, getZenSessionTitle } from './views/ZenView';
 const SmorzaUseiView = lazy(() =>
   import('./views/SmorzaUseiView').then((m) => ({ default: m.SmorzaUseiView })),
 );
+const HoldemView = lazy(() =>
+  import('./views/HoldemView').then((m) => ({ default: m.HoldemView })),
+);
 const TimeEstimatorView = lazy(() =>
   import('./views/TimeEstimatorView').then((m) => ({ default: m.TimeEstimatorView })),
 );
@@ -108,6 +111,19 @@ export function App() {
         </Suspense>
       );
     }
+    if (route.view === 'holdem') {
+      return (
+        <Suspense
+          fallback={
+            <div className="panel mono" style={{ textAlign: 'center', padding: '28px 16px', color: '#D4AF37' }}>
+              Caricamento Engineering Hold’em...
+            </div>
+          }
+        >
+          <HoldemView />
+        </Suspense>
+      );
+    }
     return <VuMeterView onNavigate={handleNavigate} />;
   };
 
@@ -121,6 +137,8 @@ export function App() {
         return 'Smorza Usei™';
       case 'estimator':
         return 'Time Estimator™';
+      case 'holdem':
+        return 'Engineering Hold’em';
       default:
         return 'VU Meter';
     }
@@ -134,6 +152,7 @@ export function App() {
         return 'violet';
       case 'smorza':
       case 'estimator':
+      case 'holdem':
         return 'gold';
       default:
         return 'cyan';
