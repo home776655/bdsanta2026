@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import type { AppRoute } from '../types';
-import { startHomeMusic, stopGameMusic, setGameMusicPaused, playHomeMusicNow, getHomeMusicElement } from '../utils/gameMusic';
+import { startHomeMusic, stopGameMusic, setGameMusicPaused, playHomeMusicNow } from '../utils/gameMusic';
 import { TrailerOverlay, useTrailerExists } from '../components/TrailerOverlay';
 import { HomeWave } from '../home/HomeWave';
 import { Karaoke } from '../home/Karaoke';
@@ -169,29 +169,12 @@ function HomeMain({ onNavigate }: HomeViewProps) {
   useEffect(() => {
     if (welcomeOpen) return undefined;
     if (probing) {
-      // Fresh page load, welcome already seen: try to autoplay, else ask for a tap.
+      // Fresh page load (refresh / reopen), welcome already seen: always ask for START. Browsers decide
+      // autoplay differently (cache, engagement score), so the pop-up is shown every time; START is the
+      // gesture that starts the music.
       musicStarted.current = true;
-      startHomeMusic({ tryAutoplay: true });
-      // Only "really playing" counts: currentTime must advance. `paused` alone is not enough, because it
-      // turns false as soon as play() is called, even when the browser later rejects it (slow phones).
-      const t0 = Date.now();
-      let startTime: number | null = null;
-      let advanced = 0;
-      const timer = setInterval(() => {
-        const a = getHomeMusicElement();
-        const elapsed = Date.now() - t0;
-        if (a && !a.paused && a.readyState >= 2) {
-          if (startTime === null) startTime = a.currentTime;
-          else if (a.currentTime - startTime > 0.15) advanced += 1;
-        }
-        if (advanced >= 2) {
-          clearInterval(timer); // autoplay allowed: no pop-up
-        } else if (elapsed >= 1500 && (a || elapsed >= 4000)) {
-          clearInterval(timer);
-          setReturningOpen(true);
-        }
-      }, 150);
-      return () => clearInterval(timer);
+      setReturningOpen(true);
+      return undefined;
     }
     if (!musicStarted.current) {
       musicStarted.current = true;
