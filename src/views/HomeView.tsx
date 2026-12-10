@@ -4,7 +4,6 @@ import {
   ArrowRight,
   Bird,
   Dices,
-  Spade,
   Gamepad2,
   Sparkles,
   Wind,
@@ -35,8 +34,6 @@ type HomeTile = {
   borderRgba: string;
   glowRgba: string;
   imagePath: string;
-  /** full-width banner tile (odd tile at the end of the grid) */
-  wide?: boolean;
   objectPosition?: string;
   icon: typeof Activity;
 };
@@ -130,22 +127,6 @@ const HOME_TILES: readonly HomeTile[] = [
     imagePath: 'assets/home/card_time_estimator.jpg',
     icon: Dices,
   },
-  {
-    id: 'holdem',
-    title: 'Engineering Hold’em',
-    badge: 'BDSOUND',
-    badgeClass: 'cat-legendary',
-    frameClass: 'card-frame-legendary',
-    isLegendary: true,
-    subtitle: 'Poker col management',
-    route: { view: 'holdem' },
-    accentHex: '#F6E29C',
-    borderRgba: 'rgba(212, 175, 55, 0.5)',
-    glowRgba: 'rgba(212, 175, 55, 0.28)',
-    imagePath: 'assets/home/card_holdem.svg',
-    wide: true,
-    icon: Spade,
-  },
 ];
 
 const WAVE_BARS = [16, 28, 42, 62, 46, 84, 58, 96, 68, 86, 48, 66, 36, 24, 16];
@@ -233,7 +214,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
         </div>
       </section>
 
-      {/* Navigation Grid */}
+      {/* Uniform 6-Tile Navigation Grid */}
       <section className="home-tiles-grid" aria-label="Moduli ANDREA DSP">
         {HOME_TILES.map((tile) => {
           const Icon = tile.icon;
@@ -243,7 +224,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
             <button
               key={tile.id}
               type="button"
-              className={`home-tile-card ${tile.frameClass}${tile.wide ? ' home-tile-wide' : ''}`}
+              className={`home-tile-card ${tile.frameClass}`}
               onClick={() => onNavigate(tile.route)}
             >
               <div className="home-tile-inner">

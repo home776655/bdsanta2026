@@ -12,7 +12,6 @@ describe('parseRoute', () => {
     expect(parseRoute('?view=reset')).toEqual({ view: 'reset' });
     expect(parseRoute('?view=smorza')).toEqual({ view: 'smorza' });
     expect(parseRoute('?view=estimator')).toEqual({ view: 'estimator' });
-    expect(parseRoute('?view=holdem')).toEqual({ view: 'holdem' });
     expect(parseRoute('')).toEqual({ view: 'home' });
   });
 

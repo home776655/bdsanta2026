@@ -20,7 +20,6 @@ resta come prima (musica chiptune sintetizzata); se c'è, la chiptune BGM viene 
 | `bug-invaders.mp3` | Bug Invaders |
 | `prompt-arkanoid.mp3` | Prompt Arkanoid |
 | `smorza-usei.mp3` | Smorza Usei (runner) |
-| `holdem.mp3` | Engineering Hold'em (poker, opzionale) |
 
 ## Formato consigliato
 

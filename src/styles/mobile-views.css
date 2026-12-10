@@ -10,8 +10,7 @@
   .home-hero-wave-compact { display: none; }
   .home-hero-sub-compact { font-size: 0.74rem; line-height: 1.25; }
   .home-tiles-grid { gap: 8px; }
-  .home-tile-card { aspect-ratio: 7 / 4.4; border-radius: 13px; padding: 2px; }
-  .home-tile-card.home-tile-wide { aspect-ratio: 14 / 3; }
+  .home-tile-card { aspect-ratio: 7 / 5; border-radius: 13px; padding: 2px; }
   .home-tile-content { padding: 7px 8px; }
   .home-tile-icon { width: 24px; height: 24px; border-radius: 8px; }
   .home-tile-title-row svg { display: none; }
