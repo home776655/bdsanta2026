@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { isGlobalAudioMuted } from '../utils/audioSettings';
 import './TrailerOverlay.css';
 
 export const TRAILER_URL = `${import.meta.env.BASE_URL}video/trailer.mp4`;
@@ -42,7 +41,6 @@ export function TrailerOverlay({ onClose, onEnded }: { onClose: () => void; onEn
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
   const [leaving, setLeaving] = useState(false);
-  const [needSound, setNeedSound] = useState(isGlobalAudioMuted());
   const [poster, setPoster] = useState<string | undefined>(TRAILER_POSTER_URL);
   const closing = useRef(false);
 
@@ -56,13 +54,10 @@ export function TrailerOverlay({ onClose, onEnded }: { onClose: () => void; onEn
   useEffect(() => {
     const v = videoRef.current;
     if (v) {
-      v.muted = isGlobalAudioMuted();
-      void v.play().catch(() => {
-        // autoplay with sound refused: retry muted
-        v.muted = true;
-        setNeedSound(true);
-        void v.play().catch(() => setPaused(true));
-      });
+      // Sound is always on in the trailer. If the browser refuses to play with sound, the video waits
+      // paused and the next tap plays it (with sound).
+      v.muted = false;
+      void v.play().catch(() => setPaused(true));
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') close();
@@ -81,11 +76,7 @@ export function TrailerOverlay({ onClose, onEnded }: { onClose: () => void; onEn
   const onStageTap = () => {
     const v = videoRef.current;
     if (!v) return;
-    if (needSound) {
-      v.muted = false;
-      setNeedSound(false);
-      if (!v.paused) return;
-    }
+    v.muted = false;
     if (v.paused) void v.play();
     else v.pause();
   };
@@ -98,7 +89,6 @@ export function TrailerOverlay({ onClose, onEnded }: { onClose: () => void; onEn
         src={TRAILER_URL}
         poster={poster}
         playsInline
-        autoPlay
         controls={false}
         preload="auto"
         onTimeUpdate={(e) => {
@@ -112,8 +102,7 @@ export function TrailerOverlay({ onClose, onEnded }: { onClose: () => void; onEn
       />
       <div className="trailer-vignette" aria-hidden="true" />
       <div className="trailer-tap" onClick={onStageTap} />
-      {needSound && <div className="trailer-hint">Tocca per l&apos;audio</div>}
-      {paused && !needSound && <div className="trailer-paused" aria-hidden="true">❚❚</div>}
+      {paused && <div className="trailer-paused" aria-hidden="true">❚❚</div>}
       <button type="button" className="trailer-close" onClick={close} aria-label="Chiudi trailer">
         <X size={22} />
       </button>
