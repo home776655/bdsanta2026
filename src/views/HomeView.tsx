@@ -172,15 +172,23 @@ function HomeMain({ onNavigate }: HomeViewProps) {
       // Fresh page load, welcome already seen: try to autoplay, else ask for a tap.
       musicStarted.current = true;
       startHomeMusic({ tryAutoplay: true });
+      // Only "really playing" counts: currentTime must advance. `paused` alone is not enough, because it
+      // turns false as soon as play() is called, even when the browser later rejects it (slow phones).
       const t0 = Date.now();
+      let startTime: number | null = null;
+      let advanced = 0;
       const timer = setInterval(() => {
         const a = getHomeMusicElement();
         const elapsed = Date.now() - t0;
-        if (a && elapsed >= 400) {
+        if (a && !a.paused && a.readyState >= 2) {
+          if (startTime === null) startTime = a.currentTime;
+          else if (a.currentTime - startTime > 0.15) advanced += 1;
+        }
+        if (advanced >= 2) {
+          clearInterval(timer); // autoplay allowed: no pop-up
+        } else if (elapsed >= 1500 && (a || elapsed >= 4000)) {
           clearInterval(timer);
-          if (a.paused) setReturningOpen(true);
-        } else if (elapsed >= 2500) {
-          clearInterval(timer); // no music file: nothing to unlock
+          setReturningOpen(true);
         }
       }, 150);
       return () => clearInterval(timer);
