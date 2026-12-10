@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -10,12 +10,14 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import type { AppRoute } from '../types';
-import { startHomeMusic, stopGameMusic, setGameMusicPaused } from '../utils/gameMusic';
+import { startHomeMusic, stopGameMusic, setGameMusicPaused, playHomeMusicNow, getHomeMusicElement } from '../utils/gameMusic';
 import { TrailerOverlay, useTrailerExists } from '../components/TrailerOverlay';
 import { HomeWave } from '../home/HomeWave';
 import { Karaoke } from '../home/Karaoke';
+import { SongProgress } from '../home/SongProgress';
 import { KaraokeEditor } from '../home/KaraokeEditor';
-import { WelcomePopup, welcomePending } from '../home/WelcomePopup';
+import { WelcomePopup, welcomePending, returningVisitPending, consumeFreshHomeLoad } from '../home/WelcomePopup';
+import { primeAnalyserContext } from '../home/audioAnalyser';
 
 // Read at import time: the router rewrites the URL right after the first render.
 const KARAOKE_EDIT =
@@ -144,6 +146,9 @@ export function HomeView({ onNavigate }: HomeViewProps) {
 
 function HomeMain({ onNavigate }: HomeViewProps) {
   const [welcomeOpen, setWelcomeOpen] = useState(welcomePending);
+  const [probing] = useState(returningVisitPending);
+  const [returningOpen, setReturningOpen] = useState(false);
+  const musicStarted = useRef(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const baseUrl = import.meta.env.BASE_URL;
   const trailerAvailable = useTrailerExists();
@@ -157,10 +162,42 @@ function HomeMain({ onNavigate }: HomeViewProps) {
     setGameMusicPaused(false);
   };
 
-  useEffect(() => () => stopGameMusic(), []);
   useEffect(() => {
-    if (!welcomeOpen) startHomeMusic();
-  }, [welcomeOpen]);
+    consumeFreshHomeLoad();
+    return () => stopGameMusic();
+  }, []);
+  useEffect(() => {
+    if (welcomeOpen) return undefined;
+    if (probing) {
+      // Fresh page load, welcome already seen: try to autoplay, else ask for a tap.
+      musicStarted.current = true;
+      startHomeMusic({ tryAutoplay: true });
+      const t0 = Date.now();
+      const timer = setInterval(() => {
+        const a = getHomeMusicElement();
+        const elapsed = Date.now() - t0;
+        if (a && elapsed >= 400) {
+          clearInterval(timer);
+          if (a.paused) setReturningOpen(true);
+        } else if (elapsed >= 2500) {
+          clearInterval(timer); // no music file: nothing to unlock
+        }
+      }, 150);
+      return () => clearInterval(timer);
+    }
+    if (!musicStarted.current) {
+      musicStarted.current = true;
+      startHomeMusic();
+    }
+    return undefined;
+  }, [welcomeOpen, probing]);
+
+  // Click handler of START / OK in the returning pop-up: play() runs synchronously in the tap.
+  const finishReturning = () => {
+    primeAnalyserContext();
+    playHomeMusicNow();
+    setReturningOpen(false);
+  };
 
   const markFailed = (key: string) => {
     setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
@@ -169,6 +206,9 @@ function HomeMain({ onNavigate }: HomeViewProps) {
   return (
     <div className="stack home-stack" style={{ gap: 12 }}>
       {welcomeOpen && <WelcomePopup onDone={() => setWelcomeOpen(false)} />}
+      {returningOpen && (
+        <WelcomePopup returning onTrailer={() => setGameMusicPaused(true)} onDone={finishReturning} />
+      )}
       {trailerOpen && <TrailerOverlay onClose={closeTrailer} />}
       {/* Compact Hero Header (No top CTA buttons) */}
       <section className="home-hero home-hero-compact">
@@ -206,6 +246,7 @@ function HomeMain({ onNavigate }: HomeViewProps) {
             </button>
           )}
           <Karaoke />
+          <SongProgress />
         </div>
       </section>
 

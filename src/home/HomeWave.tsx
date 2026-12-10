@@ -26,6 +26,8 @@ export function HomeWave() {
     const minDt = 1000 / (isLowEnd() ? 30 : 60) - 2;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const vals = new Float32Array(BARS);
+    const peak = new Float32Array(BARS).fill(0.3); // slow adaptive peak per bar (fast attack, ~2 s release)
+    const slow = new Float32Array(BARS); // slow average of the normalised level (transient reference)
     let data: Uint8Array<ArrayBuffer> | null = null;
     let raf = 0;
     let last = 0;
@@ -34,6 +36,7 @@ export function HomeWave() {
     let analyserEl: HTMLMediaElement | null = null;
     let analyser: AnalyserNode | null = null;
     let lastTry = 0;
+    let lastLive = 0;
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -74,15 +77,30 @@ export function HomeWave() {
         if (!data || data.length !== analyser.frequencyBinCount) data = new Uint8Array(analyser.frequencyBinCount);
         analyser.getByteFrequencyData(data);
         let sum = 0;
-        const useBins = Math.floor(data.length * 0.75);
-        // Mirror the spectrum: bass in the centre, highs towards both edges.
+        const maxBin = Math.floor(data.length * 0.75);
+        const dt = Math.min(100, now - (lastLive || now - 16));
+        lastLive = now;
+        const decay = Math.exp(-dt / 2000);
+        const slowK = 1 - Math.exp(-dt / 500);
+        const up = 1 - Math.exp(-dt / 25);
+        const down = 1 - Math.exp(-dt / 130);
+        // Mirror the spectrum: bass in the centre, highs towards both edges. Each bar averages its bin band.
+        const binAt = (d: number) => 1 + (maxBin - 1) * Math.pow(Math.min(1, d), 2);
         for (let i = 0; i < BARS; i += 1) {
           const d = dist(i);
-          const bin = Math.floor(Math.pow(d, 1.4) * useBins);
-          const v = data[bin] / 255;
-          sum += v;
-          const target = Math.min(1, v * 1.25 * env(d));
-          vals[i] += (target - vals[i]) * 0.45;
+          const lo = Math.floor(binAt(d));
+          const hi = Math.max(lo + 1, Math.floor(binAt(d + 1 / HALF)));
+          let acc = 0;
+          for (let k = lo; k < hi && k < data.length; k += 1) acc += data[k];
+          const level = acc / (hi - lo) / 255;
+          sum += level;
+          peak[i] = Math.max(level, peak[i] * decay, 0.2);
+          const n = level / peak[i];
+          slow[i] += (n - slow[i]) * slowK;
+          const raw = 0.55 * n + 0.9 * Math.max(0, n - slow[i]);
+          const curved = Math.pow(Math.min(1, raw), 1.6);
+          const target = Math.min(1, curved * env(d) * 1.05);
+          vals[i] += (target - vals[i]) * (target > vals[i] ? up : down);
         }
         live = sum > 0.05;
       }

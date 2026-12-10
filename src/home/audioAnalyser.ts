@@ -17,8 +17,10 @@ function getCtx(): AudioContext | null {
     }
     ctx = new C();
     analyser = ctx.createAnalyser();
-    analyser.fftSize = 128;
-    analyser.smoothingTimeConstant = 0.78;
+    analyser.fftSize = 1024;
+    analyser.smoothingTimeConstant = 0.5;
+    analyser.minDecibels = -90;
+    analyser.maxDecibels = -15;
     analyser.connect(ctx.destination);
   } catch {
     failed = true;

@@ -23,11 +23,32 @@ export interface GameMusicOptions {
   url?: string;
   /** localStorage key: when set, the position is saved (memory + storage) and restored on the next start. */
   resumeKey?: string;
+  /** Try play() even without a user gesture yet (the browser may allow or reject it). */
+  tryAutoplay?: boolean;
 }
 
 /** Home page music: public/audio/music/home.mp3, resumes from the last position. */
-export function startHomeMusic(): void {
-  startGameMusic(HOME_MUSIC_ID, { url: getMusicUrl('music/home.mp3'), resumeKey: HOME_MUSIC_STORAGE_KEY });
+export function startHomeMusic(opts: { tryAutoplay?: boolean } = {}): void {
+  startGameMusic(HOME_MUSIC_ID, {
+    url: getMusicUrl('music/home.mp3'),
+    resumeKey: HOME_MUSIC_STORAGE_KEY,
+    tryAutoplay: opts.tryAutoplay,
+  });
+}
+
+/**
+ * Call synchronously inside a click/tap handler (no await before): marks the page as gestured, unpauses and
+ * calls audio.play() right away so mobile browsers accept it. Starts the Home music if it is not open yet.
+ */
+export function playHomeMusicNow(): void {
+  everGestured = true;
+  if (gameId !== HOME_MUSIC_ID) {
+    startHomeMusic();
+    return;
+  }
+  paused = false;
+  gestured = true;
+  sync();
 }
 
 const positions = new Map<string, number>();
@@ -236,7 +257,7 @@ export function startGameMusic(id: string, opts: GameMusicOptions = {}): void {
   muted = isGlobalAudioMuted();
   const gen = generation;
   // A gesture before this view opened (Back, logo, card tap) already unlocked autoplay.
-  gestured = pageHasUserActivation();
+  gestured = pageHasUserActivation() || opts.tryAutoplay === true;
 
   const onGesture = () => {
     everGestured = true;
@@ -313,6 +334,34 @@ export function getHomeMusicTime(): number | null {
   const a = getHomeMusicElement();
   if (!a || a.paused || muted) return null;
   return Number.isFinite(a.currentTime) ? a.currentTime : null;
+}
+
+/** Duration (s) of the Home music once its metadata is loaded, else null. */
+export function getHomeMusicDuration(): number | null {
+  const a = getHomeMusicElement();
+  return a && Number.isFinite(a.duration) && a.duration > 0 ? a.duration : null;
+}
+
+/** Position (s) of the Home music even when paused (progress bar), else null. */
+export function getHomeMusicPosition(): number | null {
+  const a = getHomeMusicElement();
+  return a && Number.isFinite(a.currentTime) ? a.currentTime : null;
+}
+
+/** Seek the Home music (clamped to the duration) and update the saved resume position. Returns false if not loaded. */
+export function seekHomeMusic(sec: number): boolean {
+  const a = getHomeMusicElement();
+  if (!a || !Number.isFinite(sec)) return false;
+  const d = a.duration;
+  const max = Number.isFinite(d) && d > 0 ? d : Infinity;
+  const t = Math.max(0, Math.min(sec, max));
+  try {
+    a.currentTime = t;
+  } catch {
+    return false;
+  }
+  saveMusicPosition();
+  return true;
 }
 
 /** Call when the game is closed. */

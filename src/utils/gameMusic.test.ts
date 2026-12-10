@@ -164,6 +164,31 @@ describe('gameMusic', () => {
     expect(gm2.loadMusicPosition(gm2.HOME_MUSIC_STORAGE_KEY)).toBe(12);
   });
 
+  it('seekHomeMusic seeks, clamps, saves the resume position and ignores a missing music', async () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+    });
+    expect(gm.seekHomeMusic(5)).toBe(false);
+    gm.startHomeMusic();
+    await flush();
+    gesture();
+    await flush();
+    FakeAudio.last!.duration = 100;
+    expect(gm.getHomeMusicDuration()).toBe(100);
+    expect(gm.seekHomeMusic(37)).toBe(true);
+    expect(FakeAudio.last!.currentTime).toBe(37);
+    expect(store.get(gm.HOME_MUSIC_STORAGE_KEY)).toBe('37');
+    expect(gm.getHomeMusicTime()).toBe(37);
+    gm.seekHomeMusic(500);
+    expect(FakeAudio.last!.currentTime).toBe(100);
+    gm.seekHomeMusic(-4);
+    expect(FakeAudio.last!.currentTime).toBe(0);
+    expect(gm.seekHomeMusic(NaN)).toBe(false);
+    gm.stopGameMusic();
+  });
+
   it('games without resumeKey do not touch storage', async () => {
     const setItem = vi.fn();
     vi.stubGlobal('localStorage', { getItem: () => null, setItem });
