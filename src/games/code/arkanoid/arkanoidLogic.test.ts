@@ -49,7 +49,7 @@ describe('lives and stars', () => {
   });
   it('stars by time, capped by lost lives', () => {
     expect(starsForLevel(1, 30, 0)).toBe(3);
-    expect(starsForLevel(1, 60, 0)).toBe(2);
+    expect(starsForLevel(1, 100, 0)).toBe(2);
     expect(starsForLevel(1, 200, 0)).toBe(1);
     expect(starsForLevel(1, 30, 2)).toBe(2);
   });

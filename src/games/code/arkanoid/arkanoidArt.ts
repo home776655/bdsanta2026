@@ -286,31 +286,117 @@ export function makePaddleSprite(w: number, h: number, scale: number, label: str
   return c;
 }
 
-/** White-gold glowing orb. */
+/** Glowing energy orb: soft halo, hot white core, tinted body, specular dot and a thin rim light. */
 export function makeBallSprite(r: number, golden: boolean, scale: number): HTMLCanvasElement {
-  const size = r * 7;
+  const size = r * 8;
   const c = mkCanvas(size * scale, size * scale);
   const ctx = c.getContext('2d');
   if (!ctx) return c;
   ctx.scale(scale, scale);
   const m = size / 2;
-  const halo = ctx.createRadialGradient(m, m, r * 0.5, m, m, m);
-  halo.addColorStop(0, golden ? 'rgba(255,190,60,0.85)' : 'rgba(255,236,170,0.7)');
-  halo.addColorStop(0.35, golden ? 'rgba(255,150,20,0.32)' : 'rgba(255,214,120,0.26)');
-  halo.addColorStop(1, 'rgba(255,200,80,0)');
+  const tint = golden ? '255,176,40' : '90,210,255';
+  const halo = ctx.createRadialGradient(m, m, r * 0.4, m, m, m);
+  halo.addColorStop(0, `rgba(${tint},0.75)`);
+  halo.addColorStop(0.3, `rgba(${tint},0.28)`);
+  halo.addColorStop(1, `rgba(${tint},0)`);
   ctx.fillStyle = halo;
   ctx.fillRect(0, 0, size, size);
-  const body = ctx.createRadialGradient(m - r * 0.35, m - r * 0.4, r * 0.1, m, m, r);
+  const body = ctx.createRadialGradient(m - r * 0.3, m - r * 0.35, r * 0.05, m, m, r);
   body.addColorStop(0, '#FFFFFF');
-  body.addColorStop(0.45, golden ? '#FFE08A' : '#FFF6D6');
-  body.addColorStop(1, golden ? '#D98A10' : '#E8B84A');
+  body.addColorStop(0.4, golden ? '#FFF0B8' : '#E6FAFF');
+  body.addColorStop(0.8, golden ? '#F3A81C' : '#4CC9F0');
+  body.addColorStop(1, golden ? '#B86A06' : '#1D6FB8');
   ctx.fillStyle = body;
   ctx.beginPath();
   ctx.arc(m, m, r, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(120,70,0,0.45)';
-  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = golden ? 'rgba(255,230,150,0.8)' : 'rgba(190,240,255,0.8)';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.arc(m, m, r - 0.4, Math.PI * 0.1, Math.PI * 0.9);
   ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.beginPath();
+  ctx.ellipse(m - r * 0.35, m - r * 0.42, r * 0.28, r * 0.17, -0.6, 0, Math.PI * 2);
+  ctx.fill();
+  return c;
+}
+
+/** Soft round bokeh disc with a bright rim, for the parallax layer. */
+export function makeBokehSprite(r: number, rgb: string, scale: number): HTMLCanvasElement {
+  const size = r * 2 + 2;
+  const c = mkCanvas(size * scale, size * scale);
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+  ctx.scale(scale, scale);
+  const m = size / 2;
+  const g = ctx.createRadialGradient(m, m, r * 0.1, m, m, r);
+  g.addColorStop(0, `rgba(${rgb},0.10)`);
+  g.addColorStop(0.78, `rgba(${rgb},0.16)`);
+  g.addColorStop(0.92, `rgba(${rgb},0.34)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(m, m, r, 0, Math.PI * 2);
+  ctx.fill();
+  return c;
+}
+
+/** Wide soft light pool (paddle glow on the floor, impact flares). */
+export function makeLightSprite(w: number, h: number, rgb: string, scale: number): HTMLCanvasElement {
+  const c = mkCanvas(w * scale, h * scale);
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+  ctx.scale(scale, scale);
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(1, h / w);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w / 2);
+  g.addColorStop(0, `rgba(${rgb},0.55)`);
+  g.addColorStop(0.5, `rgba(${rgb},0.16)`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = g;
+  ctx.fillRect(-w / 2, -w / 2, w, w);
+  return c;
+}
+
+/** Power-up capsule: glossy glass pill with a glowing core and the engraved label. */
+export function makeCapsuleSprite(w: number, h: number, color: string, label: string, scale: number): HTMLCanvasElement {
+  const pad = 8;
+  const c = mkCanvas((w + pad * 2) * scale, (h + pad * 2) * scale);
+  const ctx = c.getContext('2d');
+  if (!ctx) return c;
+  ctx.scale(scale, scale);
+  ctx.translate(pad, pad);
+  ctx.save();
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
+  ctx.fillStyle = color;
+  rr(ctx, 0, 0, w, h, h / 2);
+  ctx.fill();
+  ctx.restore();
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, '#FFFFFF');
+  g.addColorStop(0.22, color);
+  g.addColorStop(0.8, color);
+  g.addColorStop(1, '#0B1226');
+  ctx.fillStyle = g;
+  rr(ctx, 0.5, 0.5, w - 1, h - 1, h / 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(6,14,30,0.62)';
+  rr(ctx, 3, 3.2, w - 6, h - 6.4, (h - 6.4) / 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  rr(ctx, h * 0.45, 1.6, w - h * 0.9, 2.2, 1.1);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+  ctx.lineWidth = 0.8;
+  rr(ctx, 0.5, 0.5, w - 1, h - 1, h / 2);
+  ctx.stroke();
+  ctx.font = '800 9.5px "JetBrains Mono", ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#F8FDFF';
+  ctx.fillText(label, w / 2, h / 2 + 0.6);
   return c;
 }
 
@@ -400,6 +486,24 @@ export function makeBackground(pw: number, ph: number): HTMLCanvasElement {
     ctx.lineTo(pw, y);
     ctx.stroke();
   }
+
+  // soft volumetric light shafts from the far end (depth haze)
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const [dx, wd, al] of [[-0.18, 0.1, 0.05], [0.04, 0.16, 0.06], [0.2, 0.08, 0.04]] as const) {
+    const sg = ctx.createLinearGradient(0, vy, 0, ph);
+    sg.addColorStop(0, `rgba(120,200,255,${al})`);
+    sg.addColorStop(1, 'rgba(120,200,255,0)');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.moveTo(vx + dx * pw * 0.1 - pw * 0.01, vy);
+    ctx.lineTo(vx + dx * pw * 0.1 + pw * 0.01, vy);
+    ctx.lineTo(vx + dx * pw + pw * wd, ph);
+    ctx.lineTo(vx + dx * pw - pw * wd, ph);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
 
   // far glow and vignette
   const glow = ctx.createRadialGradient(vx, vy, 4, vx, vy, pw * 0.7);

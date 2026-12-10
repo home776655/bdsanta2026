@@ -18,6 +18,22 @@ export interface BrickSpec {
   h: number;
   kind: BrickKind;
   hp: number;
+  /** Optional sinusoidal motion: amplitude (world px), period (s), phase (rad). */
+  move?: BrickMove;
+}
+
+export interface BrickMove {
+  ax: number;
+  ay?: number;
+  period: number;
+  phase?: number;
+}
+
+/** Offset of a moving brick at time t (0 when it does not move). */
+export function brickMotion(move: BrickMove | undefined, t: number): { dx: number; dy: number } {
+  if (!move) return { dx: 0, dy: 0 };
+  const a = (t / move.period) * Math.PI * 2 + (move.phase ?? 0);
+  return { dx: Math.sin(a) * move.ax, dy: Math.cos(a) * (move.ay ?? 0) };
 }
 
 export const LEVEL_NAMES: readonly string[] = [
@@ -30,11 +46,11 @@ export const LEVEL_NAMES: readonly string[] = [
 
 /** Seconds to clear a level: [3 stars if <=, 2 stars if <=]. Else 1 star. */
 export const STAR_TIMES_SEC: readonly (readonly [number, number])[] = [
-  [45, 80],
-  [55, 95],
-  [65, 110],
-  [75, 125],
-  [90, 150],
+  [75, 120],
+  [100, 150],
+  [115, 165],
+  [125, 180],
+  [140, 200],
 ];
 
 export function starsForLevel(level: number, seconds: number, livesLost: number): 1 | 2 | 3 {
@@ -52,12 +68,13 @@ export function livesAfterClear(lives: number): number {
 export function buildLevel(level: number): BrickSpec[] {
   const out: BrickSpec[] = [];
   const W = WORLD_W;
-  const add = (x: number, y: number, w: number, h: number, kind: BrickKind, hp: number) =>
-    out.push({ x, y, w, h, kind, hp });
+  const add = (x: number, y: number, w: number, h: number, kind: BrickKind, hp: number, move?: BrickMove) =>
+    out.push(move ? { x, y, w, h, kind, hp, move } : { x, y, w, h, kind, hp });
   const Y0 = 62;
 
   if (level <= 1) {
-    const kinds: BrickKind[] = ['Allucinazione', 'Bias', 'Over-Hype', 'Token', 'Allucinazione'];
+    // 7 rows of single-hit tiles: a gentle first wall that still lasts about a minute.
+    const kinds: BrickKind[] = ['Bias', 'Allucinazione', 'Over-Hype', 'Token', 'Allucinazione', 'Over-Hype', 'Bias'];
     const cols = 6;
     const padX = 14;
     const gap = 6;
@@ -66,7 +83,7 @@ export function buildLevel(level: number): BrickSpec[] {
       for (let c = 0; c < cols; c += 1) add(padX + c * (bw + gap), Y0 + r * 28, bw, 22, kinds[r], 1);
     }
   } else if (level === 2) {
-    const counts = [1, 3, 5, 7, 7, 5];
+    const counts = [1, 3, 5, 7, 7, 7, 5, 3];
     const bw = 40;
     const gap = 6;
     counts.forEach((count, r) => {
@@ -75,7 +92,7 @@ export function buildLevel(level: number): BrickSpec[] {
       for (let c = 0; c < count; c += 1) {
         const edge = c === 0 || c === count - 1 || r === 0;
         const kind: BrickKind = edge ? 'Bias' : r % 2 === 0 ? 'Allucinazione' : 'Over-Hype';
-        add(sx + c * (bw + gap), Y0 + r * 28, bw, 22, kind, edge ? 2 : 1);
+        add(sx + c * (bw + gap), Y0 + r * 28, bw, 22, kind, edge || r === 3 || r === 4 ? 2 : 1);
       }
     });
   } else if (level === 3) {
@@ -83,39 +100,44 @@ export function buildLevel(level: number): BrickSpec[] {
     const padX = 14;
     const gap = 6;
     const bw = (W - padX * 2 - gap * (cols - 1)) / cols;
-    for (let r = 0; r < 6; r += 1) {
+    for (let r = 0; r < 8; r += 1) {
       for (let c = 0; c < cols; c += 1) {
-        if (r >= 2 && r <= 4 && (c === 2 || c === 3)) continue;
-        const armored = r === 0 || c === 0 || c === cols - 1;
-        const kind: BrickKind = r === 0 ? 'Over-Hype' : c === 0 || c === cols - 1 ? 'Bias' : 'Allucinazione';
+        if (r >= 2 && r <= 5 && (c === 2 || c === 3)) continue;
+        const armored = r === 0 || r === 7 || c === 0 || c === cols - 1;
+        const kind: BrickKind = r === 0 || r === 7 ? 'Over-Hype' : c === 0 || c === cols - 1 ? 'Bias' : 'Allucinazione';
         add(padX + c * (bw + gap), Y0 + r * 28, bw, 22, kind, armored ? 2 : 1);
       }
     }
   } else if (level === 4) {
+    // Token grid: checkerboard, tougher rows, and two lanes that slide sideways (all bricks of a lane move together).
     const cols = 7;
-    const rows = 7;
-    const padX = 12;
+    const rows = 9;
+    const padX = 16;
     const gap = 5;
     const bw = (W - padX * 2 - gap * (cols - 1)) / cols;
     const kinds: BrickKind[] = ['Token', 'Over-Hype', 'Bias', 'Allucinazione'];
     for (let r = 0; r < rows; r += 1) {
+      const lane = r === 3 || r === 6;
       for (let c = 0; c < cols; c += 1) {
-        if ((r + c) % 2 === 1 && r > 0 && r < rows - 1) continue;
-        add(padX + c * (bw + gap), Y0 + r * 26, bw, 20, kinds[(r + c) % kinds.length], r <= 1 || (r === 3 && c % 2 === 0) ? 2 : 1);
+        if (!lane && (r + c) % 2 === 1 && r > 0 && r < rows - 1) continue;
+        const hp = lane ? 2 : r <= 2 || r >= rows - 4 || (r === 4 && c % 2 === 0) ? 2 : 1;
+        add(padX + c * (bw + gap), Y0 + r * 26, bw, 20, lane ? 'Token' : kinds[(r + c) % kinds.length], hp,
+          lane ? { ax: 11, period: 5.2, phase: r === 3 ? 0 : Math.PI } : undefined);
       }
     }
   } else {
-    add(W / 2 - 34, Y0 + 82, 68, 68, 'Core', 8);
-    for (let i = 0; i < 5; i += 1) add(9 + i * 70, Y0, 62, 22, i % 2 ? 'Over-Hype' : 'Bias', 2);
+    add(W / 2 - 34, Y0 + 82, 68, 68, 'Core', 16);
+    for (let i = 0; i < 5; i += 1) add(9 + i * 70, Y0, 62, 22, i % 2 ? 'Over-Hype' : 'Bias', 3);
     const sideY = [Y0 + 38, Y0 + 66, Y0 + 94, Y0 + 122];
     sideY.forEach((y, i) => {
       const kind: BrickKind = i % 2 ? 'Token' : 'Allucinazione';
-      add(14, y, 52, 22, kind, 2);
-      add(W - 14 - 52, y, 52, 22, kind, 2);
+      add(14, y, 52, 22, kind, 3);
+      add(W - 14 - 52, y, 52, 22, kind, 3);
     });
-    add(80, Y0 + 90, 48, 22, 'Bias', 1);
-    add(W - 80 - 48, Y0 + 90, 48, 22, 'Bias', 1);
-    for (let i = 0; i < 5; i += 1) add(9 + i * 70, Y0 + 166, 62, 22, i % 2 ? 'Token' : 'Allucinazione', 2);
+    add(80, Y0 + 90, 48, 22, 'Bias', 2);
+    add(W - 80 - 48, Y0 + 90, 48, 22, 'Bias', 2);
+    for (let i = 0; i < 5; i += 1) add(9 + i * 70, Y0 + 166, 62, 22, i % 2 ? 'Token' : 'Allucinazione', 3);
+    for (let i = 0; i < 5; i += 1) add(9 + i * 70, Y0 + 194, 62, 22, i % 2 ? 'Bias' : 'Over-Hype', 2, { ax: 5, period: 4.2, phase: i * 0.0 });
   }
   return out;
 }
@@ -240,6 +262,14 @@ export function crackStage(hp: number, maxHp: number): number {
   if (maxHp <= 1 || hp >= maxHp) return 0;
   const lost = (maxHp - hp) / maxHp;
   return lost >= 0.6 ? 2 : 1;
+}
+
+export const POWERUP_DROP = 0.12;
+export const LASER_COOLDOWN = 0.34;
+
+/** A broken brick drops a capsule rarely, never while another capsule falls or a power-up is active. */
+export function shouldDropCapsule(rand: number, capsOnScreen: number, activeBoosts: number): boolean {
+  return capsOnScreen === 0 && activeBoosts === 0 && rand < POWERUP_DROP;
 }
 
 export function randomPowerUp(rand: number): PowerUpKind {

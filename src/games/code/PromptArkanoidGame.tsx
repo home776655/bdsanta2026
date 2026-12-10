@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { ChevronRight, Music, RotateCcw, Sparkles, Star, Trophy, Volume2, VolumeX } from 'lucide-react';
+import { ChevronRight, RotateCcw, Sparkles, Star, Trophy } from 'lucide-react';
 import { ArcadeStage } from '../../components/ArcadeStage';
 import { pollPrimaryGamepad } from '../../hooks/useGamepad';
 import { AdaptiveQualityMonitor } from '../../utils/adaptiveQuality';
@@ -14,6 +14,9 @@ import {
   SPRITE_PADDING,
   SpriteCache,
   drawCore,
+  makeBokehSprite,
+  makeCapsuleSprite,
+  makeLightSprite,
   makeBackground,
   makeBallSprite,
   makeBrickSprite,
@@ -22,8 +25,10 @@ import {
 import {
   LEVEL_COUNT,
   LEVEL_NAMES,
+  LASER_COOLDOWN,
   START_LIVES,
   WORLD_W,
+  brickMotion,
   ballSpeedForLevel,
   buildLevel,
   circleCircleHit,
@@ -37,10 +42,11 @@ import {
   paddleBounce,
   randomPowerUp,
   reflect,
+  shouldDropCapsule,
   starsForLevel,
   stepDockTimer,
 } from './arkanoid/arkanoidLogic';
-import type { BrickKind, Hit, PowerUpKind } from './arkanoid/arkanoidLogic';
+import type { BrickKind, BrickMove, Hit, PowerUpKind } from './arkanoid/arkanoidLogic';
 
 const BEST_KEY = 'arkanoid:best';
 const BEST_SCORE_KEY = 'arkanoid:bestscore';
@@ -68,6 +74,9 @@ interface Brick {
   hp: number;
   maxHp: number;
   flash: number;
+  ox: number;
+  oy: number;
+  move?: BrickMove;
 }
 interface Ball {
   x: number;
@@ -111,6 +120,19 @@ interface Shard {
   color: string;
 }
 
+const BOKEH = Array.from({ length: 16 }, (_, i) => {
+  const f = (n: number) => ((Math.sin(i * 91.7 + n * 13.3) * 43758.5453) % 1 + 1) % 1;
+  const depth = 0.25 + f(1) * 0.75;
+  return {
+    x: f(2) * WORLD_W,
+    y: f(3) * 700,
+    r: 6 + depth * 16,
+    depth,
+    speed: 2 + depth * 7,
+    rgb: i % 3 === 0 ? '120,190,255' : i % 3 === 1 ? '90,230,230' : '190,140,255',
+  };
+});
+
 type Phase = 'playing' | 'cleared' | 'lost';
 
 interface Card {
@@ -127,8 +149,13 @@ interface Card {
   lives: number;
 }
 
+function hexRgb(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  return `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+}
+
 function makeBricks(level: number): Brick[] {
-  return buildLevel(level).map((b, i) => ({ id: i + 1, ...b, maxHp: b.hp, flash: 0 }));
+  return buildLevel(level).map((b, i) => ({ id: i + 1, ...b, maxHp: b.hp, flash: 0, ox: b.x, oy: b.y }));
 }
 
 function dockedBall(x: number, y: number): Ball {
@@ -145,10 +172,6 @@ export function PromptArkanoidGame() {
   const pausedRef = useRef(false);
   pausedRef.current = paused;
   const startedRef = useRef(false);
-  const [musicOn, setMusicOn] = useState(true);
-  const [sfxOn, setSfxOn] = useState(true);
-  const sfxRef = useRef(true);
-  sfxRef.current = sfxOn;
   const [card, setCard] = useState<Card | null>(null);
   const cardRef = useRef<Card | null>(null);
   cardRef.current = card;
@@ -185,6 +208,8 @@ export function PromptArkanoidGame() {
     toast: LEVEL_NAMES[0],
     toastT: 2.2,
     toastColor: '#F6E29C',
+    clearT: -1,
+    pending: null as Card | null,
     pScale: 1,
     glow: true,
   });
@@ -211,6 +236,8 @@ export function PromptArkanoidGame() {
     s.levelTime = 0;
     s.livesLost = 0;
     s.levelStartScore = s.score;
+    s.clearT = -1;
+    s.pending = null;
     s.toast = LEVEL_NAMES[level - 1];
     s.toastColor = '#F6E29C';
     s.toastT = 2.2;
@@ -261,7 +288,7 @@ export function PromptArkanoidGame() {
       s.launchedOnce = true;
       s.dock = 0;
       s.recoil = 3;
-      if (sfxRef.current) synthRef.current?.playBlip(true);
+      synthRef.current?.playBlip(true);
     }
   }, []);
 
@@ -280,8 +307,8 @@ export function PromptArkanoidGame() {
     };
   }, [startLevel]);
   useEffect(() => {
-    synthRef.current?.setLocalMuted(paused || !musicOn);
-  }, [paused, musicOn]);
+    synthRef.current?.setLocalMuted(paused);
+  }, [paused]);
 
   // Keyboard
   useEffect(() => {
@@ -434,8 +461,8 @@ export function PromptArkanoidGame() {
       const broken = b.hp <= 0;
       s.score += broken ? (b.kind === 'Core' ? 500 : 100) : 40;
       spawnDebris(s, b, hx, hy, broken, tint);
-      if (sfxRef.current) fxRef.current?.playBrickImpact(b.kind, broken);
-      if (broken && b.kind !== 'Core' && Math.random() < 0.24) {
+      fxRef.current?.playBrickImpact(b.kind, broken);
+      if (broken && b.kind !== 'Core' && shouldDropCapsule(Math.random(), s.caps.length, (s.rag > 0 ? 1 : 0) + (s.laser > 0 ? 1 : 0) + (s.fine > 0 ? 1 : 0))) {
         s.caps.push({ x: b.x + b.w / 2, y: b.y + b.h / 2, kind: randomPowerUp(Math.random()) });
       }
     };
@@ -457,14 +484,30 @@ export function PromptArkanoidGame() {
       const ms = mergeBestScore(sm[String(s.level)], levelScore);
       safeSetJson(BEST_SCORE_KEY, { ...sm, [String(s.level)]: ms.best });
       s.lives = livesAfterClear(s.lives);
-      if (sfxRef.current) {
+      {
         if (s.level >= LEVEL_COUNT) synthRef.current?.playWin();
         else synthRef.current?.playLevelUp();
       }
-      setCard({
+      s.pending = {
         kind: 'clear', level: s.level, campaignWin: s.level >= LEVEL_COUNT, stars, timeSec,
         score: levelScore, best: record, newBest, bestScore: ms.best, newBestScore: ms.newBest, lives: s.lives,
-      });
+      };
+      s.clearT = 0;
+      s.balls = [];
+      s.toast = s.level >= LEVEL_COUNT ? 'Ground truth raggiunta' : 'Contesto verificato';
+      s.toastColor = '#F6E29C';
+      s.toastT = 1.2;
+      const n = Math.round(46 * s.pScale);
+      for (let i = 0; i < n; i += 1) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 60 + Math.random() * 200;
+        const life = 0.7 + Math.random() * 0.7;
+        s.sparks.push({
+          x: WORLD_W / 2 + (Math.random() - 0.5) * 120, y: 150 + Math.random() * 90,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 30, life, max: life, size: 1.6 + Math.random() * 2.2,
+          color: i % 3 === 0 ? '#FFFFFF' : i % 3 === 1 ? '#F6E29C' : '#7DD3FC',
+        });
+      }
     };
 
     const tick = (now: number) => {
@@ -507,8 +550,22 @@ export function PromptArkanoidGame() {
         s.paddleW += (targetW - s.paddleW) * Math.min(1, dt * 12);
         if (Math.abs(targetW - s.paddleW) < 0.3) s.paddleW = targetW;
         s.paddleX = dragPaddle(s.paddleX, 0, s.paddleW);
-        for (const b of s.bricks) b.flash = Math.max(0, b.flash - dt);
+        for (const b of s.bricks) {
+          b.flash = Math.max(0, b.flash - dt);
+          if (b.move) {
+            const m = brickMotion(b.move, s.levelTime);
+            b.x = b.ox + m.dx;
+            b.y = b.oy + m.dy;
+          }
+        }
 
+        if (s.clearT >= 0) {
+          s.clearT += dt;
+          if (s.clearT >= 1.05 && s.pending) {
+            setCard(s.pending);
+            s.pending = null;
+          }
+        }
         for (let i = s.sparks.length - 1; i >= 0; i -= 1) {
           const p = s.sparks[i];
           p.life -= dt;
@@ -547,9 +604,9 @@ export function PromptArkanoidGame() {
 
           // laser
           if (s.laser > 0 && s.laserCd <= 0) {
-            s.laserCd = 0.26;
+            s.laserCd = LASER_COOLDOWN;
             s.lasers.push({ x: s.paddleX - s.paddleW / 2 + 7, y: PY - 8 }, { x: s.paddleX + s.paddleW / 2 - 7, y: PY - 8 });
-            if (sfxRef.current) synthRef.current?.playShoot();
+            synthRef.current?.playShoot();
           }
           for (let i = s.lasers.length - 1; i >= 0; i -= 1) {
             const lz = s.lasers[i];
@@ -592,16 +649,16 @@ export function PromptArkanoidGame() {
               if (ball.x - BALL_R < 4) {
                 ball.x = 4 + BALL_R;
                 ball.vx = Math.abs(ball.vx);
-                if (sfxRef.current) fxRef.current?.playWallTick();
+                fxRef.current?.playWallTick();
               } else if (ball.x + BALL_R > WORLD_W - 4) {
                 ball.x = WORLD_W - 4 - BALL_R;
                 ball.vx = -Math.abs(ball.vx);
-                if (sfxRef.current) fxRef.current?.playWallTick();
+                fxRef.current?.playWallTick();
               }
               if (ball.y - BALL_R < 6) {
                 ball.y = 6 + BALL_R;
                 ball.vy = Math.abs(ball.vy);
-                if (sfxRef.current) fxRef.current?.playWallTick();
+                fxRef.current?.playWallTick();
               }
               // paddle
               if (
@@ -616,7 +673,7 @@ export function PromptArkanoidGame() {
                 ball.vy = v.vy;
                 ball.y = PY - PADDLE_H / 2 - BALL_R - 0.5;
                 s.recoil = 4;
-                if (sfxRef.current) fxRef.current?.playPaddleHit();
+                fxRef.current?.playPaddleHit();
               }
               // bricks
               for (const b of s.bricks) {
@@ -656,7 +713,7 @@ export function PromptArkanoidGame() {
               s.toast = st.toast;
               s.toastColor = st.color;
               s.toastT = 1.4;
-              if (sfxRef.current) synthRef.current?.playPowerup();
+              synthRef.current?.playPowerup();
               if (c.kind === 'RAG') s.rag = 12;
               else if (c.kind === 'TEMP 0.1') s.laser = 7;
               else if (c.kind === 'FINE-TUNE') s.fine = 6;
@@ -683,7 +740,7 @@ export function PromptArkanoidGame() {
           else if (s.balls.length === 0) {
             s.lives -= 1;
             s.livesLost += 1;
-            if (sfxRef.current) synthRef.current?.playFail();
+            synthRef.current?.playFail();
             if (s.lives <= 0) {
               s.lives = 0;
               s.phase = 'lost';
@@ -732,6 +789,17 @@ export function PromptArkanoidGame() {
       }
       ctx.setTransform(L.scale, 0, 0, L.scale, L.ox, L.oy);
 
+      // parallax bokeh: far discs drift slowly, near discs move more with the paddle
+      for (let i = 0; i < BOKEH.length; i += 1) {
+        const k = BOKEH[i];
+        const spr = cache.get(`bok|${i}`, () => makeBokehSprite(k.r, k.rgb, cache.scale));
+        const yy = ((k.y + s.time * k.speed) % (L.H + 60)) - 30;
+        const xx = k.x + (s.paddleX - WORLD_W / 2) * -0.08 * k.depth + Math.sin(s.time * 0.3 + i) * 4;
+        ctx.globalAlpha = 0.5 + 0.5 * Math.sin(s.time * 0.7 + i * 1.7) * 0.5;
+        ctx.drawImage(spr, xx - k.r, yy - k.r, k.r * 2 + 2, k.r * 2 + 2);
+      }
+      ctx.globalAlpha = 1;
+
       // blinking server LEDs for depth
       for (let i = 0; i < 10; i += 1) {
         const on = Math.sin(s.time * (1.3 + i * 0.37) + i * 2.1) > 0.3;
@@ -769,43 +837,35 @@ export function PromptArkanoidGame() {
       // capsules
       for (const c of s.caps) {
         const st = POWER_STYLE[c.kind];
-        const w = 46;
-        const h = 18;
-        ctx.save();
-        ctx.shadowColor = st.color;
-        ctx.shadowBlur = s.glow ? 10 : 0;
-        const g = ctx.createLinearGradient(0, c.y - h / 2, 0, c.y + h / 2);
-        g.addColorStop(0, '#FFFFFF');
-        g.addColorStop(0.3, st.color);
-        g.addColorStop(1, '#0B1226');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.roundRect(c.x - w / 2, c.y - h / 2, w, h, 9);
-        ctx.fill();
-        ctx.restore();
-        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-        ctx.lineWidth = 0.8;
-        ctx.beginPath();
-        ctx.roundRect(c.x - w / 2 + 0.5, c.y - h / 2 + 0.5, w - 1, h - 1, 9);
-        ctx.stroke();
-        ctx.font = '800 10px "JetBrains Mono", ui-monospace, monospace';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = '#06101F';
-        ctx.fillText(st.short, c.x, c.y + 0.5);
+        const spr = cache.get(`cap|${c.kind}`, () => makeCapsuleSprite(46, 18, st.color, st.short, cache.scale));
+        const pulse = 0.85 + 0.15 * Math.sin(s.time * 9);
+        if (s.glow) {
+          const lg = cache.get(`caplight|${c.kind}`, () => makeLightSprite(90, 60, hexRgb(st.color), cache.scale));
+          ctx.globalAlpha = pulse;
+          ctx.drawImage(lg, c.x - 45, c.y - 30, 90, 60);
+          ctx.globalAlpha = 1;
+        }
+        ctx.drawImage(spr, c.x - 23 - 8, c.y - 9 - 8, 62, 34);
       }
 
-      // shards
+      // glass shards: triangles with a bright edge
       for (const p of s.shards) {
         const a = Math.min(1, (p.life / p.max) * 1.6);
         ctx.save();
         ctx.translate(p.x, p.y);
         ctx.rotate(p.rot);
-        ctx.globalAlpha = a;
+        ctx.globalAlpha = a * 0.85;
         ctx.fillStyle = p.color;
-        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
-        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, Math.max(0.8, p.h * 0.3));
+        ctx.beginPath();
+        ctx.moveTo(-p.w / 2, p.h / 2);
+        ctx.lineTo(p.w / 2, p.h / 3);
+        ctx.lineTo(-p.w * 0.1, -p.h / 2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
         ctx.restore();
       }
       ctx.globalAlpha = 1;
@@ -833,6 +893,9 @@ export function PromptArkanoidGame() {
       const pw = Math.round(s.paddleW / 2) * 2;
       const label = pw >= 110 ? 'SYSTEM PROMPT' : 'PROMPT';
       const pspr = cache.get(`pad|${pw}`, () => makePaddleSprite(pw, PADDLE_H, cache.scale, label));
+      const floorLight = cache.get('padlight', () => makeLightSprite(200, 46, '34,211,238', cache.scale));
+      const lw = pw * 1.9;
+      ctx.drawImage(floorLight, s.paddleX - lw / 2, PY - 10, lw, lw * 0.23);
       const pPad = 9;
       const yOff = s.recoil * 0.4;
       ctx.drawImage(pspr, s.paddleX - pw / 2 - pPad, PY - PADDLE_H / 2 - pPad + yOff, pw + pPad * 2, PADDLE_H + pPad * 2);
@@ -845,7 +908,7 @@ export function PromptArkanoidGame() {
       // balls
       const gold = s.fine > 0;
       const bspr = cache.get(`ball|${gold ? 1 : 0}`, () => makeBallSprite(BALL_R, gold, cache.scale));
-      const bs = BALL_R * 7;
+      const bs = BALL_R * 8;
       for (const b of s.balls) {
         if (s.glow && b.trail.length > 1) {
           ctx.globalCompositeOperation = 'lighter';
@@ -860,6 +923,24 @@ export function PromptArkanoidGame() {
           ctx.globalCompositeOperation = 'source-over';
         }
         ctx.drawImage(bspr, b.x - bs / 2, b.y - bs / 2, bs, bs);
+      }
+
+      // level clear: flash and expanding shock rings
+      if (s.clearT >= 0 && s.clearT < 1.4) {
+        const t = s.clearT;
+        if (t < 0.25) {
+          ctx.fillStyle = `rgba(255,244,214,${0.28 * (1 - t / 0.25)})`;
+          ctx.fillRect(0, 0, WORLD_W, L.H);
+        }
+        ctx.lineWidth = 2;
+        for (let k = 0; k < 3; k += 1) {
+          const rt = t - k * 0.14;
+          if (rt <= 0) continue;
+          ctx.strokeStyle = `rgba(${k === 1 ? '125,211,252' : '246,226,156'},${Math.max(0, 0.7 - rt * 0.55)})`;
+          ctx.beginPath();
+          ctx.arc(WORLD_W / 2, 190, rt * 300, 0, Math.PI * 2);
+          ctx.stroke();
+        }
       }
 
       // toast
@@ -920,7 +1001,6 @@ export function PromptArkanoidGame() {
     </div>
   );
 
-  const iconBtn: CSSProperties = { minHeight: 34, minWidth: 34, padding: 0, justifyContent: 'center', opacity: 0.85 };
   const tierTimes = card && card.kind === 'clear' ? card.best : null;
 
   return (
@@ -954,28 +1034,6 @@ export function PromptArkanoidGame() {
           {hud.laser && <span className="badge badge-amber mono">LASER</span>}
           {hud.fine && <span className="badge badge-amber mono">FINE-TUNE</span>}
           {hud.balls > 1 && <span className="badge badge-success mono">x{hud.balls}</span>}
-        </div>
-        <div style={{ position: 'absolute', top: 6, right: 6, display: 'flex', gap: 6 }}>
-          <button
-            type="button"
-            className={`btn ${musicOn ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setMusicOn((v) => !v)}
-            aria-pressed={musicOn}
-            aria-label="Attiva o disattiva musica"
-            style={iconBtn}
-          >
-            <Music size={15} />
-          </button>
-          <button
-            type="button"
-            className={`btn ${sfxOn ? 'btn-secondary' : 'btn-ghost'}`}
-            onClick={() => setSfxOn((v) => !v)}
-            aria-pressed={sfxOn}
-            aria-label="Attiva o disattiva SFX"
-            style={iconBtn}
-          >
-            {sfxOn ? <Volume2 size={15} /> : <VolumeX size={15} />}
-          </button>
         </div>
 
         {paused && !card && (
