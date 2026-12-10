@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
-import { GARGANTUA_LEVELS, MISSION_CATALOG, readMissionStars, type GargantuaMissionId } from './missionCatalog';
+import { MISSION_CATALOG, type GargantuaMissionId } from './missionCatalog';
 
 export interface GargantuaMenuProps {
   onSelect: (mission: GargantuaMissionId) => void;
@@ -80,8 +80,6 @@ export function GargantuaMenu({ onSelect }: GargantuaMenuProps) {
       }}
     >
       {MISSION_CATALOG.map((m) => {
-        const stars = readMissionStars(m.id);
-        const total = stars.reduce((a, b) => a + b, 0);
         const showImg = m.cover && !failed[m.id];
         return (
           <button
@@ -132,18 +130,11 @@ export function GargantuaMenu({ onSelect }: GargantuaMenuProps) {
                   {m.tag}
                 </span>
               </div>
-              <div style={{ padding: '7px 9px 8px', display: 'flex', flexDirection: 'column', gap: 3, height: 92, flexShrink: 0, boxSizing: 'border-box' }}>
+              <div style={{ padding: '7px 9px 8px', display: 'flex', flexDirection: 'column', gap: 3, height: 72, flexShrink: 0, boxSizing: 'border-box' }}>
                 <div className="collector-title" style={{ fontSize: '0.86rem', lineHeight: 1.15 }}>
                   {m.title}
                 </div>
                 <div style={{ fontSize: '0.64rem', color: '#94A3B8', lineHeight: 1.25 }}>{m.blurb}</div>
-                <div
-                  className="mono"
-                  aria-label={`${total} stelle su ${GARGANTUA_LEVELS * 3}`}
-                  style={{ marginTop: 'auto', fontSize: '0.7rem', fontWeight: 800, color: total > 0 ? '#F6E29C' : '#64748B', letterSpacing: '0.04em' }}
-                >
-                  {stars.map((s) => '★'.repeat(s) + '☆'.repeat(3 - s)).join(' ')}
-                </div>
               </div>
             </div>
           </button>
