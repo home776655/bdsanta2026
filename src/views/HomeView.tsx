@@ -12,6 +12,14 @@ import { BrandLogo } from '../components/BrandLogo';
 import type { AppRoute } from '../types';
 import { startHomeMusic, stopGameMusic, setGameMusicPaused } from '../utils/gameMusic';
 import { TrailerOverlay, useTrailerExists } from '../components/TrailerOverlay';
+import { HomeWave } from '../home/HomeWave';
+import { Karaoke } from '../home/Karaoke';
+import { KaraokeEditor } from '../home/KaraokeEditor';
+import { WelcomePopup, welcomePending } from '../home/WelcomePopup';
+
+// Read at import time: the router rewrites the URL right after the first render.
+const KARAOKE_EDIT =
+  typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('karaoke') === 'edit';
 
 export interface HomeViewProps {
   onNavigate: (route: AppRoute) => void;
@@ -45,7 +53,7 @@ const HOME_TILES: readonly HomeTile[] = [
     badge: 'SIGNAL',
     badgeClass: 'cat-signal',
     frameClass: 'card-frame-signal',
-    subtitle: 'Vocal UNstability Meter',
+    subtitle: 'Vocal Unstability Meter',
     route: { view: 'vu' },
     accentHex: '#00E6FF',
     borderRgba: 'rgba(0, 230, 255, 0.38)',
@@ -129,9 +137,13 @@ const HOME_TILES: readonly HomeTile[] = [
   },
 ];
 
-const WAVE_BARS = [16, 28, 42, 62, 46, 84, 58, 96, 68, 86, 48, 66, 36, 24, 16];
-
 export function HomeView({ onNavigate }: HomeViewProps) {
+  if (KARAOKE_EDIT) return <KaraokeEditor />;
+  return <HomeMain onNavigate={onNavigate} />;
+}
+
+function HomeMain({ onNavigate }: HomeViewProps) {
+  const [welcomeOpen, setWelcomeOpen] = useState(welcomePending);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const baseUrl = import.meta.env.BASE_URL;
   const trailerAvailable = useTrailerExists();
@@ -145,10 +157,10 @@ export function HomeView({ onNavigate }: HomeViewProps) {
     setGameMusicPaused(false);
   };
 
+  useEffect(() => () => stopGameMusic(), []);
   useEffect(() => {
-    startHomeMusic();
-    return () => stopGameMusic();
-  }, []);
+    if (!welcomeOpen) startHomeMusic();
+  }, [welcomeOpen]);
 
   const markFailed = (key: string) => {
     setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
@@ -156,6 +168,7 @@ export function HomeView({ onNavigate }: HomeViewProps) {
 
   return (
     <div className="stack home-stack" style={{ gap: 12 }}>
+      {welcomeOpen && <WelcomePopup onDone={() => setWelcomeOpen(false)} />}
       {trailerOpen && <TrailerOverlay onClose={closeTrailer} />}
       {/* Compact Hero Header (No top CTA buttons) */}
       <section className="home-hero home-hero-compact">
@@ -173,44 +186,26 @@ export function HomeView({ onNavigate }: HomeViewProps) {
         <div className="home-hero-scrim" aria-hidden="true" />
 
         <div className="home-hero-content home-hero-content-compact">
-          <div className="home-hero-row" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span className="home-hero-logo"><BrandLogo size={38} /></span>
-            <div style={{ textAlign: 'left' }}>
-              <div className="home-hero-eyebrow">Digital Serenity Processor · BdSanta 2026</div>
-              <h1 className="home-hero-title home-hero-title-compact">
-                Bentornato, Andrea
-              </h1>
-            </div>
+          <div className="home-hero-eyebrow">Digital Serenity Processor · BdSanta 2026</div>
+          <div className="home-hero-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+            <span className="home-hero-logo"><BrandLogo size={34} /></span>
+            <h1 className="home-hero-title home-hero-title-compact" style={{ margin: 0 }}>
+              Bentornato, Andrea
+            </h1>
           </div>
 
           <p className="home-hero-subtitle home-hero-sub-compact">
             Un passo alla volta, un decibel alla volta.
           </p>
 
-          <div className="home-hero-wave home-hero-wave-compact" style={{ height: 24, margin: '0' }} aria-hidden="true">
-            {WAVE_BARS.map((heightPct, i) => (
-              <span
-                key={i}
-                style={{
-                  width: 3,
-                  height: `${heightPct}%`,
-                  borderRadius: 99,
-                  background:
-                    i >= 5 && i <= 9
-                      ? 'linear-gradient(180deg, #F6E29C 0%, #00E6FF 55%, #D4AF37 100%)'
-                      : 'linear-gradient(180deg, rgba(0, 230, 255, 0.72), rgba(212, 175, 55, 0.36))',
-                  boxShadow:
-                    i >= 5 && i <= 9 ? '0 0 8px rgba(0, 230, 255, 0.42)' : 'none',
-                }}
-              />
-            ))}
-          </div>
+          <HomeWave />
 
           {trailerAvailable && (
             <button type="button" className="trailer-btn home-trailer-btn" onClick={openTrailer}>
               ▶ Trailer
             </button>
           )}
+          <Karaoke />
         </div>
       </section>
 

@@ -36,7 +36,8 @@ export function useTrailerExists(): boolean {
   return ok;
 }
 
-export function TrailerOverlay({ onClose }: { onClose: () => void }) {
+/** onEnded: when set, the video end calls it instead of closing (the parent shows its own buttons). */
+export function TrailerOverlay({ onClose, onEnded }: { onClose: () => void; onEnded?: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -106,7 +107,7 @@ export function TrailerOverlay({ onClose }: { onClose: () => void }) {
         }}
         onPlay={() => setPaused(false)}
         onPause={() => setPaused(!videoRef.current?.ended)}
-        onEnded={close}
+        onEnded={onEnded ?? close}
         onError={close}
       />
       <div className="trailer-vignette" aria-hidden="true" />

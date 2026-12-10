@@ -81,6 +81,22 @@ describe('gameMusic', () => {
     expect(FakeAudio.last?.volume).toBeCloseTo(Math.min(1, gm.GAME_MUSIC_VOL * trackGain(gm.getGameMusicUrl('phase-lock'))), 2);
   });
 
+  it('exposes the home music time only while it plays', async () => {
+    gm.startHomeMusic();
+    await flush();
+    expect(gm.getHomeMusicElement()).toBe(FakeAudio.last);
+    expect(gm.getHomeMusicTime()).toBeNull();
+    gesture();
+    await flush();
+    FakeAudio.last!.currentTime = 12.5;
+    expect(gm.getHomeMusicTime()).toBe(12.5);
+    gm.stopGameMusic();
+    expect(gm.getHomeMusicTime()).toBeNull();
+    gm.startGameMusic('pcb-dash');
+    await flush();
+    expect(gm.getHomeMusicElement()).toBeNull();
+  });
+
   it('stays silent and inactive when the file is missing (SPA html fallback)', async () => {
     contentType = 'text/html; charset=utf-8';
     gm.startGameMusic('hex-calm');

@@ -16,6 +16,8 @@ export type EchoSuppressorConfig = {
   marginDb: number;
   /** Suppression continues this long after the playback ended. */
   tailMs: number;
+  /** Safety: "playing" for longer than this is a stuck flag; the mic is passed through again. */
+  maxPlayingMs: number;
   /** Reference below this level is treated as "no reference signal". */
   refMinDb: number;
   initialCouplingDb: number;
@@ -40,6 +42,7 @@ export type EchoSuppressorConfig = {
 export const DEFAULT_ECHO_CONFIG: EchoSuppressorConfig = {
   marginDb: 6,
   tailMs: 250,
+  maxPlayingMs: 30000,
   refMinDb: -50,
   initialCouplingDb: 3,
   trackSpreadDb: 6,
@@ -79,6 +82,7 @@ export class EchoSuppressor {
   private suppressing = false;
   private track: { t: number; obs: number; ref: number }[] = [];
   private clock = 0;
+  private playingMs = 0;
 
   constructor(config?: Partial<EchoSuppressorConfig>) {
     this.cfg = { ...DEFAULT_ECHO_CONFIG, ...config };
@@ -116,6 +120,7 @@ export class EchoSuppressor {
     this.wasPlaying = false;
     this.initialised = false;
     this.suppressing = false;
+    this.playingMs = 0;
   }
 
   /**
@@ -135,6 +140,18 @@ export class EchoSuppressor {
       this.preLevelDb = mic;
       this.outDb = mic;
       this.initialised = true;
+    }
+
+    if (playing) {
+      this.playingMs += dt;
+      if (this.playingMs > c.maxPlayingMs) {
+        // Stuck "playing" flag: stop suppressing so the meter lives again.
+        playing = false;
+        this.wasPlaying = false;
+        this.tailLeftMs = 0;
+      }
+    } else {
+      this.playingMs = 0;
     }
 
     if (playing) {

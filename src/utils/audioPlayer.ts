@@ -1,7 +1,12 @@
 import type { PlaybackRequest, PlaybackSource } from '../types';
 import { logger } from './logger';
 import { setMusicDucked } from './musicPlayer';
-import { attachPlaybackElement, detachPlaybackElement } from './playbackTap';
+import {
+  attachPlaybackElement,
+  detachPlaybackElement,
+  ensureContextRunning,
+  isTapUsable,
+} from './playbackTap';
 
 type AudioState = {
   playing: boolean;
@@ -87,15 +92,92 @@ async function checkAudioFileExists(url: string): Promise<boolean> {
   }
 }
 
+/** Longest a phrase may take before the state is forcibly reset (no ended event, etc.). */
+const FILE_START_WATCHDOG_MS = 12000;
+const WATCHDOG_MARGIN_MS = 1000;
+const TTS_WATCHDOG_BASE_MS = 3000;
+const TTS_WATCHDOG_PER_CHAR_MS = 110;
+
+let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+/** One reusable element: it can be wrapped by createMediaElementSource only once. */
+let sharedAudio: HTMLAudioElement | null = null;
+
+function clearWatchdog(): void {
+  if (watchdogTimer !== null) {
+    clearTimeout(watchdogTimer);
+    watchdogTimer = null;
+  }
+}
+
+function clearAudioHandlers(audio: HTMLAudioElement): void {
+  audio.onended = null;
+  audio.onerror = null;
+  audio.onpause = null;
+  audio.onabort = null;
+  audio.onloadedmetadata = null;
+  audio.onplaying = null;
+}
+
+function armWatchdog(ms: number, generation: number): void {
+  clearWatchdog();
+  watchdogTimer = setTimeout(() => {
+    watchdogTimer = null;
+    if (playbackGeneration === generation && currentState.playing) {
+      logger.warn('audioPlayer', 'playback watchdog fired, resetting state');
+      finishPlayback(generation);
+    }
+  }, ms);
+}
+
+/** Single exit for every end of playback (ended, error, pause, abort, watchdog). */
+function finishPlayback(generation: number): void {
+  if (playbackGeneration !== generation) {
+    return;
+  }
+  clearWatchdog();
+  detachPlaybackElement();
+  if (currentAudio) {
+    clearAudioHandlers(currentAudio);
+    try {
+      currentAudio.pause();
+    } catch {
+      // Ignore
+    }
+    currentAudio = null;
+  }
+  if (currentUtterance) {
+    currentUtterance.onend = null;
+    currentUtterance.onerror = null;
+    currentUtterance = null;
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
+  setAudioState({ playing: false, source: null });
+}
+
+function getPlaybackElement(): HTMLAudioElement {
+  if (sharedAudio && !isTapUsable(sharedAudio)) {
+    // Wrapped by a context that is gone or not running: never audible, use a new one.
+    sharedAudio = null;
+  }
+  if (!sharedAudio) {
+    sharedAudio = new Audio();
+    sharedAudio.preload = 'auto';
+  }
+  return sharedAudio;
+}
+
 function stopActiveElements(): void {
+  clearWatchdog();
   detachPlaybackElement();
   if (currentAudio) {
     try {
-      currentAudio.onended = null;
-      currentAudio.onerror = null;
+      clearAudioHandlers(currentAudio);
       currentAudio.pause();
       currentAudio.currentTime = 0;
-      currentAudio.src = '';
     } catch {
       // Ignore cleanup errors
     }
@@ -165,25 +247,12 @@ function playWithTts(
       utterance.voice = voice;
     }
 
-    utterance.onend = () => {
-      if (currentUtterance === utterance) {
-        currentUtterance = null;
-      }
-      if (playbackGeneration === generation) {
-        setAudioState({ playing: false, source: null });
-      }
-    };
-    utterance.onerror = () => {
-      if (currentUtterance === utterance) {
-        currentUtterance = null;
-      }
-      if (playbackGeneration === generation) {
-        setAudioState({ playing: false, source: null });
-      }
-    };
+    utterance.onend = () => finishPlayback(generation);
+    utterance.onerror = () => finishPlayback(generation);
 
     currentUtterance = utterance;
     setAudioState({ playing: true, source: 'tts' });
+    armWatchdog(TTS_WATCHDOG_BASE_MS + text.length * TTS_WATCHDOG_PER_CHAR_MS, generation);
     window.speechSynthesis.speak(utterance);
     return { source: 'tts' };
   } catch (err) {
@@ -211,26 +280,32 @@ export async function playCue(
 
     if (exists) {
       try {
-        const audio = new Audio(url);
-        currentAudio = audio;
+        await ensureContextRunning();
+        if (playbackGeneration !== generation) {
+          return { source: 'silent' };
+        }
+        const audio = getPlaybackElement();
         attachPlaybackElement(audio);
+        currentAudio = audio;
 
-        audio.onended = () => {
-          if (playbackGeneration === generation) {
-            currentAudio = null;
-            detachPlaybackElement();
-            setAudioState({ playing: false, source: null });
+        audio.onended = () => finishPlayback(generation);
+        audio.onerror = () => finishPlayback(generation);
+        // pause/abort are also fired by the load of the next src (queued events of the old
+        // media), so they only count once this phrase is really playing.
+        audio.onplaying = () => {
+          audio.onpause = () => finishPlayback(generation);
+          audio.onabort = () => finishPlayback(generation);
+        };
+        audio.onloadedmetadata = () => {
+          const d = audio.duration;
+          if (d && Number.isFinite(d) && playbackGeneration === generation) {
+            armWatchdog(d * 1000 + WATCHDOG_MARGIN_MS, generation);
           }
         };
-        audio.onerror = () => {
-          if (playbackGeneration === generation) {
-            currentAudio = null;
-            detachPlaybackElement();
-            setAudioState({ playing: false, source: null });
-          }
-        };
 
+        audio.src = url;
         setAudioState({ playing: true, source: 'file' });
+        armWatchdog(FILE_START_WATCHDOG_MS, generation);
         await audio.play();
 
         if (playbackGeneration !== generation) {
@@ -239,10 +314,12 @@ export async function playCue(
         return { source: 'file' };
       } catch (err) {
         logger.debug('audioPlayer', 'Audio file playback failed, falling back to TTS', err);
-        currentAudio = null;
         if (playbackGeneration !== generation) {
           return { source: 'silent' };
         }
+        // Reset before the fallback so a rejected play() never leaves the state stuck.
+        stopActiveElements();
+        setAudioState({ playing: false, source: null });
       }
     }
   }

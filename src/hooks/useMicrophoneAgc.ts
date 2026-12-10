@@ -8,7 +8,12 @@ import {
 import type { AgcConfig, AgcStepResult } from '../types';
 import { EchoSuppressor } from '../dsp/echoSuppressor';
 import { logger } from '../utils/logger';
-import { isReferenceActive, registerPlaybackTap, unregisterPlaybackTap } from '../utils/playbackTap';
+import {
+  getSharedAudioContext,
+  isReferenceActive,
+  registerPlaybackTap,
+  unregisterPlaybackTap,
+} from '../utils/playbackTap';
 import { safeGetJson, safeSetJson } from '../utils/storage';
 
 export type MicrophoneAgcStatus = 'idle' | 'starting' | 'live' | 'error';
@@ -56,13 +61,8 @@ function createInitialStepResult(config: AgcConfig): AgcStepResult {
   };
 }
 
-function getAudioContextConstructor(): typeof AudioContext | null {
-  if (typeof window === 'undefined') {
-    return null;
-  }
-  const win = window as Window & { webkitAudioContext?: typeof AudioContext };
-  return window.AudioContext ?? win.webkitAudioContext ?? null;
-}
+/** Minimum time between two automatic mic re-acquisitions / context resumes. */
+const RECOVERY_INTERVAL_MS = 1500;
 
 function formatMicError(err: unknown): string {
   if (err instanceof DOMException) {
@@ -142,6 +142,9 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
   }
   const savedCouplingRef = useRef<number>(echoRef.current.getCouplingDb());
   const sessionTokenRef = useRef<number>(0);
+  const graphNodesRef = useRef<AudioNode[]>([]);
+  const removeListenersRef = useRef<(() => void) | null>(null);
+  const startMicrophoneRef = useRef<(() => Promise<void>) | null>(null);
 
   const cleanupResources = useCallback(() => {
     if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
@@ -163,13 +166,22 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
     analyserRef.current = null;
     refAnalyserRef.current = null;
 
+    removeListenersRef.current?.();
+    removeListenersRef.current = null;
+
+    // The AudioContext is shared with the phrase player and stays open: only the mic graph goes.
+    for (const node of graphNodesRef.current) {
+      try {
+        node.disconnect();
+      } catch {
+        // Already disconnected
+      }
+    }
+    graphNodesRef.current = [];
+
     if (audioCtxRef.current) {
-      const ctx = audioCtxRef.current;
-      unregisterPlaybackTap(ctx);
+      unregisterPlaybackTap(audioCtxRef.current);
       audioCtxRef.current = null;
-      void ctx.close().catch(() => {
-        // Ignore close errors
-      });
     }
   }, []);
 
@@ -202,8 +214,8 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
       return;
     }
 
-    const AudioCtx = getAudioContextConstructor();
-    if (!AudioCtx) {
+    const sharedCtx = getSharedAudioContext();
+    if (!sharedCtx) {
       setStatus('error');
       setError('Web Audio API non disponibile in questo browser.');
       return;
@@ -256,8 +268,8 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
     }
 
     try {
-      const audioCtx = new AudioCtx();
-      if (audioCtx.state === 'suspended') {
+      const audioCtx = sharedCtx;
+      if (audioCtx.state !== 'running') {
         await audioCtx.resume();
       }
 
@@ -265,7 +277,6 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
         for (const track of stream.getTracks()) {
           track.stop();
         }
-        void audioCtx.close().catch(() => {});
         return;
       }
 
@@ -297,6 +308,16 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
       refInput.connect(refHighpass);
       refHighpass.connect(refLowpass);
       refLowpass.connect(refAnalyser);
+      graphNodesRef.current = [
+        source,
+        highpass,
+        lowpass,
+        analyser,
+        refInput,
+        refHighpass,
+        refLowpass,
+        refAnalyser,
+      ];
       registerPlaybackTap(audioCtx, refInput);
       refAnalyserRef.current = refAnalyser;
       const refBuffer = new Float32Array(refAnalyser.fftSize);
@@ -311,6 +332,40 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
 
       setStatus('live');
 
+      let lastRecoveryAt = 0;
+      const recover = (reason: string) => {
+        const t = performance.now();
+        if (t - lastRecoveryAt < RECOVERY_INTERVAL_MS || sessionTokenRef.current !== token) {
+          return;
+        }
+        lastRecoveryAt = t;
+        const micTrack = streamRef.current?.getAudioTracks()[0];
+        if (!micTrack || micTrack.readyState === 'ended') {
+          logger.warn('useMicrophoneAgc', `mic track ended (${reason}), re-acquiring`);
+          void startMicrophoneRef.current?.();
+          return;
+        }
+        if (audioCtx.state !== 'running') {
+          void audioCtx.resume().catch(() => {});
+        }
+      };
+      const onVisible = () => {
+        if (document.visibilityState === 'visible') {
+          lastRecoveryAt = 0;
+          recover('visible');
+        }
+      };
+      const track0 = stream.getAudioTracks()[0];
+      const onTrackEnded = () => recover('track ended');
+      document.addEventListener('visibilitychange', onVisible);
+      audioCtx.addEventListener('statechange', onVisible);
+      track0?.addEventListener('ended', onTrackEnded);
+      removeListenersRef.current = () => {
+        document.removeEventListener('visibilitychange', onVisible);
+        audioCtx.removeEventListener('statechange', onVisible);
+        track0?.removeEventListener('ended', onTrackEnded);
+      };
+
       // First run without a saved calibration: measure the room right away.
       if (savedCalibrationRef.current === null) {
         processorRef.current?.startCalibration(CALIBRATION_MS);
@@ -320,36 +375,45 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
         if (sessionTokenRef.current !== token || !analyserRef.current || !processorRef.current) {
           return;
         }
+        try {
+          const dtMs = Math.max(1, now - lastFrameTime);
+          lastFrameTime = now;
 
-        const dtMs = Math.max(1, now - lastFrameTime);
-        lastFrameTime = now;
+          if (audioCtx.state !== 'running' || stream.getAudioTracks()[0]?.readyState === 'ended') {
+            recover('tick');
+          }
 
-        analyserRef.current.getFloatTimeDomainData(buffer);
-        const frame = computeFrameMetrics(buffer);
-        let refDb: number | null = null;
-        if (refAnalyserRef.current && isReferenceActive()) {
-          refAnalyserRef.current.getFloatTimeDomainData(refBuffer);
-          refDb = computeFrameMetrics(refBuffer).rmsDb;
-        }
-        const echo = echoRef.current;
-        if (!echo) {
-          return;
-        }
-        const levelDb = echo.step(frame.rmsDb, refDb, phrasePlayingRef.current, dtMs);
-        if (!echo.isSuppressing() && Math.abs(echo.getCouplingDb() - savedCouplingRef.current) >= 0.5) {
-          savedCouplingRef.current = echo.getCouplingDb();
-          safeSetJson(ECHO_COUPLING_STORAGE_KEY, savedCouplingRef.current);
-        }
-        const stepResult = processorRef.current.step(levelDb, dtMs, phrasePlayingRef.current);
+          analyserRef.current.getFloatTimeDomainData(buffer);
+          const frame = computeFrameMetrics(buffer);
+          let refDb: number | null = null;
+          if (refAnalyserRef.current && isReferenceActive()) {
+            refAnalyserRef.current.getFloatTimeDomainData(refBuffer);
+            refDb = computeFrameMetrics(refBuffer).rmsDb;
+          }
+          const echo = echoRef.current;
+          if (echo) {
+            const levelDb = echo.step(frame.rmsDb, refDb, phrasePlayingRef.current, dtMs);
+            if (
+              !echo.isSuppressing() &&
+              Math.abs(echo.getCouplingDb() - savedCouplingRef.current) >= 0.5
+            ) {
+              savedCouplingRef.current = echo.getCouplingDb();
+              safeSetJson(ECHO_COUPLING_STORAGE_KEY, savedCouplingRef.current);
+            }
+            const stepResult = processorRef.current.step(levelDb, dtMs, phrasePlayingRef.current);
 
-        if (
-          stepResult.shouldTriggerAlert ||
-          now - lastUiUpdateTime >= UI_UPDATE_INTERVAL_MS
-        ) {
-          lastUiUpdateTime = now;
-          setMetrics(stepResult);
+            if (
+              stepResult.shouldTriggerAlert ||
+              now - lastUiUpdateTime >= UI_UPDATE_INTERVAL_MS
+            ) {
+              lastUiUpdateTime = now;
+              setMetrics(stepResult);
+            }
+          }
+        } catch (err) {
+          // One bad frame must never stop the meter.
+          logger.warn('useMicrophoneAgc', 'frame error', err);
         }
-
         rafIdRef.current = requestAnimationFrame(tick);
       };
 
@@ -364,6 +428,8 @@ export function useMicrophoneAgc({ phrasePlaying }: UseMicrophoneAgcOptions): Us
       setError(formatMicError(err));
     }
   }, [cleanupResources]);
+
+  startMicrophoneRef.current = startMicrophone;
 
   const startCalibration = useCallback(() => {
     echoRef.current?.resetCoupling();

@@ -303,6 +303,18 @@ export function startGameMusic(id: string, opts: GameMusicOptions = {}): void {
   });
 }
 
+/** Audio element of the Home music while it exists (for the wave analyser), else null. */
+export function getHomeMusicElement(): HTMLAudioElement | null {
+  return gameId === HOME_MUSIC_ID && audio ? audio : null;
+}
+
+/** Current time (s) of the Home music while it is really playing, else null (karaoke hidden). */
+export function getHomeMusicTime(): number | null {
+  const a = getHomeMusicElement();
+  if (!a || a.paused || muted) return null;
+  return Number.isFinite(a.currentTime) ? a.currentTime : null;
+}
+
 /** Call when the game is closed. */
 export function stopGameMusic(): void {
   teardown();

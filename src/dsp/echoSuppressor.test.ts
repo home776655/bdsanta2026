@@ -110,3 +110,27 @@ describe('EchoSuppressor', () => {
     expect(Math.abs(first - -40)).toBeLessThan(2);
   });
 });
+
+describe('EchoSuppressor recovery', () => {
+  it('passes the mic through again when the playing flag is stuck', () => {
+    const s = new EchoSuppressor();
+    run(s, 1000, -50, null, false);
+    // Flag stuck true for a minute with a loud real voice and no reference.
+    run(s, 40000, -20, null, true);
+    expect(s.isSuppressing()).toBe(false);
+    expect(run(s, 1000, -20, null, true)).toBeCloseTo(-20, 1);
+  });
+
+  it('keeps the coupling inside its clamp for any input', () => {
+    const s = new EchoSuppressor();
+    for (let i = 0; i < 400; i++) {
+      s.step(0, -45, true, DT);
+    }
+    expect(s.getCouplingDb()).toBeLessThanOrEqual(6);
+    expect(s.getCouplingDb()).toBeGreaterThanOrEqual(-45);
+    s.setCouplingDb(999);
+    expect(s.getCouplingDb()).toBe(6);
+    s.setCouplingDb(Number.NaN);
+    expect(s.getCouplingDb()).toBe(6);
+  });
+});
