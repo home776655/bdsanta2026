@@ -2,14 +2,33 @@
 
 export const LOCK_THRESHOLDS_PCT: readonly number[] = [90, 92, 93, 94, 95];
 export const LOCK_HOLD_SEC = 1.0;
-/** Seconds to lock per level: [3 stars if <=, 2 stars if <=]. Else 1 star. */
-export const STAR_TIMES_SEC: readonly (readonly [number, number])[] = [
-  [20, 45],
-  [30, 60],
-  [40, 80],
-  [50, 100],
-  [60, 120],
-];
+/** Rounds (targets to lock in a row) per level: levels must last, not end after a single lock. */
+export const ROUNDS_PER_LEVEL: readonly number[] = [6, 7, 7, 8, 8];
+/** Seconds a good player needs to acquire one target (find it, fine tune), per level. */
+export const GOOD_ACQUIRE_SEC: readonly number[] = [8, 10, 12, 11, 12];
+/** Seconds of lock animation between rounds (wall time, the simulation clock is frozen). */
+export const ROUND_ANIM_SEC = 1.3;
+
+export function roundsForLevel(level: number): number {
+  return ROUNDS_PER_LEVEL[Math.max(0, Math.min(ROUNDS_PER_LEVEL.length - 1, level - 1))];
+}
+
+/** Play time (simulation clock, what the star timer counts) of a good player for a whole level. */
+export function goodPlayerPlaySec(level: number): number {
+  const i = Math.max(0, Math.min(GOOD_ACQUIRE_SEC.length - 1, level - 1));
+  return roundsForLevel(level) * (GOOD_ACQUIRE_SEC[i] + LOCK_HOLD_SEC);
+}
+
+/** Wall time of a level for a good player, animations included (what the user feels). */
+export function goodPlayerWallSec(level: number): number {
+  return goodPlayerPlaySec(level) + roundsForLevel(level) * ROUND_ANIM_SEC;
+}
+
+/** Seconds to finish a level (all rounds): [3 stars if <=, 2 stars if <=]. Else 1 star. */
+export const STAR_TIMES_SEC: readonly (readonly [number, number])[] = ROUNDS_PER_LEVEL.map((_, i) => {
+  const play = goodPlayerPlaySec(i + 1);
+  return [Math.round((play * 1.15) / 5) * 5, Math.round((play * 1.9) / 5) * 5] as const;
+});
 
 export function thresholdForLevel(level: number): number {
   const i = Math.max(0, Math.min(LOCK_THRESHOLDS_PCT.length - 1, level - 1));

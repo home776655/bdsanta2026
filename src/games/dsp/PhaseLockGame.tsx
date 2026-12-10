@@ -17,7 +17,10 @@ import {
   thresholdForLevel,
   LOCK_HOLD_SEC,
   STAR_TIMES_SEC,
+  roundsForLevel,
 } from './phaseLockLogic';
+import { buildLayers, drawLockFx, drawLockGauge, drawMotes, makeMotes, strokeBeam, wavePath } from './phaselock/scopeRender';
+import type { Layers, Mote } from './phaselock/scopeRender';
 import type { BestRecord, LockTimerState } from './phaseLockLogic';
 
 interface LevelDef {
@@ -305,128 +308,6 @@ const CRT_PHASE_OPTS: JogAccelOptions = { ...JOG_DEFAULTS, base: 0.0012, maxMult
 const CRT_AMP_OPTS: JogAccelOptions = { ...JOG_DEFAULTS, base: 0.002, maxMult: 8 };
 const BEST_KEY = 'phaselock:best';
 
-interface Layers {
-  key: string;
-  bg: HTMLCanvasElement;
-  overlay: HTMLCanvasElement;
-  phos: HTMLCanvasElement;
-}
-
-function makeCanvas(w: number, h: number): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  return c;
-}
-
-/* Static CRT layers, drawn once per size: bg (glass, graticule with minor ticks) and overlay (scanlines, vignette, reflection). */
-function buildLayers(width: number, height: number, dpr: number): Layers {
-  const pw = Math.round(width * dpr);
-  const ph = Math.round(height * dpr);
-  const bg = makeCanvas(pw, ph);
-  const overlay = makeCanvas(pw, ph);
-  const phos = makeCanvas(pw, ph);
-  const cx = width * 0.5;
-  const cy = height * 0.5;
-
-  const b = bg.getContext('2d');
-  if (b) {
-    b.scale(dpr, dpr);
-    const g = b.createRadialGradient(cx, cy * 0.92, 20, cx, cy, width * 0.78);
-    g.addColorStop(0, '#0C2236');
-    g.addColorStop(0.55, '#06101C');
-    g.addColorStop(1, '#02060C');
-    b.fillStyle = g;
-    b.fillRect(0, 0, width, height);
-
-    b.lineWidth = 1;
-    b.strokeStyle = 'rgba(56, 189, 248, 0.16)';
-    b.beginPath();
-    for (let gx = 1; gx < 10; gx += 1) {
-      const x = Math.round((gx / 10) * width) + 0.5;
-      b.moveTo(x, 0);
-      b.lineTo(x, height);
-    }
-    for (let gy = 1; gy < 8; gy += 1) {
-      const y = Math.round((gy / 8) * height) + 0.5;
-      b.moveTo(0, y);
-      b.lineTo(width, y);
-    }
-    b.stroke();
-
-    // centre axes + minor ticks (5 per division)
-    b.strokeStyle = 'rgba(212, 175, 55, 0.4)';
-    b.beginPath();
-    b.moveTo(0, cy);
-    b.lineTo(width, cy);
-    b.moveTo(cx, 0);
-    b.lineTo(cx, height);
-    for (let t = 1; t < 50; t += 1) {
-      const tx = (t / 50) * width;
-      const tick = t % 5 === 0 ? 5 : 2.5;
-      b.moveTo(tx, cy - tick);
-      b.lineTo(tx, cy + tick);
-    }
-    for (let t = 1; t < 40; t += 1) {
-      const ty = (t / 40) * height;
-      const tick = t % 5 === 0 ? 5 : 2.5;
-      b.moveTo(cx - tick, ty);
-      b.lineTo(cx + tick, ty);
-    }
-    b.stroke();
-
-    // trigger level arrow
-    b.fillStyle = '#F6E29C';
-    b.beginPath();
-    b.moveTo(width - 2, cy - 5);
-    b.lineTo(width - 10, cy);
-    b.lineTo(width - 2, cy + 5);
-    b.closePath();
-    b.fill();
-  }
-
-  const o = overlay.getContext('2d');
-  if (o) {
-    o.scale(dpr, dpr);
-    // scanlines
-    o.fillStyle = 'rgba(0, 0, 0, 0.16)';
-    for (let sy = 0; sy < height; sy += 3) o.fillRect(0, sy, width, 1);
-    // vignette
-    const v = o.createRadialGradient(cx, cy, Math.min(width, height) * 0.3, cx, cy, Math.max(width, height) * 0.78);
-    v.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    v.addColorStop(1, 'rgba(0, 0, 0, 0.55)');
-    o.fillStyle = v;
-    o.fillRect(0, 0, width, height);
-    // glass reflection
-    const s = o.createLinearGradient(0, 0, width * 0.7, height * 0.8);
-    s.addColorStop(0, 'rgba(226, 244, 255, 0.11)');
-    s.addColorStop(0.22, 'rgba(255, 255, 255, 0.025)');
-    s.addColorStop(0.3, 'rgba(255, 255, 255, 0)');
-    o.fillStyle = s;
-    o.beginPath();
-    o.moveTo(0, 0);
-    o.lineTo(width * 0.85, 0);
-    o.quadraticCurveTo(width * 0.35, height * 0.18, 0, height * 0.55);
-    o.closePath();
-    o.fill();
-    o.strokeStyle = 'rgba(226, 232, 240, 0.14)';
-    o.lineWidth = 1;
-    o.strokeRect(3.5, 3.5, width - 7, height - 7);
-  }
-
-  return { key: `${pw}x${ph}`, bg, overlay, phos };
-}
-
-function strokeWave(ctx: CanvasRenderingContext2D, ys: number[], width: number): void {
-  ctx.beginPath();
-  for (let i = 0; i < ys.length; i += 1) {
-    const x = (i / (ys.length - 1)) * width;
-    if (i === 0) ctx.moveTo(x, ys[i]);
-    else ctx.lineTo(x, ys[i]);
-  }
-  ctx.stroke();
-}
-
 function playLockChord(ctx: AudioContext): void {
   // C major add9 (C5 E5 G5 D6), soft attack, clean decay
   const freqs = [523.25, 659.25, 783.99, 1174.66];
@@ -486,10 +367,12 @@ export function PhaseLockGame() {
   const [correlationPct, setCorrelationPct] = useState<number>(0);
   const [heat, setHeat] = useState<number[]>([0, 0, 0, 0]);
   const [selected, setSelected] = useState<ParamKey>('phaseDeg');
+  const [round, setRound] = useState<number>(1);
   const [levelModal, setLevelModal] = useState<LevelEnd | null>(null);
 
   const levelDef = LEVELS[stage.target.level - 1];
   const threshold = thresholdForLevel(stage.target.level);
+  const totalRounds = roundsForLevel(stage.target.level);
   const avail = availableParams(levelDef);
   const selDef = avail.find((p) => p.key === selected) ?? avail[0];
   const audioActive = localAudioOn && !globalMuted;
@@ -510,6 +393,10 @@ export function PhaseLockGame() {
   const modalDelayTimerRef = useRef<number | null>(null);
 
   const particlesRef = useRef<BurstParticle[]>([]);
+  const motesRef = useRef<{ w: number; h: number; list: Mote[] } | null>(null);
+  const roundRef = useRef<number>(1);
+  const roundCorrSumRef = useRef<number>(0);
+  const levelGainedRef = useRef<number>(0);
   const dragRef = useRef<{ id: number; x: number; y: number; t: number; sx: number; sy: number } | null>(null);
   const lockFrozenRef = useRef<boolean>(false);
   const onLockRef = useRef<(corr: number) => void>(() => {});
@@ -885,7 +772,7 @@ export function PhaseLockGame() {
             p.x += p.vx * dtSec;
             p.y += p.vy * dtSec;
             p.vx *= 0.955;
-            p.vy *= 0.955;
+            p.vy = p.vy * 0.955 + 60 * dtSec;
             p.life = nextLife;
             alive.push(p);
           }
@@ -936,111 +823,107 @@ export function PhaseLockGame() {
             );
           }
 
-          // Phosphor persistence layer: fade previous frames, add the new trace.
+          // Phosphor persistence layer: fade previous frames, add the new trace (soft trail, no shadowBlur).
+          const userPath = wavePath(userYs, width);
+          const targetPath = wavePath(targetYs, width);
           pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           if (clearPhosRef.current) {
             pctx.clearRect(0, 0, width, height);
             clearPhosRef.current = false;
           }
+          const beamRgb = merged || armed ? '52, 211, 153' : '250, 214, 120';
           if (!cur.paused) {
             pctx.globalCompositeOperation = 'destination-out';
-            pctx.fillStyle = `rgba(0, 0, 0, ${1 - Math.exp(-dtSec / 0.09)})`;
+            pctx.fillStyle = `rgba(0, 0, 0, ${1 - Math.exp(-dtSec / 0.12)})`;
             pctx.fillRect(0, 0, width, height);
             pctx.globalCompositeOperation = 'source-over';
             pctx.lineJoin = 'round';
-            pctx.shadowColor = merged ? '#10B981' : armed ? '#34D399' : '#D4AF37';
-            pctx.shadowBlur = 12;
-            pctx.strokeStyle = merged ? 'rgba(52, 211, 153, 0.55)' : armed ? 'rgba(110, 231, 183, 0.5)' : 'rgba(246, 226, 156, 0.5)';
-            pctx.lineWidth = 4.5;
-            strokeWave(pctx, userYs, width);
-            pctx.shadowBlur = 0;
+            pctx.lineWidth = 5.5;
+            pctx.strokeStyle = `rgba(${beamRgb}, 0.38)`;
+            pctx.stroke(userPath);
           }
 
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          // lock shake (decays in 0.35 s)
+          let ox = 0;
+          let oy = 0;
+          if (lockFrozenRef.current) {
+            const k = Math.max(0, 1 - lockAnimTimerRef.current / 0.35);
+            ox = Math.sin(lockAnimTimerRef.current * 90) * 3 * k;
+            oy = Math.cos(lockAnimTimerRef.current * 73) * 2 * k;
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, ox * dpr, oy * dpr);
+          ctx.fillStyle = '#02070C';
+          ctx.fillRect(-4, -4, width + 8, height + 8);
           ctx.drawImage(layers.bg, 0, 0, width, height);
+
+          // ambient dust
+          if (!motesRef.current || motesRef.current.w !== width || motesRef.current.h !== height) {
+            motesRef.current = { w: width, h: height, list: makeMotes(width, height) };
+          }
+          drawMotes(ctx, motesRef.current.list, width, height, cur.paused ? 0 : dtSec, nowMs / 1000);
 
           // target: dashed ghost trace (fades out when the traces merge)
           if (!merged) {
             ctx.save();
             ctx.globalAlpha = 1 - snap;
+            ctx.lineCap = 'round';
+            ctx.globalCompositeOperation = 'lighter';
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = 'rgba(0, 200, 255, 0.12)';
+            ctx.stroke(targetPath);
+            ctx.globalCompositeOperation = 'source-over';
             ctx.setLineDash([7, 5]);
             ctx.lineWidth = 1.6;
-            ctx.strokeStyle = 'rgba(0, 230, 255, 0.85)';
-            ctx.shadowColor = '#00E6FF';
-            ctx.shadowBlur = 7;
-            strokeWave(ctx, targetYs, width);
+            ctx.strokeStyle = 'rgba(110, 231, 255, 0.92)';
+            ctx.stroke(targetPath);
             ctx.restore();
           }
 
-          ctx.drawImage(layers.phos, 0, 0, width, height);
-
-          // user trace: bright core
           ctx.save();
-          ctx.lineJoin = 'round';
-          ctx.shadowColor = merged || armed ? '#10B981' : '#F6E29C';
-          ctx.shadowBlur = 6;
-          ctx.strokeStyle = merged ? '#D1FAE5' : armed ? '#BBF7D0' : '#FFF4C7';
-          ctx.lineWidth = 1.9;
-          strokeWave(ctx, userYs, width);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.drawImage(layers.phos, 0, 0, width, height);
           ctx.restore();
 
-          // lock flash + stamp
-          if (lockFrozenRef.current) {
-            const tAnim = lockAnimTimerRef.current;
-            const flash = Math.max(0, 1 - tAnim / 0.6);
-            if (flash > 0) {
-              ctx.fillStyle = `rgba(16, 185, 129, ${flash * 0.34})`;
-              ctx.fillRect(0, 0, width, height);
-            }
-            const ringP = clamp(tAnim / 0.9, 0, 1);
-            if (ringP < 1) {
-              ctx.save();
-              ctx.globalAlpha = 1 - ringP;
-              ctx.strokeStyle = '#34D399';
-              ctx.shadowColor = '#10B981';
-              ctx.shadowBlur = 14;
-              ctx.lineWidth = 3;
-              ctx.beginPath();
-              ctx.ellipse(centerX, centerY, 20 + ringP * width * 0.5, 14 + ringP * height * 0.42, 0, 0, Math.PI * 2);
-              ctx.stroke();
-              ctx.restore();
-            }
-            if (tAnim > 0.12) {
-              const sp = clamp((tAnim - 0.12) / 0.22, 0, 1);
-              const sc = 1.7 - 0.7 * sp;
-              ctx.save();
-              ctx.translate(centerX, centerY);
-              ctx.rotate(-0.12);
-              ctx.scale(sc, sc);
-              ctx.globalAlpha = sp;
-              ctx.font = '900 30px JetBrains Mono, monospace';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              const tw = ctx.measureText('LOCKED').width;
-              ctx.lineWidth = 3;
-              ctx.strokeStyle = '#34D399';
-              ctx.shadowColor = '#10B981';
-              ctx.shadowBlur = 14;
-              ctx.strokeRect(-tw / 2 - 14, -26, tw + 28, 52);
-              ctx.fillStyle = '#ECFDF5';
-              ctx.fillText('LOCKED', 0, 2);
-              ctx.restore();
-            }
-          }
+          // user trace: bloom + bright core
+          strokeBeam(ctx, userPath, beamRgb, merged ? '#E6FFF4' : armed ? '#D7FFE9' : '#FFF6D2', merged ? 1.6 : 1);
 
-          // particles
-          for (const p of particlesRef.current) {
-            const alpha = Math.max(0, 1 - p.life / p.maxLife);
+          // armed: the screen rim glows as the lock timer fills
+          const progRim = lockFrozenRef.current ? 1 : lockTimerRef.current.progress;
+          if (progRim > 0) {
             ctx.save();
-            ctx.globalAlpha = alpha;
-            ctx.fillStyle = p.color;
-            ctx.shadowColor = p.color;
-            ctx.shadowBlur = 10;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.radius * (0.55 + alpha * 0.55), 0, Math.PI * 2);
-            ctx.fill();
+            ctx.lineWidth = 10;
+            ctx.strokeStyle = `rgba(52, 211, 153, ${0.05 + progRim * 0.2})`;
+            ctx.strokeRect(0, 0, width, height);
             ctx.restore();
           }
+
+          if (lockFrozenRef.current) {
+            const total = roundsForLevel(cur.target.level);
+            const label = roundRef.current >= total ? 'LOCKED' : `LOCK ${roundRef.current}/${total}`;
+            drawLockFx(ctx, lockAnimTimerRef.current, width, height, label);
+          }
+
+          // sparks: additive glow dots with a short streak
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.lineCap = 'round';
+          for (const p of particlesRef.current) {
+            const alpha = Math.max(0, 1 - p.life / p.maxLife);
+            const rr = p.radius * (0.55 + alpha * 0.55);
+            ctx.globalAlpha = alpha * 0.28;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, rr * 2.6, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = alpha;
+            ctx.strokeStyle = p.color;
+            ctx.lineWidth = rr;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
+            ctx.stroke();
+          }
+          ctx.restore();
 
           // glass: scanlines, vignette, reflection
           ctx.drawImage(layers.overlay, 0, 0, width, height);
@@ -1067,37 +950,13 @@ export function PhaseLockGame() {
             ctx.fillText(`${'★'.repeat(st)}${'☆'.repeat(3 - st)}  ${elapsedLevel.toFixed(0)}s`, centerX, height - 10);
           }
 
-          // lock ring (top right)
-          const ringX = width - 24;
-          const ringY = 24;
+          // lock gauge (top right)
           const prog = lockFrozenRef.current ? 1 : lockTimerRef.current.progress;
           ctx.textAlign = 'right';
           ctx.fillStyle = corr >= thr ? '#6EE7B7' : '#CBD5E1';
-          ctx.fillText(`LOCK ≥${thr}%`, ringX - 20, ringY + 4);
-          ctx.lineWidth = 3.5;
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
-          ctx.beginPath();
-          ctx.arc(ringX, ringY, 13, 0, Math.PI * 2);
-          ctx.stroke();
-          if (prog > 0) {
-            ctx.strokeStyle = prog >= 1 ? '#10B981' : `hsl(${Math.round(45 + prog * 85)}, 85%, 55%)`;
-            ctx.shadowColor = ctx.strokeStyle;
-            ctx.shadowBlur = 8;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.arc(ringX, ringY, 13, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
-            ctx.stroke();
-            ctx.shadowBlur = 0;
-          }
-          ctx.textAlign = 'center';
-          ctx.fillStyle = '#F8FAFC';
-          ctx.fillText(`${Math.round(corr)}`, ringX, ringY + 3.5);
+          ctx.fillText(`LOCK ≥${thr}%`, width - 46, 28);
+          drawLockGauge(ctx, width - 26, 26, prog, corr >= thr, `${Math.round(corr)}`);
           ctx.restore();
-
-          // outer bezel
-          ctx.strokeStyle = lockFrozenRef.current ? 'rgba(52, 211, 153, 0.85)' : 'rgba(0, 230, 255, 0.4)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(1, 1, width - 2, height - 2);
         }
       }
 
@@ -1119,9 +978,27 @@ export function PhaseLockGame() {
     lockAnimTimerRef.current = 0;
     lockTimerRef.current = { progress: 0, locked: false };
     levelStartRef.current = simElapsedRef.current;
+    roundRef.current = 1;
+    roundCorrSumRef.current = 0;
+    levelGainedRef.current = 0;
+    setRound(1);
     setStage(next);
     setUser(next.initialUser);
     setLevelModal(null);
+  }, []);
+
+  /** Next target of the same level: the level clock keeps running. */
+  const advanceRound = useCallback(() => {
+    modalDelayTimerRef.current = null;
+    const next = generateRandomStage(liveRef.current.target.level);
+    clearPhosRef.current = true;
+    lockFrozenRef.current = false;
+    lockAnimTimerRef.current = 0;
+    lockTimerRef.current = { progress: 0, locked: false };
+    roundRef.current += 1;
+    setRound(roundRef.current);
+    setStage(next);
+    setUser(next.initialUser);
   }, []);
 
   const performLock = useCallback(
@@ -1145,14 +1022,27 @@ export function PhaseLockGame() {
         sfxRef.current?.playLevelUp();
       }
 
+      roundCorrSumRef.current += currentCorr;
+      const totalRounds = roundsForLevel(curLevel);
+      if (roundRef.current < totalRounds) {
+        const roundGain = Math.round(120 * combo + (curLevel - 1) * 60 + (currentCorr - thr) * 15);
+        levelGainedRef.current += roundGain;
+        setScore((prev) => prev + roundGain);
+        setCombo((prev) => Math.min(8, prev + 1));
+        if (modalDelayTimerRef.current !== null) window.clearTimeout(modalDelayTimerRef.current);
+        modalDelayTimerRef.current = window.setTimeout(advanceRound, 1100);
+        return;
+      }
+
       const timeSec = Math.max(0, simElapsedRef.current - levelStartRef.current);
       const stars = starsFromTime(curLevel, timeSec);
       const bestMap = safeGetJson<Record<string, BestRecord>>(BEST_KEY, {});
       const { record, newBest } = mergeBest(bestMap[String(curLevel)], timeSec, stars);
       safeSetJson(BEST_KEY, { ...bestMap, [String(curLevel)]: record });
 
-      const gained = Math.round(120 * combo + (curLevel - 1) * 60 + (currentCorr - thr) * 15 + stars * 40);
-      setScore((prev) => prev + gained);
+      const lastGain = Math.round(120 * combo + (curLevel - 1) * 60 + (currentCorr - thr) * 15 + stars * 40);
+      const gained = levelGainedRef.current + lastGain;
+      setScore((prev) => prev + lastGain);
       setCombo((prev) => Math.min(8, prev + 1));
 
       if (modalDelayTimerRef.current !== null) window.clearTimeout(modalDelayTimerRef.current);
@@ -1161,7 +1051,7 @@ export function PhaseLockGame() {
         setLevelModal({
           completedLevel: curLevel,
           gained,
-          accuracy: currentCorr,
+          accuracy: roundCorrSumRef.current / totalRounds,
           isCampaignWin: curLevel >= LEVELS.length,
           stars,
           timeSec,
@@ -1170,7 +1060,7 @@ export function PhaseLockGame() {
         });
       }, 1300);
     },
-    [combo, spawnBurst],
+    [combo, spawnBurst, advanceRound],
   );
   onLockRef.current = performLock;
 
@@ -1253,7 +1143,7 @@ export function PhaseLockGame() {
       }}
       title={`LV ${stage.target.level}/${LEVELS.length} · ${levelDef.title}`}
     >
-      <span style={{ color: '#A5F3FC' }}>LV{stage.target.level}/{LEVELS.length}</span>
+      <span style={{ color: '#A5F3FC' }}>LV{stage.target.level}·{round}/{totalRounds}</span>
       <span style={{ color: '#FCD34D' }}>{score}·x{combo}</span>
       <span style={{ color: isReady ? '#6EE7B7' : '#FCD34D' }}>{correlationPct.toFixed(0)}%</span>
     </div>
@@ -1270,10 +1160,10 @@ export function PhaseLockGame() {
         padding: '6px 8px 8px',
         borderRadius: 12,
         background:
-          'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0px, rgba(255, 255, 255, 0.014) 1px, transparent 1px, transparent 4px), linear-gradient(180deg, rgba(31, 45, 66, 0.95) 0%, rgba(14, 22, 36, 0.98) 100%)',
-        border: '1.5px solid rgba(212, 175, 55, 0.44)',
+          'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0px, rgba(255, 255, 255, 0.03) 1px, transparent 1px, transparent 3px), linear-gradient(180deg, #46566D 0%, #2A374B 30%, #172131 100%)',
+        border: '1px solid rgba(15, 23, 42, 0.9)',
         boxShadow:
-          '0 12px 30px rgba(2, 6, 14, 0.64), inset 0 1px 0 rgba(246, 226, 156, 0.24), inset 0 0 0 2px rgba(203, 213, 225, 0.08)',
+          '0 14px 28px rgba(2, 6, 14, 0.7), 0 2px 0 rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.4), inset 0 -2px 3px rgba(0, 0, 0, 0.45)',
       }}
     >
       <div
@@ -1309,10 +1199,13 @@ export function PhaseLockGame() {
                 touchAction: 'manipulation',
                 color: '#E2E8F0',
                 background: isSel
-                  ? 'linear-gradient(180deg, rgba(212, 175, 55, 0.26), rgba(11, 18, 32, 0.96))'
-                  : 'linear-gradient(180deg, rgba(30, 41, 59, 0.9), rgba(11, 18, 32, 0.96))',
-                border: isSel ? '1.5px solid #D4AF37' : '1.5px solid rgba(148, 163, 184, 0.3)',
-                boxShadow: isSel ? '0 0 12px rgba(212, 175, 55, 0.4)' : 'none',
+                  ? 'linear-gradient(180deg, rgba(246, 214, 120, 0.34) 0%, rgba(120, 90, 20, 0.5) 18%, #1A1608 100%)'
+                  : 'linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, #1E293B 12%, #0B1220 100%)',
+                border: isSel ? '1px solid #D4AF37' : '1px solid rgba(2, 6, 14, 0.9)',
+                boxShadow: isSel
+                  ? '0 0 14px rgba(212, 175, 55, 0.5), inset 0 2px 5px rgba(0, 0, 0, 0.6)'
+                  : '0 3px 0 rgba(2, 6, 14, 0.8), 0 5px 7px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22)',
+                transform: isSel ? 'translateY(2px)' : 'none',
               }}
             >
               <span style={{ display: 'flex', justifyContent: 'space-between', gap: 4, fontSize: '0.62rem', fontWeight: 800, letterSpacing: '0.04em', color: isSel ? '#F6E29C' : '#94A3B8' }}>
@@ -1330,7 +1223,7 @@ export function PhaseLockGame() {
                     height: '100%',
                     width: `${Math.max(6, c * 100)}%`,
                     background: col,
-                    boxShadow: c > 0.9 ? `0 0 6px ${col}` : 'none',
+                    boxShadow: c > 0.5 ? `0 0 ${4 + c * 6}px ${col}, 0 0 14px ${col}55` : 'none',
                     transition: 'width 90ms linear, background 90ms linear',
                   }}
                 />
@@ -1383,35 +1276,119 @@ export function PhaseLockGame() {
       hudTop={hudTop}
       overlayControls={benchControls}
     >
+      <style>{`@keyframes plPulse{0%,100%{opacity:1}50%{opacity:.35}}`}</style>
       <div
         style={{
           position: 'relative',
           width: '100%',
           flex: '1 1 0',
           minHeight: 0,
-          padding: 6,
-          borderRadius: 12,
+          padding: '21px 8px 8px',
+          borderRadius: 16,
           background:
-            'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.018) 0px, rgba(255, 255, 255, 0.018) 1px, transparent 1px, transparent 3px), linear-gradient(155deg, #33465E 0%, #1B2A3E 44%, #0C1524 100%)',
-          border: '1.5px solid rgba(203, 213, 225, 0.42)',
+            'repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.035) 0px, rgba(255, 255, 255, 0.035) 1px, transparent 1px, transparent 3px), linear-gradient(160deg, #66778E 0%, #3C4B62 20%, #222E41 58%, #0F1724 100%)',
+          border: '1px solid rgba(2, 6, 14, 0.95)',
           boxShadow:
-            'inset 0 1px 0 rgba(248, 250, 252, 0.28), inset 0 0 0 2px rgba(0, 230, 255, 0.16), 0 14px 34px rgba(0, 0, 0, 0.62)',
+            'inset 0 1.5px 0 rgba(255, 255, 255, 0.5), inset 0 -3px 4px rgba(0, 0, 0, 0.55), inset 1px 0 0 rgba(255,255,255,0.12), 0 16px 34px rgba(0, 0, 0, 0.7), 0 3px 0 rgba(0,0,0,0.5)',
           display: 'flex',
           flexDirection: 'column',
           boxSizing: 'border-box',
         }}
       >
+        {[
+          { left: 7, top: 6 },
+          { right: 7, top: 6 },
+          { left: 7, bottom: 5 },
+          { right: 7, bottom: 5 },
+        ].map((pos, k) => (
+          <span
+            key={k}
+            aria-hidden
+            style={{
+              position: 'absolute',
+              ...pos,
+              width: 9,
+              height: 9,
+              borderRadius: '50%',
+              background: 'radial-gradient(circle at 35% 30%, #E2E8F0 0%, #8795A8 45%, #3B475A 100%)',
+              boxShadow: '0 1px 2px rgba(0,0,0,0.7), inset 0 -1px 1px rgba(0,0,0,0.4)',
+              transform: `rotate(${k * 37 + 20}deg)`,
+              backgroundImage:
+                'linear-gradient(90deg, transparent 42%, rgba(15,23,42,0.75) 42%, rgba(15,23,42,0.75) 58%, transparent 58%), radial-gradient(circle at 35% 30%, #E2E8F0 0%, #8795A8 45%, #3B475A 100%)',
+            }}
+          />
+        ))}
+        <div
+          aria-hidden
+          className="mono"
+          style={{
+            position: 'absolute',
+            left: 22,
+            right: 22,
+            top: 3,
+            height: 15,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            fontSize: '0.62rem',
+            fontWeight: 800,
+            letterSpacing: '0.12em',
+            color: '#CBD5E1',
+            textShadow: '0 1px 0 rgba(0,0,0,0.8), 0 -1px 0 rgba(255,255,255,0.18)',
+            pointerEvents: 'none',
+          }}
+        >
+          <span>BD·DSO 2026</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+            {Array.from({ length: totalRounds }, (_, k) => {
+              const done = k + 1 < round || (k + 1 === round && locked);
+              const cur = k + 1 === round && !locked;
+              const col = done ? '16, 185, 129' : '250, 190, 40';
+              return (
+                <span
+                  key={k}
+                  style={{
+                    width: 8,
+                    height: 8,
+                    borderRadius: '50%',
+                    background: done
+                      ? 'radial-gradient(circle at 35% 30%, #D1FAE5, #10B981 55%, #065F46)'
+                      : cur
+                        ? 'radial-gradient(circle at 35% 30%, #FEF3C7, #F59E0B 55%, #78350F)'
+                        : 'radial-gradient(circle at 35% 30%, #475569, #1E293B 60%, #0B1220)',
+                    boxShadow:
+                      done || cur
+                        ? `0 0 5px 1px rgba(${col}, 0.8), 0 0 12px 3px rgba(${col}, 0.4), inset 0 -1px 1px rgba(0,0,0,0.3)`
+                        : 'inset 0 1px 2px rgba(0,0,0,0.8), 0 1px 0 rgba(255,255,255,0.15)',
+                    animation: cur ? 'plPulse 1s ease-in-out infinite' : 'none',
+                  }}
+                />
+              );
+            })}
+          </span>
+        </div>
+        <div
+          style={{
+            flex: '1 1 0',
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            padding: 3,
+            borderRadius: 14,
+            background: 'linear-gradient(145deg, #05080E 0%, #1B2638 100%)',
+            boxShadow: 'inset 0 2px 6px rgba(0, 0, 0, 0.95), 0 1px 0 rgba(255, 255, 255, 0.22)',
+          }}
+        >
         <div
           ref={containerRef}
           style={{
             position: 'relative',
             flex: '1 1 0',
             minHeight: 0,
-            borderRadius: 10,
+            borderRadius: 11,
             overflow: 'hidden',
             background: '#02060C',
-            border: '1.5px solid rgba(0, 230, 255, 0.34)',
-            boxShadow: 'inset 0 0 28px rgba(0, 0, 0, 0.94), 0 0 16px rgba(0, 230, 255, 0.12)',
+            boxShadow: 'inset 0 0 28px rgba(0, 0, 0, 0.94), 0 0 18px rgba(0, 230, 255, 0.1)',
           }}
         >
           <canvas
@@ -1572,6 +1549,7 @@ export function PhaseLockGame() {
               </div>
             </div>
           )}
+        </div>
         </div>
       </div>
     </ArcadeStage>
