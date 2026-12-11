@@ -210,3 +210,12 @@
 @media (prefers-reduced-motion: reduce) {
   .sl-burst i, .sl-rain i, .sl-stamp, .sl-clock { animation: none; }
 }
+
+/* estimate inside every pop-up */
+.sl-pop-est {
+  font-family: var(--font-display); font-weight: 900; font-size: 22px; color: #fff; text-align: center;
+  padding: 4px 14px; border-radius: 12px; background: rgba(11,18,32,.82); border: 1px solid rgba(246,226,156,.6);
+  text-shadow: 0 0 12px rgba(212,175,55,.8), 0 2px 0 #000; animation: sl-slam .5s .15s cubic-bezier(.2,1.5,.4,1) both; --tilt: 0deg;
+}
+/* fixed result text under the slot */
+.sl-result-below { margin-top: 2px; }

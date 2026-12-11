@@ -23,6 +23,8 @@ export interface Outcome {
   respin: boolean;
   title: string;
   text: string;
+  /** The estimate of this spin ("2 settimane", "14 giorni", ...), shown in the pop-up. */
+  estimate: string;
 }
 
 /** Cumulative thresholds, tuned to a return of about 97% of the bet. */
@@ -78,6 +80,7 @@ export function rollOutcome(
     respin,
     title,
     text,
+    estimate: ph.phrase.text,
   });
   let outcome: Outcome;
   switch (kind) {

@@ -193,18 +193,6 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
       <div className={`sl-machine ${spinning ? 'spinning' : ''} ${phase === 'result' ? 'win' : ''} ${bigWin ? 'jackpot' : ''} ${kind === 'near' ? 'near' : ''}`}>
         <div className="sl-marquee">
           <div className="sl-title">BdSound Slots</div>
-          <div className={`est-result ${phase === 'result' ? 'show' : ''}`} aria-live="polite">
-            {phase === 'result' && out ? (
-              <>
-                <div className={`est-result-big ${out.title.length > 24 ? 'long' : ''}`}>{out.title}</div>
-                <div className="est-result-sub">{out.text}</div>
-              </>
-            ) : (
-              <div className="est-result-sub">
-                {spinning ? 'I rulli girano…' : broke ? 'Ore-uomo finite: chiedi al PM' : 'Scuoti, tira la leva o premi GIRA'}
-              </div>
-            )}
-          </div>
         </div>
         <div className="sl-body">
           <div className="sl-cabinet">
@@ -243,6 +231,18 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
           </button>
         </div>
       </div>
+      <div className={`est-result sl-result-below ${phase === 'result' ? 'show' : ''}`} aria-live="polite">
+        {phase === 'result' && out ? (
+          <>
+            <div className={`est-result-big ${out.title.length > 24 ? 'long' : ''}`}>{out.title}</div>
+            <div className="est-result-sub">{out.text}</div>
+          </>
+        ) : (
+          <div className="est-result-sub">
+            {spinning ? 'I rulli girano…' : broke ? 'Ore-uomo finite: chiedi al PM' : 'Scuoti, tira la leva o premi GIRA'}
+          </div>
+        )}
+      </div>
       {phase === 'result' && out && (out.multiplier > 0 || out.kind === 'rerun') && (
         <div className="sl-burst" aria-hidden="true">
           {Array.from({ length: bigWin ? 46 : 16 }, (_, i) => (
@@ -279,6 +279,7 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
           ) : (
             <div className="sl-stamp no">2 SETTIMANE</div>
           )}
+          <div className="sl-pop-est">{out.estimate}</div>
           {popGain > 0 && <div className="sl-pop-gain">+{popGain} ore-uomo</div>}
         </div>
       )}
