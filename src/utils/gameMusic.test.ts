@@ -203,6 +203,12 @@ describe('gameMusic', () => {
     expect(gm.isAudioResponse(true, 'text/html')).toBe(false);
     expect(gm.isAudioResponse(false, 'audio/mpeg')).toBe(false);
   });
+
+  it('resetHomeMusicPosition restarts the Home song from 0:00', () => {
+    globalThis.localStorage?.setItem(gm.HOME_MUSIC_STORAGE_KEY, '75');
+    gm.resetHomeMusicPosition();
+    expect(gm.loadMusicPosition(gm.HOME_MUSIC_STORAGE_KEY)).toBe(0);
+  });
 });
 
 describe('chiptune suppression', () => {

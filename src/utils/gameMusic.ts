@@ -104,6 +104,17 @@ export function loadMusicPosition(key: string): number {
   }
 }
 
+/** Restart the Home song from 0:00 next time it starts (and now, if it is already open). */
+export function resetHomeMusicPosition(): void {
+  positions.set(HOME_MUSIC_STORAGE_KEY, 0);
+  try {
+    globalThis.localStorage?.setItem(HOME_MUSIC_STORAGE_KEY, '0');
+  } catch {
+    // storage blocked
+  }
+  if (gameId === HOME_MUSIC_ID && audio) audio.currentTime = 0;
+}
+
 function saveMusicPosition(): void {
   if (!resumeKey || !audio) return;
   const t = audio.currentTime;

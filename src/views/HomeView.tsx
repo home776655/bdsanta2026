@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '../components/BrandLogo';
 import type { AppRoute } from '../types';
-import { startHomeMusic, stopGameMusic, setGameMusicPaused, playHomeMusicNow } from '../utils/gameMusic';
+import { startHomeMusic, stopGameMusic, setGameMusicPaused, playHomeMusicNow, resetHomeMusicPosition } from '../utils/gameMusic';
 import { TrailerOverlay, useTrailerExists } from '../components/TrailerOverlay';
 import { HomeWave } from '../home/HomeWave';
 import { Karaoke } from '../home/Karaoke';
@@ -186,6 +186,7 @@ function HomeMain({ onNavigate }: HomeViewProps) {
   // Click handler of START / OK in the returning pop-up: play() runs synchronously in the tap.
   const finishReturning = () => {
     primeAnalyserContext();
+    resetHomeMusicPosition(); // after the trailer the song starts from the beginning
     playHomeMusicNow();
     setReturningOpen(false);
   };
@@ -196,7 +197,12 @@ function HomeMain({ onNavigate }: HomeViewProps) {
 
   return (
     <div className="stack home-stack" style={{ gap: 12 }}>
-      {welcomeOpen && <WelcomePopup onDone={() => setWelcomeOpen(false)} />}
+      {welcomeOpen && <WelcomePopup
+          onDone={() => {
+            resetHomeMusicPosition();
+            setWelcomeOpen(false);
+          }}
+        />}
       {returningOpen && (
         <WelcomePopup onDone={finishReturning} />
       )}
