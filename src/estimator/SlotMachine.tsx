@@ -277,9 +277,11 @@ export function SlotMachine({ sfx }: { sfx: EstimatorSfx }) {
           ) : out.multiplier > 0 ? (
             <div className="sl-stamp ok">APPROVATO</div>
           ) : (
-            <div className="sl-stamp no">2 SETTIMANE</div>
+            <div className="sl-stamp no">{out.estimate}</div>
           )}
-          <div className="sl-pop-est">{out.estimate}</div>
+          {(out.multiplier > 0 || out.kind === 'jackpot' || out.kind === 'rerun' || out.kind === 'scope' || out.kind === 'hotfix') && (
+            <div className="sl-pop-est">{out.estimate}</div>
+          )}
           {popGain > 0 && <div className="sl-pop-gain">+{popGain} ore-uomo</div>}
         </div>
       )}

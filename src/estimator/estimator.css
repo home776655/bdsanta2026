@@ -219,3 +219,5 @@
 }
 /* fixed result text under the slot */
 .sl-result-below { margin-top: 2px; }
+/* the "no win" stamp shows the estimate itself: long ones wrap inside the slot */
+.sl-stamp.no { font-size: 22px; max-width: 86%; text-align: center; line-height: 1.2; letter-spacing: .04em; }
